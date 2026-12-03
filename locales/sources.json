@@ -1636,14 +1636,17 @@
   "6704c0f053f8": [
     "src/renderer/src/HotkeySettings.tsx"
   ],
-  "0af861157fe6": [
-    "src/renderer/src/autosave.ts"
-  ],
   "0ca9e57fe279": [
     "src/main/app-icon.ts"
   ],
   "5a0e41fb509b": [
     "src/main/window-controls.ts"
+  ],
+  "c8ca548c84b0": [
+    "src/main/files.ts"
+  ],
+  "4a647c637115": [
+    "src/main/files.ts"
   ],
   "08bb59a064d8": [
     "src/main/files.ts"

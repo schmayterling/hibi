@@ -662,6 +662,39 @@ test('a read-only note is left alone and says so, until it can be written', {
   await page.locator('.toast').waitFor({ state: 'detached' })
 })
 
+// A read-only volume and a full disk cannot be made on every CI runner, so the
+// save's copy is refused as the system would refuse it there.
+for (const [code, place] of [
+  ['EROFS', 'a read-only volume'],
+  ['ENOSPC', 'a full disk'],
+])
+  test(`a note on ${place} stays unchanged, and autosave says why in words`, {
+    timeout: 60000,
+  }, async (t) => {
+    const { app, page, rich, pill, file } = await openNote(t)
+    await pill.getByText('Autosave · saved').waitFor()
+    await app.evaluate((_, code) => {
+      const promises = process.getBuiltinModule('node:fs/promises')
+      const { open } = promises
+      promises.open = async (...args) => {
+        const path = String(args[0])
+        if (/\.note\.md\..*\.tmp$/.test(path))
+          throw Object.assign(new Error(`${code}: refused, open '${path}'`), {
+            code,
+          })
+        return open(...args)
+      }
+      process.getBuiltinModule('node:module').syncBuiltinESMExports()
+    }, code)
+    await replaceRichText(page, rich, 'typed with nowhere to go')
+    await pill.getByText('Autosave · paused').waitFor()
+    const reason = await pill.getAttribute('data-tooltip')
+    assert.match(reason, /note\.md/)
+    // No system error code, IPC wrapper or temporary file path.
+    assert.doesNotMatch(reason, new RegExp(`${code}|remote method|\\.tmp`))
+    assert.equal(await readFile(file, 'utf8'), 'original')
+  })
+
 test('text a program writes while autosave fills its copy stays, and autosave pauses', {
   timeout: 60000,
 }, async (t) => {

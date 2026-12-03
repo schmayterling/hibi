@@ -12,6 +12,9 @@ export function linkScroll(
   let leader = initial
   let frame = 0
   let refinements = 0
+  // Unlinked, the other pane still follows a caret move until a pane is
+  // scrolled: measuring the lines it scrolled to can move it again.
+  let followingCaret = false
   const paneState = (pane: HTMLElement) => {
     const content = pane.querySelector('.cm-content')
     const view = content && sourceView(content)
@@ -111,6 +114,7 @@ export function linkScroll(
   }
   const intent = (event: Event) => {
     leader = event.currentTarget as HTMLElement
+    followingCaret = false
     if (!syncScrolling) {
       cancelAnimationFrame(frame)
       frame = 0
@@ -138,6 +142,7 @@ export function linkScroll(
     const deliberate =
       event instanceof Event && ['pointerup', 'focusin'].includes(event.type)
     if (!changed && !deliberate) return
+    followingCaret = true
     schedule()
   }
   // CodeMirror panes report caret and text changes, and focus leaving, as
@@ -165,7 +170,7 @@ export function linkScroll(
       selection(event)
   }
   const settled = () => {
-    if (syncScrolling) schedule()
+    if (syncScrolling || followingCaret) schedule()
   }
   const observer = new ResizeObserver(settled)
   // Virtualized table rows can arrive without changing the content's height.

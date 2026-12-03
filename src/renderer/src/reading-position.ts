@@ -381,6 +381,18 @@ function hold(view: EditorView, position: Reading) {
 }
 
 /**
+ * Holds the text at `pos` where the pane shows it now as the reader's place,
+ * until anything else scrolls the pane, as a line another pane scrolled this
+ * one to: new heights then keep that line still, not the pane's top.
+ */
+export function holdReadingAt(view: EditorView, pos: number) {
+  if (isViewDead(view)) return
+  const at = view.coordsAtPos(pos, 1)
+  const position = at && reader(view, scrollingPane(view), pos, at.top)
+  if (position) hold(view, position)
+}
+
+/**
  * Holds the text at the pane's top inside a block taller than the pane. The
  * editor keeps such a block's start in place but none of the text in it, so
  * when the width or the line gaps change, the same scroll shows other text.

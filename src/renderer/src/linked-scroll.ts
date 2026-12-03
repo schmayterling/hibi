@@ -1,4 +1,5 @@
 import { focusedEditor, mappedPositionAt } from './native-dom-selection'
+import { holdReadingAt } from './reading-position'
 import { editorPosition, sourcePosition, sourceView } from './source-view'
 
 /** Markdown caret alignment stays active even when linked scrolling is disabled. */
@@ -12,9 +13,6 @@ export function linkScroll(
   let leader = initial
   let frame = 0
   let refinements = 0
-  // Unlinked, the other pane still follows a caret move until a pane is
-  // scrolled: measuring the lines it scrolled to can move it again.
-  let followingCaret = false
   const paneState = (pane: HTMLElement) => {
     const content = pane.querySelector('.cm-content')
     const view = content && sourceView(content)
@@ -34,7 +32,7 @@ export function linkScroll(
   }
   let previousCaret = caret(initial)
   const sourcePane = second.closest('.source-pane')
-  function sourceTop(target: HTMLElement): number | null {
+  function sourceTop(target: HTMLElement) {
     const fromContent = leader.querySelector('.cm-content')
     const toContent = target.querySelector('.cm-content')
     const from = fromContent && sourceView(fromContent)
@@ -76,14 +74,21 @@ export function linkScroll(
     const y = destination
       ? (destination.top + destination.bottom) / 2
       : to.documentTop + block.top + to.defaultLineHeight / 2
-    return target.scrollTop + y - (point.top + point.bottom) / 2
+    return {
+      top: target.scrollTop + y - (point.top + point.bottom) / 2,
+      view: to,
+      at,
+    }
   }
   const sync = () => {
     frame = 0
     const target = leader === first ? second : first
     let top: number | null
-    if (markdown) top = sourceTop(target)
-    else {
+    let aligned: ReturnType<typeof sourceTop> = null
+    if (markdown) {
+      aligned = sourceTop(target)
+      top = aligned?.top ?? null
+    } else {
       const range = leader.scrollHeight - leader.clientHeight
       const position = range > 0 ? leader.scrollTop / range : 0
       top =
@@ -95,7 +100,15 @@ export function linkScroll(
       0,
       Math.min(top, target.scrollHeight - target.clientHeight),
     )
-    if (Math.abs(target.scrollTop - clamped) < 1) return
+    const lined = Math.abs(target.scrollTop - clamped) < 1
+    // Through new heights the view keeps the text it reads as the reader's
+    // place, else the text at its pane's top. Unlinked, nothing lines the
+    // panes up again after that, so the lined-up line is held as the place.
+    // A line just scrolled to is drawn, and can be held, a frame later.
+    if (lined) {
+      if (aligned && !syncScrolling) holdReadingAt(aligned.view, aligned.at)
+      return
+    }
     target.scrollTop = clamped
     if (markdown && refinements++ < 3) frame = requestAnimationFrame(sync)
   }
@@ -114,7 +127,6 @@ export function linkScroll(
   }
   const intent = (event: Event) => {
     leader = event.currentTarget as HTMLElement
-    followingCaret = false
     if (!syncScrolling) {
       cancelAnimationFrame(frame)
       frame = 0
@@ -142,7 +154,6 @@ export function linkScroll(
     const deliberate =
       event instanceof Event && ['pointerup', 'focusin'].includes(event.type)
     if (!changed && !deliberate) return
-    followingCaret = true
     schedule()
   }
   // CodeMirror panes report caret and text changes, and focus leaving, as
@@ -170,7 +181,7 @@ export function linkScroll(
       selection(event)
   }
   const settled = () => {
-    if (syncScrolling || followingCaret) schedule()
+    if (syncScrolling) schedule()
   }
   const observer = new ResizeObserver(settled)
   // Virtualized table rows can arrive without changing the content's height.

@@ -621,6 +621,10 @@ button:disabled {
     display: none;
   }
 }
+/* Narrow windows drop the surface's transform, which places the zone. */
+.editor-surface:has(> .tab-split-drop) {
+  position: relative;
+}
 .tab-split-drop {
   position: absolute;
   inset: 0 0 0 50%;
@@ -636,7 +640,7 @@ button:disabled {
   pointer-events: none;
 }
 .tab-split-drop[data-over="true"] {
-  background: color-mix(in oklch, var(--accent) 12%, transparent);
+  background: color-mix(in oklab, var(--accent) 12%, transparent);
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }

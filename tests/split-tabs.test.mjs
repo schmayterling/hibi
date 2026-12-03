@@ -694,23 +694,36 @@ test('a tab dragged onto the right half of the editor opens beside the note show
     async () => (await window.hibi.getDocument()).name === 'a.md',
   )
   const surface = await page.locator('.editor-surface').boundingBox()
-  // Holds tab b over the editor, the middle of the zone included.
-  const hold = async (x) => {
+  // Holds tab b over the editor at a share of its width and height.
+  const hold = async (across, down) => {
     const tab = await page.getByRole('tab', { name: /^b\.md/ }).boundingBox()
     await page.mouse.move(tab.x + tab.width / 2, tab.y + tab.height / 2)
     await page.mouse.down()
-    await page.mouse.move(x, surface.y + surface.height / 2, { steps: 8 })
+    await page.mouse.move(
+      surface.x + surface.width * across,
+      surface.y + surface.height * down,
+      { steps: 8 },
+    )
   }
+  const zone = page.locator('.tab-split-drop')
   const lit = page.locator('.tab-split-drop[data-over="true"]')
   const editing = (name) =>
     page.getByRole('region', { name: `Editing ${name}`, exact: true })
-  await hold(surface.x + surface.width / 4)
+  await hold(0.25, 0.5)
+  await zone.waitFor()
   assert.equal(await lit.count(), 0)
   await page.mouse.up()
   assert.equal(await editing('b.md').count(), 0)
   const shown = await page.evaluate(() => window.hibi.getDocument())
   assert.deepEqual([shown.name, shown.markdown], ['a.md', 'original a'])
-  await hold(surface.x + (surface.width * 3) / 4)
+  // The zone stays lit as the drag crosses its label, in the middle.
+  await hold(0.75, 0.25)
+  await lit.waitFor()
+  await page.mouse.move(
+    surface.x + surface.width * 0.75,
+    surface.y + surface.height * 0.5,
+    { steps: 4 },
+  )
   assert.equal(await lit.count(), 1)
   await page.mouse.up()
   await editing('b.md').waitFor()
@@ -719,5 +732,29 @@ test('a tab dragged onto the right half of the editor opens beside the note show
     ['a.md', 'b.md'].map((name) => editing(name).boundingBox()),
   )
   assert.ok(left.x < right.x)
-  assert.equal(await page.locator('.tab-split-drop').count(), 0)
+  assert.equal(await zone.count(), 0)
+  // A tab closed mid-drag sends its end nowhere; the next pointer move, or
+  // files dragged in, still take the zone away.
+  const startTabDrag = () =>
+    page.evaluate(() => {
+      const data = new DataTransfer()
+      data.setData('application/x-hibi-tab', 'closed')
+      document.body.dispatchEvent(
+        new DragEvent('dragstart', { dataTransfer: data, bubbles: true }),
+      )
+    })
+  await startTabDrag()
+  await zone.waitFor()
+  await page.mouse.move(surface.x + 10, surface.y + 10)
+  await zone.waitFor({ state: 'detached' })
+  await startTabDrag()
+  await zone.waitFor()
+  await page.evaluate(() => {
+    const data = new DataTransfer()
+    data.items.add(new File(['x'], 'photo.png', { type: 'image/png' }))
+    document.body.dispatchEvent(
+      new DragEvent('dragenter', { dataTransfer: data, bubbles: true }),
+    )
+  })
+  await zone.waitFor({ state: 'detached' })
 })

@@ -18,13 +18,20 @@ export function TabSplitDrop({ onSplit }: { onSplit: (id: string) => void }) {
       setDragging(false)
       setOver(false)
     }
+    // A drag of something else, such as files, is not a tab's.
+    const enter = (event: DragEvent) => {
+      if (!event.dataTransfer?.types.includes(tabDrag)) end()
+    }
+    // A tab closed mid-drag sends its dragend nowhere. No pointer moves
+    // during a drag, so the first one after it ends the zone.
+    const ends = ['dragend', 'drop', 'pointermove'] as const
     document.addEventListener('dragstart', start)
-    document.addEventListener('dragend', end)
-    document.addEventListener('drop', end)
+    document.addEventListener('dragenter', enter)
+    for (const type of ends) document.addEventListener(type, end)
     return () => {
       document.removeEventListener('dragstart', start)
-      document.removeEventListener('dragend', end)
-      document.removeEventListener('drop', end)
+      document.removeEventListener('dragenter', enter)
+      for (const type of ends) document.removeEventListener(type, end)
     }
   }, [])
   if (!dragging) return null

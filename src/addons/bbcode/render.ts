@@ -40,7 +40,7 @@ function fontSize(value: unknown) {
 
 const tags = preset.extend((defaults) => {
   const list = defaults.list
-  if (!list) throw new Error('BBob no longer draws [list].')
+  if (!list) throw new Error('BBCode lists are not available in this build.')
   // [ul] and [ol] take [li] items as they are, and [*] items as [list] does.
   // BBob's [list] would fold everything after an [li] into it.
   const listOf = (

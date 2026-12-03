@@ -56,8 +56,6 @@ function release(tabId: string) {
   holds.get(tabId)?.notice?.dismiss()
   holds.delete(tabId)
 }
-/** Tabs whose autosave stopped until the saved text changes, and why. */
-const pauses = new Map<string, { baseline: unknown; reason: string }>()
 /** When a tab's rest after its last attempt ends: a large note rests between them, its text kept for recovery meanwhile. */
 const rests = new Map<string, number>()
 const ATTEMPT_REST = 10
@@ -88,10 +86,14 @@ export function useAutosave(
       ? result
       : null
   const inFlight = useRef(false)
+  // The last attempt's status covers only the document shown when it ended,
+  // so each tab's reason for a pause, kept until a manual save, lives here.
+  const [pauses, setPauses] = useState<ReadonlyMap<string, string>>(new Map())
   const scheduleNow = useRef<(next: DocumentState) => void>(() => {})
   const busyNow = useRef(busy)
   busyNow.current = busy
-  // A manual save, another document, or toggling autosave clears the last attempt's status.
+  // The last attempt's status describes one document revision and its saved
+  // text while autosave is on: a change to any of them makes it stale.
   // biome-ignore lint/correctness/useExhaustiveDependencies: these events reset the current autosave status.
   useEffect(
     () => setResult(null),
@@ -113,8 +115,16 @@ export function useAutosave(
   }, [document])
   useEffect(() => {
     const timers = new Map<string, ReturnType<typeof setTimeout>>()
-    // New autosave settings give every paused tab another attempt.
-    pauses.clear()
+    const paused = new Map<string, unknown>()
+    // New settings give every paused tab another attempt.
+    setPauses((reasons) => (reasons.size ? new Map() : reasons))
+    let ignore = false
+    // An attempt that ends after a settings change pauses only the settings it
+    // started under.
+    const pause = (tabId: string, baseline: unknown, reason: string) => {
+      paused.set(tabId, baseline)
+      if (!ignore) setPauses((reasons) => new Map(reasons).set(tabId, reason))
+    }
     // Text an input method is still composing isn't final: autosave waits
     // until the composition ends, then saves the text it committed. A
     // composition whose element left the page ended with it.
@@ -124,14 +134,21 @@ export function useAutosave(
       clearTimeout(timers.get(tabId))
       timers.delete(tabId)
       const baseline = documentRuntime.session(tabId)?.savedSnapshot()
-      if (pauses.get(tabId)?.baseline !== baseline) pauses.delete(tabId)
+      if (paused.has(tabId) && paused.get(tabId) !== baseline) {
+        paused.delete(tabId)
+        setPauses((reasons) => {
+          const rest = new Map(reasons)
+          rest.delete(tabId)
+          return rest
+        })
+      }
       if (!next.dirty || !settings.enabled) release(tabId)
       if (
         !settings.enabled ||
         !next.dirty ||
         !next.canAutosave ||
         inFlight.current ||
-        pauses.has(tabId)
+        paused.has(tabId)
       )
         return
       const wait = attemptDelay(tabId, settings.delay)
@@ -166,11 +183,11 @@ export function useAutosave(
             if (saved.document)
               documentRuntime.acknowledgeSave(saved.document, token)
             if (saved.status === 'conflict')
-              pauses.set(tabId, {
+              pause(
+                tabId,
                 baseline,
-                reason:
-                  'Another app changed this file. Save manually to review the changes and resume autosave.',
-              })
+                'Another app changed this file. Save manually to review the changes and resume autosave.',
+              )
             if (saved.status === 'held') {
               const now = Date.now()
               const hold = holds.get(tabId) ?? {
@@ -204,7 +221,7 @@ export function useAutosave(
             })
           } catch (error) {
             release(tabId)
-            pauses.set(tabId, { baseline, reason: errorMessage(error) })
+            pause(tabId, baseline, errorMessage(error))
             setResult({ ...identity, status: 'error' })
           } finally {
             documentRuntime.endSave(token)
@@ -243,6 +260,7 @@ export function useAutosave(
     const unsubscribe = documentRuntime.subscribeDocument(schedule)
     for (const next of documentRuntime.documents()) schedule(next)
     return () => {
+      ignore = true
       for (const timer of timers.values()) clearTimeout(timer)
       unsubscribe()
       window.removeEventListener('compositionstart', compose, true)
@@ -250,7 +268,7 @@ export function useAutosave(
     }
   }, [settings, toasts])
   const held = document && holds.get(document.tabId)
-  const pause = document && pauses.get(document.tabId)
+  const pausedFor = document ? pauses.get(document.tabId) : undefined
   const label = !settings.enabled
     ? 'Autosave off'
     : !document?.canAutosave
@@ -259,13 +277,13 @@ export function useAutosave(
         ? 'Autosave · retrying'
         : currentResult?.status === 'saving'
           ? 'Autosave · saving'
-          : pause
+          : pausedFor !== undefined
             ? 'Autosave · paused'
             : document.dirty
               ? (currentResult?.message ?? 'Autosave · waiting')
               : 'Autosave · saved'
   const tooltip =
-    pause?.reason ??
+    pausedFor ??
     (held
       ? (held.message ??
         'Another program is using this file, or Windows does not allow changes to it. Autosave keeps trying.')

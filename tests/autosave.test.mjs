@@ -538,9 +538,11 @@ test('a paused note still says autosave is paused after another tab was shown', 
     dialog.showMessageBox = async () => ({ response: 1 })
   }, other)
   await clickMenu(app, 'Open…')
-  await waitForAsync(
-    page,
-    async () => (await window.hibi.getDocument()).name === 'other.md',
+  // Main names other.md before the window shows it, and the click back needs it shown.
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[aria-label="Document editor"]')?.textContent ===
+      'other',
   )
   await openInDocumentEditor(app, page, () =>
     page.getByRole('tab', { name: 'note.md' }).click(),

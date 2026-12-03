@@ -41,8 +41,8 @@ function refusedNoteWrite(path: string, error: unknown): unknown {
   return Object.assign(
     new Error(
       denied
-        ? `Could not save ${name} because Hibi does not have permission to change files in its folder, or the folder is read-only. Your text is still here and the file is unchanged. Use Save as to keep it somewhere else.`
-        : `Could not save ${name} because its disk is full. Your text is still here and the file is unchanged. Free up space and save again, or use Save as to keep it somewhere else.`,
+        ? `Could not save ${name} because Hibi does not have permission to change files in its folder, or the folder is read-only. Your text is still here and nothing was saved. Save it in a folder Hibi can write to.`
+        : `Could not save ${name} because its disk is full. Your text is still here and nothing was saved. Free up space and save again.`,
       { cause: error },
     ),
     { code },

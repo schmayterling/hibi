@@ -1,6 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { constants, type Stats } from 'node:fs'
-import { copyFile, link, open, rename, stat, unlink } from 'node:fs/promises'
+import {
+  copyFile,
+  link,
+  open,
+  readdir,
+  rename,
+  stat,
+  unlink,
+} from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { SourceSnapshot } from '../shared/source-buffer'
 import { fileHeldOpen, retryRename } from './atomic-rename.ts'
@@ -208,6 +216,25 @@ export async function* writeChunks(
     }
   }
   if (used) yield buffer.subarray(0, used)
+}
+
+/**
+ * Removes the copies that writes of this file filled and never renamed, as
+ * when Hibi stopped mid-save. A running write's copy has the same form of name,
+ * so call it only where no write of the file can start, as under the
+ * file-operation lock.
+ */
+export async function removeUnfinishedCopies(path: string): Promise<void> {
+  const folder = dirname(path)
+  const prefix = `.${basename(path)}.`
+  const copies = (await readdir(folder)).filter(
+    (name) =>
+      name.startsWith(prefix) &&
+      /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp$/.test(
+        name.slice(prefix.length),
+      ),
+  )
+  await Promise.all(copies.map((name) => unlink(join(folder, name))))
 }
 
 export async function writeText(

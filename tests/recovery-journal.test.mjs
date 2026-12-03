@@ -263,16 +263,12 @@ test('a save cut short by a kill leaves no copy beside the note once the note op
   await first.kill()
   assert.equal((await leftovers()).length, 1)
   assert.equal(await readFile(file, 'utf8'), 'original')
-  // Another note's copy stays until that note opens.
-  const other = `.other.md.${randomUUID()}.tmp`
-  await writeFile(join(profile, other), 'another note')
 
   const second = await launch()
   await second.page.getByRole('button', { name: 'Restore note.md' }).click()
   await second.shows('words being saved')
   assert.deepEqual(await leftovers(), [])
   assert.equal(await readFile(file, 'utf8'), 'original')
-  assert.ok((await readdir(profile)).includes(other))
 })
 
 test('typing nonstop loses about the last second to a kill', {

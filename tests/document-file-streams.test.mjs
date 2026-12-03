@@ -96,6 +96,28 @@ test('stable UTF-8 file comparison checks exact text and EOF without rebuilding 
   )
 })
 
+test("removing a note's unfinished save copies keeps every other file", async (t) => {
+  const { api, root } = await fixture(t)
+  const kept = [
+    'note.md',
+    '.note.md.x.11111111-1111-4111-8111-111111111111.tmp',
+    '.note.md.AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA.tmp',
+    '.noteXmd.33333333-3333-4333-8333-333333333333.tmp',
+    '.other.md.44444444-4444-4444-8444-444444444444.tmp',
+    '.note.md.55555555-5555-4555-8555-555555555555.tmp.bak',
+    'note.md.66666666-6666-4666-8666-666666666666.tmp',
+  ]
+  const copies = [
+    '.note.md.0f8e2c1a-5b3d-4e7f-9a6b-1c2d3e4f5a6b.tmp',
+    '.note.md.9c1d7e3b-2a4f-4c8e-b1d6-7e8f9a0b1c2d.tmp',
+  ]
+  await Promise.all(
+    [...kept, ...copies].map((name) => fs.writeFile(join(root, name), name)),
+  )
+  await api.removeUnfinishedCopies(join(root, 'note.md'))
+  assert.deepEqual((await fs.readdir(root)).sort(), kept.sort())
+})
+
 test('atomic streamed writes coalesce small encoded pieces into bounded buffers', async (t) => {
   const { api, root, work } = await fixture(t)
   const path = join(root, 'saved.md')

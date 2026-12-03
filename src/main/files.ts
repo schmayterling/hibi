@@ -220,8 +220,9 @@ export async function* writeChunks(
 
 /**
  * Removes the copies that writes of this file filled and never renamed, as
- * when Hibi stopped mid-save. Call it only while no write of the file runs:
- * a running write's copy has the same form of name.
+ * when Hibi stopped mid-save. A running write's copy has the same form of name,
+ * so call it only where no write of the file can start, as under the
+ * file-operation lock.
  */
 export async function removeUnfinishedCopies(path: string): Promise<void> {
   const folder = dirname(path)

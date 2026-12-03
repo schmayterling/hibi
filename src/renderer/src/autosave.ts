@@ -86,8 +86,9 @@ export function useAutosave(
       ? result
       : null
   const inFlight = useRef(false)
-  // The last attempt's status covers only the document shown when it ended,
-  // so each tab's reason for a pause, kept until a manual save, lives here.
+  // The last attempt's status covers one document and resets when another is
+  // shown, so each tab's reason for a pause lives here until a manual save or
+  // new settings.
   const [pauses, setPauses] = useState<ReadonlyMap<string, string>>(new Map())
   const scheduleNow = useRef<(next: DocumentState) => void>(() => {})
   const busyNow = useRef(busy)

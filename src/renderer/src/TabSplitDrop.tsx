@@ -47,7 +47,7 @@ export function TabSplitDrop({ onSplit }: { onSplit: (id: string) => void }) {
         if (id) onSplit(id)
       }}
     >
-      <span>Split right</span>
+      {over && <span className="tab-split-drop-label">Split right</span>}
     </div>
   )
 }

@@ -631,8 +631,7 @@ button:disabled {
   color: var(--accent);
   font: var(--text-ui) var(--font-ui);
 }
-.tab-split-drop > span {
-  opacity: 0;
+.tab-split-drop-label {
   /* Over the label, the drag stays over the zone. */
   pointer-events: none;
 }
@@ -640,9 +639,6 @@ button:disabled {
   background: color-mix(in oklch, var(--accent) 12%, transparent);
   outline: 2px solid var(--accent);
   outline-offset: -2px;
-}
-.tab-split-drop[data-over="true"] > span {
-  opacity: 1;
 }
 .app[data-screen="settings"] .editor-surface {
   opacity: 0;

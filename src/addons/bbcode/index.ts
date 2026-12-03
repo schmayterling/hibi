@@ -10,7 +10,16 @@ import { renderBBCode } from './render'
 export default defineAddon({
   manifest,
   start(context) {
-    const styles = `${css}\n.bbcode-content{white-space:pre-wrap}.bbcode-content pre{white-space:pre-wrap;padding:12px;background:var(--surface-raised,#eee);border-radius:6px}`
+    const styles = `${css}
+.bbcode-content{white-space:pre-wrap}
+.bbcode-content pre{white-space:pre-wrap;padding:12px;background:var(--code-background);color:var(--code-ink);border-radius:6px}
+.bbcode-content code{padding:0 4px;border-radius:4px;background:var(--code-background);color:var(--code-ink);font-family:var(--font-mono)}
+.bbcode-notice{padding:12px 16px;border:1px solid var(--border);border-radius:var(--radius-control);background:var(--surface)}
+.bbcode-content cite{display:block;font-style:normal;font-weight:600}
+.bbcode-content table{border-collapse:collapse}
+.bbcode-content :is(th,td){padding:4px 8px;border:1px solid var(--border)}
+.bbcode-spoiler{background:currentColor}
+.bbcode-spoiler:hover{background:none}`
     context.styles.register('preview', styles)
     context.editor.registerCodeLanguage({
       id: 'bbcode',

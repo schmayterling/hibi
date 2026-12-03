@@ -201,6 +201,110 @@ test('Mermaid and BBCode edit, preview, and export without executing content', {
   )
   assert.equal(await page.locator('.bbcode-content img').count(), 0)
   assert.equal(await page.evaluate(() => window.compromised), undefined)
+  // Forum posts from osu! and bbcode.org draw their layout tags (#693).
+  await open(
+    'forum.bbcode',
+    [
+      '[notice][centre][size=150]Big[/size] [size=large]Large[/size] [size=15]Tenths[/size] [size=900]Plain[/size][/centre][/notice]',
+      '[center]Middle[/center][right]End[/right][left]Start[/left]',
+      '[heading]Schedule[/heading]',
+      '[box=Rules]Be kind[/box][spoilerbox]Twist[/spoilerbox]',
+      'A [spoiler]secret[/spoiler], [c]inline[/c], [strike]gone[/strike] and [email=team@example.com]mail[/email].',
+      '[quote="May"]Hello[/quote]',
+      '[ul][li]One[/li][/ul][ol][li]First[/li][/ol]',
+      '[table][tr][th]Round[/th][th]Date[/th][/tr][tr][td]Finals[/td][td]Sep 26[/td][/tr][/table]',
+      '[pre]  kept  [/pre]',
+    ].join('\n'),
+    'BBCode',
+  )
+  await page.locator('.bbcode-content table').waitFor()
+  assert.deepEqual(
+    await page.locator('.bbcode-content').evaluate((content) => {
+      const one = (selector) => content.querySelector(selector)
+      const align = (text) =>
+        [...content.querySelectorAll('div')].find(
+          (element) => element.textContent === text,
+        )?.style.textAlign
+      return {
+        notice: one('.bbcode-notice')?.textContent.startsWith('Big'),
+        centre: one('.bbcode-notice > div')?.style.textAlign,
+        sizes: [...content.querySelectorAll('.bbcode-notice span')].map(
+          (span) => [span.textContent, span.style.fontSize],
+        ),
+        aligned: [align('Middle'), align('End'), align('Start')],
+        heading: one('h2')?.textContent,
+        boxes: [...content.querySelectorAll('details')].map((box) => [
+          box.querySelector('summary')?.textContent,
+          box.open,
+        ]),
+        spoiler: one('.bbcode-spoiler')?.textContent,
+        code: one('code')?.textContent,
+        strike: one('s')?.textContent,
+        email: one('a[href^="mailto:"]')?.getAttribute('href'),
+        quote: [
+          one('blockquote cite')?.textContent,
+          one('blockquote p')?.textContent,
+        ],
+        lists: [one('ul > li')?.textContent, one('ol > li')?.textContent],
+        table: [...content.querySelectorAll('tr')].map((row) =>
+          [...row.children].map(
+            (cell) => `${cell.localName}:${cell.textContent}`,
+          ),
+        ),
+        pre: [...content.querySelectorAll('pre')].at(-1)?.textContent,
+      }
+    }),
+    {
+      notice: true,
+      centre: 'center',
+      sizes: [
+        ['Big', '1.5em'],
+        ['Large', '1.5em'],
+        ['Tenths', '1.5em'],
+        ['Plain', ''],
+      ],
+      aligned: ['center', 'right', 'left'],
+      heading: 'Schedule',
+      boxes: [
+        ['Rules', false],
+        ['Spoiler', false],
+      ],
+      spoiler: 'secret',
+      code: 'inline',
+      strike: 'gone',
+      email: 'mailto:team@example.com',
+      quote: ['May', 'Hello'],
+      lists: ['One', 'First'],
+      table: [
+        ['th:Round', 'th:Date'],
+        ['td:Finals', 'td:Sep 26'],
+      ],
+      pre: '  kept  ',
+    },
+  )
+  // A spoiler stays covered until it is pointed at or selected.
+  const spoiler = page.locator('.bbcode-spoiler')
+  const covered = () =>
+    spoiler.evaluate((element) => {
+      const style = getComputedStyle(element)
+      return style.backgroundColor === style.color
+    })
+  assert.equal(await covered(), true)
+  await spoiler.hover()
+  assert.equal(await covered(), false)
+  // Code blocks take the colorscheme's code background in dark appearance too.
+  const [codeBackground, expectedBackground] = await page
+    .locator('.bbcode-content pre')
+    .last()
+    .evaluate((pre) => {
+      const probe = document.createElement('span')
+      probe.style.color = 'var(--code-background)'
+      document.body.append(probe)
+      const expected = getComputedStyle(probe).color
+      probe.remove()
+      return [getComputedStyle(pre).backgroundColor, expected]
+    })
+  assert.equal(codeBackground, expectedBackground)
   await writeFile(
     join(temp, 'image.png'),
     Buffer.from(

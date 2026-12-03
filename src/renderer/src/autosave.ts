@@ -56,6 +56,8 @@ function release(tabId: string) {
   holds.get(tabId)?.notice?.dismiss()
   holds.delete(tabId)
 }
+/** Tabs whose autosave stopped until the saved text changes, and why. */
+const pauses = new Map<string, { baseline: unknown; reason: string }>()
 /** When a tab's rest after its last attempt ends: a large note rests between them, its text kept for recovery meanwhile. */
 const rests = new Map<string, number>()
 const ATTEMPT_REST = 10
@@ -89,7 +91,7 @@ export function useAutosave(
   const scheduleNow = useRef<(next: DocumentState) => void>(() => {})
   const busyNow = useRef(busy)
   busyNow.current = busy
-  // A manual save, another document, or toggling autosave clears a paused attempt.
+  // A manual save, another document, or toggling autosave clears the last attempt's status.
   // biome-ignore lint/correctness/useExhaustiveDependencies: these events reset the current autosave status.
   useEffect(
     () => setResult(null),
@@ -111,7 +113,8 @@ export function useAutosave(
   }, [document])
   useEffect(() => {
     const timers = new Map<string, ReturnType<typeof setTimeout>>()
-    const paused = new Map<string, unknown>()
+    // New autosave settings give every paused tab another attempt.
+    pauses.clear()
     // Text an input method is still composing isn't final: autosave waits
     // until the composition ends, then saves the text it committed. A
     // composition whose element left the page ended with it.
@@ -121,15 +124,14 @@ export function useAutosave(
       clearTimeout(timers.get(tabId))
       timers.delete(tabId)
       const baseline = documentRuntime.session(tabId)?.savedSnapshot()
-      if (paused.has(tabId) && paused.get(tabId) !== baseline)
-        paused.delete(tabId)
+      if (pauses.get(tabId)?.baseline !== baseline) pauses.delete(tabId)
       if (!next.dirty || !settings.enabled) release(tabId)
       if (
         !settings.enabled ||
         !next.dirty ||
         !next.canAutosave ||
         inFlight.current ||
-        paused.has(tabId)
+        pauses.has(tabId)
       )
         return
       const wait = attemptDelay(tabId, settings.delay)
@@ -163,7 +165,12 @@ export function useAutosave(
             )
             if (saved.document)
               documentRuntime.acknowledgeSave(saved.document, token)
-            if (saved.status === 'conflict') paused.set(tabId, baseline)
+            if (saved.status === 'conflict')
+              pauses.set(tabId, {
+                baseline,
+                reason:
+                  'Another app changed this file. Save manually to review the changes and resume autosave.',
+              })
             if (saved.status === 'held') {
               const now = Date.now()
               const hold = holds.get(tabId) ?? {
@@ -197,12 +204,8 @@ export function useAutosave(
             })
           } catch (error) {
             release(tabId)
-            paused.set(tabId, baseline)
-            setResult({
-              ...identity,
-              status: 'error',
-              message: errorMessage(error),
-            })
+            pauses.set(tabId, { baseline, reason: errorMessage(error) })
+            setResult({ ...identity, status: 'error' })
           } finally {
             documentRuntime.endSave(token)
             inFlight.current = false
@@ -247,6 +250,7 @@ export function useAutosave(
     }
   }, [settings, toasts])
   const held = document && holds.get(document.tabId)
+  const pause = document && pauses.get(document.tabId)
   const label = !settings.enabled
     ? 'Autosave off'
     : !document?.canAutosave
@@ -255,23 +259,21 @@ export function useAutosave(
         ? 'Autosave · retrying'
         : currentResult?.status === 'saving'
           ? 'Autosave · saving'
-          : currentResult?.status === 'conflict' ||
-              currentResult?.status === 'error'
+          : pause
             ? 'Autosave · paused'
             : document.dirty
               ? (currentResult?.message ?? 'Autosave · waiting')
               : 'Autosave · saved'
   const tooltip =
-    currentResult?.status === 'conflict'
-      ? 'Another app changed this file. Save manually to review the changes and resume autosave.'
-      : held
-        ? (held.message ??
-          'Another program is using this file, or Windows does not allow changes to it. Autosave keeps trying.')
-        : (currentResult?.message ??
-          (!settings.enabled
-            ? 'Autosave is off · click to configure'
-            : !document?.canAutosave
-              ? 'Save this draft once to choose its location.'
-              : `Save after ${settings.delay / 1000} seconds without typing · click to configure`))
+    pause?.reason ??
+    (held
+      ? (held.message ??
+        'Another program is using this file, or Windows does not allow changes to it. Autosave keeps trying.')
+      : (currentResult?.message ??
+        (!settings.enabled
+          ? 'Autosave is off · click to configure'
+          : !document?.canAutosave
+            ? 'Save this draft once to choose its location.'
+            : `Save after ${settings.delay / 1000} seconds without typing · click to configure`)))
   return { label, tooltip }
 }

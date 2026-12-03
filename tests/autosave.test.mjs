@@ -519,6 +519,35 @@ test('a note nobody set autosave for saves itself, and never over another progra
   await pill.getByText('Autosave · save first').waitFor()
 })
 
+test('a paused note still says autosave is paused after another tab was shown', {
+  timeout: 60000,
+}, async (t) => {
+  const { app, page, rich, pill, file, profile } = await openNote(t)
+  await pill.getByText('Autosave · saved').waitFor()
+  await writeFile(file, 'another program wrote this')
+  await replaceRichText(page, rich, 'my next words')
+  await pill.getByText('Autosave · paused').waitFor()
+  const other = join(profile, 'other.md')
+  await writeFile(other, 'other')
+  await app.evaluate(({ dialog }, other) => {
+    dialog.showOpenDialog = async () => ({
+      canceled: false,
+      filePaths: [other],
+    })
+    // Coming back, keep the edits instead of replacing the other program's text.
+    dialog.showMessageBox = async () => ({ response: 1 })
+  }, other)
+  await clickMenu(app, 'Open…')
+  await waitForAsync(
+    page,
+    async () => (await window.hibi.getDocument()).name === 'other.md',
+  )
+  await openInDocumentEditor(app, page, () =>
+    page.getByRole('tab', { name: 'note.md' }).click(),
+  )
+  await pill.getByText('Autosave · paused').waitFor()
+})
+
 test('autosave turned off stays off across a launch', {
   timeout: 60000,
 }, async (t) => {

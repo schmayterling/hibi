@@ -10,14 +10,15 @@ import { renderBBCode } from './render'
 export default defineAddon({
   manifest,
   start(context) {
+    // Exported HTML has no theme colors, so each one falls back to the light theme's.
     const styles = `${css}
 .bbcode-content{white-space:pre-wrap}
-.bbcode-content pre{white-space:pre-wrap;padding:12px;background:var(--code-background);color:var(--code-ink);border-radius:6px}
-.bbcode-content code{padding:0 4px;border-radius:4px;background:var(--code-background);color:var(--code-ink);font-family:var(--font-mono)}
-.bbcode-notice{padding:12px 16px;border:1px solid var(--border);border-radius:var(--radius-control);background:var(--surface)}
+.bbcode-content pre{white-space:pre-wrap;padding:12px;background:var(--code-background,oklch(0.97 0 0));color:var(--code-ink);border-radius:6px}
+.bbcode-content code{padding:0 4px;border-radius:4px;background:var(--code-background,oklch(0.97 0 0));color:var(--code-ink);font-family:var(--font-mono,monospace)}
+.bbcode-notice{padding:12px 16px;border:1px solid var(--border,oklch(0.9 0 0));border-radius:var(--radius-control,6px);background:var(--surface,oklch(0.97 0 0))}
 .bbcode-content cite{display:block;font-style:normal;font-weight:600}
 .bbcode-content table{border-collapse:collapse}
-.bbcode-content :is(th,td){padding:4px 8px;border:1px solid var(--border)}
+.bbcode-content :is(th,td){padding:4px 8px;border:1px solid var(--border,oklch(0.9 0 0))}
 .bbcode-spoiler{background:currentColor}
 .bbcode-spoiler:hover{background:none}`
     context.styles.register('preview', styles)

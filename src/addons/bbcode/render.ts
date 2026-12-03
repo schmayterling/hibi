@@ -24,8 +24,8 @@ const disclosure = (name: string, content: Node['content']) =>
     ...(Array.isArray(content) ? content : [content ?? null]),
   ])
 
-// osu! and phpBB read a size as a percentage from 30 to 200, or as one of
-// these words. BBob reads other numbers as tenths of the normal size.
+// osu! reads a size as a percentage from 30 to 200, or as one of these
+// words. BBob reads other numbers as tenths of the normal size.
 const sizeWords = new Map([
   ['tiny', 50],
   ['small', 85],
@@ -38,52 +38,65 @@ function fontSize(value: unknown) {
   return `${size / 10}em`
 }
 
-const tags = preset.extend((defaults) => ({
-  ...defaults,
-  b: (node) => element('strong', {}, node.content),
-  i: (node) => element('em', {}, node.content),
-  u: (node) => element('u', {}, node.content),
-  s: (node) => element('s', {}, node.content),
-  strike: (node) => element('s', {}, node.content),
-  c: (node) => element('code', {}, node.content),
-  size: (node) =>
-    element(
-      'span',
-      { style: `font-size:${fontSize(argument(node))}` },
-      node.content,
-    ),
-  center: aligned('center'),
-  centre: aligned('center'),
-  left: aligned('left'),
-  right: aligned('right'),
-  notice: (node) => element('div', { class: 'bbcode-notice' }, node.content),
-  heading: (node) => element('h2', {}, node.content),
-  spoiler: (node) => element('span', { class: 'bbcode-spoiler' }, node.content),
-  // osu! calls an unnamed box a spoiler box, and names a spoilerbox Spoiler.
-  box: (node) => disclosure(String(argument(node) ?? 'Spoiler'), node.content),
-  spoilerbox: (node) => disclosure('Spoiler', node.content),
-  quote: (node) => {
-    const name = argument(node)
-    const quoted = element('p', {}, node.content)
-    if (name === null) return element('blockquote', {}, [quoted])
-    return element('blockquote', {}, [
-      element('cite', {}, [String(name)]),
-      quoted,
-    ])
-  },
-  email: (node, { render }) => {
-    const address = argument(node) ?? render(node.content ?? [])
-    return element('a', { href: `mailto:${address}` }, node.content)
-  },
-  ul: (node) => element('ul', {}, node.content),
-  ol: (node) => element('ol', {}, node.content),
-  li: (node) => element('li', {}, node.content),
-  pre: (node) => element('pre', {}, node.content),
-  table: (node) => element('table', {}, node.content),
-  tr: (node) => element('tr', {}, node.content),
-  th: (node) => element('th', {}, node.content),
-  td: (node) => element('td', {}, node.content),
-}))
+const tags = preset.extend((defaults) => {
+  const list = defaults.list
+  if (!list) throw new Error('BBob no longer draws [list].')
+  return {
+    ...defaults,
+    b: (node) => element('strong', {}, node.content),
+    i: (node) => element('em', {}, node.content),
+    u: (node) => element('u', {}, node.content),
+    s: (node) => element('s', {}, node.content),
+    strike: (node) => element('s', {}, node.content),
+    c: (node) => element('code', {}, node.content),
+    size: (node) =>
+      element(
+        'span',
+        { style: `font-size:${fontSize(argument(node))}` },
+        node.content,
+      ),
+    center: aligned('center'),
+    centre: aligned('center'),
+    left: aligned('left'),
+    right: aligned('right'),
+    notice: (node) => element('div', { class: 'bbcode-notice' }, node.content),
+    heading: (node) => element('h2', {}, node.content),
+    spoiler: (node) =>
+      element('span', { class: 'bbcode-spoiler' }, node.content),
+    // osu! calls an unnamed box a spoiler box, and names a spoilerbox Spoiler.
+    box: (node) =>
+      disclosure(String(argument(node) ?? 'Spoiler'), node.content),
+    spoilerbox: (node) => disclosure('Spoiler', node.content),
+    quote: (node) => {
+      const name = argument(node)
+      const quoted = element('p', {}, node.content)
+      if (name === null) return element('blockquote', {}, [quoted])
+      return element('blockquote', {}, [
+        element('cite', {}, [String(name)]),
+        quoted,
+      ])
+    },
+    email: (node, { render }) => {
+      const address = argument(node) ?? render(node.content ?? [])
+      return element('a', { href: `mailto:${address}` }, node.content)
+    },
+    // [ul] and [ol] take [*] items as [list] does, so BBob draws them.
+    ul: (node, data, options) => list({ ...node, attrs: {} }, data, options),
+    ol: (node, data, options) => ({
+      ...list({ ...node, attrs: {} }, data, options),
+      tag: 'ol',
+    }),
+    li: (node) => element('li', {}, node.content),
+    pre: (node) => element('pre', {}, node.content),
+    table: (node) => element('table', {}, node.content),
+    tr: (node) => element('tr', {}, node.content),
+    th: (node) => element('th', {}, node.content),
+    td: (node) => element('td', {}, node.content),
+  }
+})
+/** Undoes the source's escaping below, which BBob escapes again in attributes. */
+const unescapeSource = (value: string) =>
+  value.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&')
 const classes = new Set(['bbcode-notice', 'bbcode-spoiler'])
 const alignments = new Set(['left', 'center', 'right'])
 
@@ -165,7 +178,7 @@ export function renderBBCode(source: string) {
   )
   const document = new DOMParser().parseFromString(clean, 'text/html')
   for (const link of document.querySelectorAll('a[href]')) {
-    let href = link.getAttribute('href') ?? ''
+    let href = unescapeSource(link.getAttribute('href') ?? '')
     try {
       href = decodeURIComponent(href)
     } catch {
@@ -192,13 +205,14 @@ export function renderBBCode(source: string) {
       element.style.fontSize = size
     if (alignments.has(align)) element.style.textAlign = align
   }
-  for (const image of document.querySelectorAll('img')) {
-    const source = image.getAttribute('src') ?? ''
+  for (const image of document.querySelectorAll('img[src]')) {
+    const source = unescapeSource(image.getAttribute('src') ?? '')
     if (
       /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(source) &&
       !/^https:\/\//i.test(source)
     )
       image.removeAttribute('src')
+    else image.setAttribute('src', source)
   }
   return `<div class="bbcode-content">${document.body.innerHTML}</div>`
 }

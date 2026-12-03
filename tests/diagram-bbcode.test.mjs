@@ -211,7 +211,9 @@ test('Mermaid and BBCode edit, preview, and export without executing content', {
       '[box=Rules]Be kind[/box][spoilerbox]Twist[/spoilerbox]',
       'A [spoiler]secret[/spoiler], [c]inline[/c], [strike]gone[/strike] and [email=team@example.com]mail[/email].',
       '[quote="May"]Hello[/quote]',
-      '[ul][li]One[/li][/ul][ol][li]First[/li][/ol]',
+      '[ul][li]One[/li][/ul][ol][li]First[/li][/ol][ol]\n[*]Starred\n[/ol]',
+      '[email]sales&support@example.com[/email] [url=https://example.com/?a=1&b=2]query[/url]',
+      '[img class=document-notice style=position:fixed]missing.png[/img]',
       '[table][tr][th]Round[/th][th]Date[/th][/tr][tr][td]Finals[/td][td]Sep 26[/td][/tr][/table]',
       '[pre]  kept  [/pre]',
     ].join('\n'),
@@ -240,12 +242,20 @@ test('Mermaid and BBCode edit, preview, and export without executing content', {
         spoiler: one('.bbcode-spoiler')?.textContent,
         code: one('code')?.textContent,
         strike: one('s')?.textContent,
-        email: one('a[href^="mailto:"]')?.getAttribute('href'),
+        links: [...content.querySelectorAll('a[href]')].map((link) =>
+          link.getAttribute('href'),
+        ),
+        image: [
+          one('img')?.getAttribute('class'),
+          one('img')?.getAttribute('style'),
+        ],
         quote: [
           one('blockquote cite')?.textContent,
           one('blockquote p')?.textContent,
         ],
-        lists: [one('ul > li')?.textContent, one('ol > li')?.textContent],
+        lists: [...content.querySelectorAll('li')].map((item) =>
+          item.textContent.trim(),
+        ),
         table: [...content.querySelectorAll('tr')].map((row) =>
           [...row.children].map(
             (cell) => `${cell.localName}:${cell.textContent}`,
@@ -272,9 +282,14 @@ test('Mermaid and BBCode edit, preview, and export without executing content', {
       spoiler: 'secret',
       code: 'inline',
       strike: 'gone',
-      email: 'mailto:team@example.com',
+      links: [
+        'mailto:team@example.com',
+        'mailto:sales&support@example.com',
+        'https://example.com/?a=1&b=2',
+      ],
+      image: [null, null],
       quote: ['May', 'Hello'],
-      lists: ['One', 'First'],
+      lists: ['One', 'First', 'Starred'],
       table: [
         ['th:Round', 'th:Date'],
         ['td:Finals', 'td:Sep 26'],
@@ -305,6 +320,35 @@ test('Mermaid and BBCode edit, preview, and export without executing content', {
       return [getComputedStyle(pre).backgroundColor, expected]
     })
   assert.equal(codeBackground, expectedBackground)
+  // Exported HTML has no theme colors, yet code keeps a background and
+  // tables keep their borders.
+  const exportedPost = join(temp, 'forum.html')
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: path })
+  }, exportedPost)
+  await page.getByRole('button', { name: /^Export HTML$/i }).click()
+  for (let attempt = 0; attempt < 50; attempt++) {
+    if (
+      await readFile(exportedPost).then(
+        () => true,
+        () => false,
+      )
+    )
+      break
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  const exportedLook = await app.evaluate(async ({ BrowserWindow }, path) => {
+    const view = new BrowserWindow({ show: false })
+    await view.loadFile(path)
+    const look = await view.webContents.executeJavaScript(`[
+      getComputedStyle(document.querySelector('pre')).backgroundColor,
+      getComputedStyle(document.querySelector('th')).borderTopStyle,
+    ]`)
+    view.destroy()
+    return look
+  }, exportedPost)
+  assert.notEqual(exportedLook[0], 'rgba(0, 0, 0, 0)')
+  assert.equal(exportedLook[1], 'solid')
   await writeFile(
     join(temp, 'image.png'),
     Buffer.from(

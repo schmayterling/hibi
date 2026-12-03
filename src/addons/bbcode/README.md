@@ -4,7 +4,7 @@ Enable BBCode in Settings → Addons to edit `.bbcode` and `.bbc` files. Side-by
 
 Supported tags are `[b]`, `[i]`, `[u]`, `[s]` or `[strike]`, `[color]`, `[size]`, `[url]`, `[email]`, `[img]`, `[quote]`, `[code]`, `[c]`, `[pre]`, `[list]` with `[*]`, `[ul]` and `[ol]` with `[li]`, `[table]` with `[tr]`, `[th]`, and `[td]`, `[center]` or `[centre]`, `[left]`, `[right]`, `[heading]`, `[notice]`, `[spoiler]`, `[box]`, and `[spoilerbox]`. Other forum-specific tags appear as plain text.
 
-`[size]` takes a percentage from 30 to 200, as on osu! and phpBB, or `tiny`, `small`, `normal`, or `large`. Smaller numbers are tenths of the normal size, so `[size=15]` is one and a half times as large. A `[spoiler]` stays covered until you point at it or select it. A `[box=Name]` opens when you click its name.
+`[size]` takes a percentage from 30 to 200, as on osu!, or `tiny`, `small`, `normal`, or `large`. Smaller numbers are tenths of the normal size, so `[size=15]` is one and a half times as large. A `[spoiler]` stays covered until you point at it or select it. A `[box=Name]` opens when you click its name.
 
 Local images use paths relative to a saved document. HTTPS images download from their website and show again offline, as they do in Markdown notes.
 

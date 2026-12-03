@@ -2,7 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
-import { uncovered } from '../src/renderer/src/chunked-markdown.ts'
+import {
+  uncovered,
+  unindexedFrom,
+} from '../src/renderer/src/chunked-markdown.ts'
 import {
   formattedSyntax,
   restoredOpening,
@@ -83,6 +86,16 @@ test('a restored note shorter than a chunk opens parsed within its ceiling on a 
   assert.equal(uncovered(opened(48), at, note.length), true)
 })
 
+/** A clock that moves `step` ms per read; one mock per test, as a second does not come off. */
+const clock = (t) => {
+  const time = { now: 0, step: 0 }
+  t.mock.method(performance, 'now', () => {
+    time.now += time.step
+    return time.now
+  })
+  return time
+}
+
 for (const { name, spec, options = {}, parses } of [
   {
     name: 'a scroll command to it',
@@ -120,7 +133,7 @@ for (const { name, spec, options = {}, parses } of [
     const deep = doc.indexOf('line 1500 ')
     // Opened deep in the note with the caret there, its start has no nodes.
     // The clock stands still while it opens, so its parse ends.
-    t.mock.method(performance, 'now', () => 0)
+    const time = clock(t)
     const syntax = formattedSyntax(options)
     const state = EditorState.create({
       doc,
@@ -129,11 +142,7 @@ for (const { name, spec, options = {}, parses } of [
     })
     assert.equal(uncovered(syntax.tree(state), 0, 200), true)
     // 10 ms per clock read: a regular slice ends at its first check.
-    let now = 0
-    t.mock.method(performance, 'now', () => {
-      now += 10
-      return now
-    })
+    time.step = 10
     const next = state.update(spec).state
     t.mock.restoreAll()
     assert.equal(uncovered(syntax.tree(next), 0, 200), !parses)
@@ -142,11 +151,8 @@ for (const { name, spec, options = {}, parses } of [
 test('a scroll command to text an unfinished parse went past parses it before its draw', (t) => {
   // At 10 ms per clock read the restored opening ends early: its parse is
   // past the note's start, which it left without nodes.
-  let now = 0
-  t.mock.method(performance, 'now', () => {
-    now += 10
-    return now
-  })
+  const time = clock(t)
+  time.step = 10
   const syntax = formattedSyntax({})
   const state = EditorState.create({
     doc,
@@ -156,34 +162,70 @@ test('a scroll command to text an unfinished parse went past parses it before it
     ],
   })
   assert.equal(uncovered(syntax.tree(state), 0, 200), true)
-  t.mock.method(performance, 'now', () => now)
+  time.step = 0
   const next = state.update({ effects: EditorView.scrollIntoView(0) }).state
   t.mock.restoreAll()
   assert.equal(uncovered(syntax.tree(next), 0, 200), false)
 })
 
-test("a scroll command to text an edit's unfinished reparse went past parses it before its draw", (t) => {
+test("a scroll command to text an edit's unfinished reparse went past parses it and keeps the rest of the note", (t) => {
   const deep = doc.indexOf('line 1500 ')
-  t.mock.method(performance, 'now', () => 0)
+  const time = clock(t)
   const syntax = formattedSyntax({})
   const opened = EditorState.create({
     doc,
     selection: { anchor: deep },
     extensions: [restoredOpening.of(deep), syntax.extension],
   })
+  assert.equal(unindexedFrom(syntax.tree(opened)), null)
   // At 10 ms per clock read an edit's reparse stops after a step, past the
   // note's start, which it left without nodes.
-  let now = 0
-  t.mock.method(performance, 'now', () => {
-    now += 10
-    return now
-  })
+  time.step = 10
   const edited = opened.update({
     changes: { from: deep + 12, insert: 'x' },
   }).state
   assert.equal(uncovered(syntax.tree(edited), 0, 200), true)
-  t.mock.method(performance, 'now', () => now)
+  time.step = 0
   const next = edited.update({ effects: EditorView.scrollIntoView(0) }).state
   t.mock.restoreAll()
-  assert.equal(uncovered(syntax.tree(next), 0, 200), false)
+  const tree = syntax.tree(next)
+  assert.equal(uncovered(tree, 0, 200), false)
+  // The new parse starts from what the edit's did, so the text after the
+  // edit keeps its index.
+  assert.equal(unindexedFrom(tree), null)
+})
+
+test("an edit's reparse that a scroll command starts over keeps the edit's layout until it ends", (t) => {
+  const deep = doc.indexOf('line 1500 ')
+  const time = clock(t)
+  const syntax = formattedSyntax({})
+  const opened = EditorState.create({
+    doc,
+    selection: { anchor: deep },
+    extensions: [restoredOpening.of(deep), syntax.extension],
+  })
+  time.step = 10
+  const edited = opened.update({
+    changes: { from: deep + 12, insert: 'x' },
+  }).state
+  assert.equal(syntax.settling(edited), true)
+  // At 50 ms per clock read the new parse stops after its first step.
+  time.step = 50
+  const next = edited.update({ effects: EditorView.scrollIntoView(0) }).state
+  t.mock.restoreAll()
+  assert.equal(syntax.settling(next), true)
+})
+
+test('scroll commands to text ahead of an unfinished parse let it read on', (t) => {
+  const note = 'short paragraph\n\n'.repeat(3000)
+  const time = clock(t)
+  time.step = 50
+  const syntax = formattedSyntax({})
+  let state = EditorState.create({ doc: note, extensions: syntax.extension })
+  // Each command's parse takes a step; one that started over each time would
+  // stay where the first stopped.
+  for (let command = 0; command < 10; command++)
+    state = state.update({ effects: EditorView.scrollIntoView(4096) }).state
+  t.mock.restoreAll()
+  assert.equal(uncovered(syntax.tree(state), 0, 8192), false)
 })

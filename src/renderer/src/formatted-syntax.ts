@@ -311,6 +311,11 @@ function syntaxField(options: FormattedSyntaxOptions) {
         return { ...value, ahead: { parse, window } }
     }
   }
+  /** What each parse started from, for a new parse to take over from. */
+  const inputs = new WeakMap<
+    ChunkedPartialParse,
+    { fragments: readonly TreeFragment[]; joined: boolean }
+  >()
   const start = (
     state: EditorState,
     fragments: readonly TreeFragment[],
@@ -321,21 +326,15 @@ function syntaxField(options: FormattedSyntaxOptions) {
     budget = slice,
   ) => {
     const prefix = prefixOf(state)
-    return run(
-      chunkedFor(state).startChunkedParse(
-        new DocInput(state.doc),
-        fragments,
-        demand,
-        prefix,
-        joined,
-      ),
+    const parse = chunkedFor(state).startChunkedParse(
+      new DocInput(state.doc),
+      fragments,
       demand,
       prefix,
-      settling,
-      retained,
-      false,
-      budget,
+      joined,
     )
+    inputs.set(parse, { fragments, joined })
+    return run(parse, demand, prefix, settling, retained, false, budget)
   }
   const field = StateField.define<Syntax>({
     create(state) {
@@ -448,10 +447,6 @@ function syntaxField(options: FormattedSyntaxOptions) {
       // draws it, as a restored view does. The view's own demand comes on the
       // next task, after a slow machine has painted the text as written.
       let budget = slice
-      // An unfinished parse that went past the target left it pending and
-      // only reads on, so a new parse from its verified chunks takes over. A
-      // settling one stays settling: the view keeps its layout mapped until
-      // the new parse ends, which within the budget is before the draw.
       let restart = false
       const target = scrollsTo(transaction)
       if (target !== null) {
@@ -463,13 +458,36 @@ function syntaxField(options: FormattedSyntaxOptions) {
           demand = jump
           moved = true
           budget = firstSlice
-          restart = value.parse !== null && value.parse.parsedPos > jump.from
+          // An unfinished parse only reads on, so text it left pending behind
+          // it needs a new parse from what this one started from.
+          restart =
+            value.parse !== null &&
+            uncovered(
+              value.tree,
+              jump.from,
+              Math.min(jump.to, value.parse.parsedPos),
+            )
         }
       }
       if (near && !moved && !resumed)
         return parseNear(value, transaction.state, near.window, near.deadline)
       if (demand === value.demand && !resumed) return value
-      if (value.parse && !restart) {
+      // A restarted settling parse stays settling: the view keeps its layout
+      // mapped until the new parse ends, which within the budget is before
+      // the draw.
+      const origin =
+        restart && value.parse ? inputs.get(value.parse) : undefined
+      if (origin)
+        return start(
+          transaction.state,
+          origin.fragments,
+          demand,
+          value.settling,
+          value.retained,
+          origin.joined,
+          budget,
+        )
+      if (value.parse) {
         value.parse.setDemand(demand)
         // An edit's reparse still lacks the edited chunks on a new viewport:
         // the layout stays mapped, or a table's open cell editor would go.
@@ -490,7 +508,7 @@ function syntaxField(options: FormattedSyntaxOptions) {
         transaction.state,
         TreeFragment.addTree(value.tree),
         demand,
-        value.settling,
+        false,
         value.retained,
         false,
         budget,

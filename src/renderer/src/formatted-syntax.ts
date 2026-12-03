@@ -55,7 +55,7 @@ import {
   formattedTextFeatures,
   inlineStops,
 } from './formatted-contributions.ts'
-import { keepRead, keepReading } from './reading-position.ts'
+import { keepRead, keepReading, scrollsTo } from './reading-position.ts'
 
 /**
  * The formatted view owns its syntax tree. A transaction parses for at most
@@ -100,6 +100,8 @@ export const restoredOpening = Facet.define<number, number | null>({
  * running at the limit finishes past it.
  */
 const restoredFirstSlice = 48
+/** Text either side of a scroll command's target that parses before it is drawn. */
+const jumpReach = 4096
 
 const setDemand = StateEffect.define<Demand>()
 const resume = StateEffect.define<boolean>()
@@ -439,6 +441,23 @@ function syntaxField(options: FormattedSyntaxOptions) {
           TreeFragment.applyChanges(value.retained, ranges),
         )
       }
+      // A scroll command to text the tree leaves unparsed, as a jump back to
+      // text far from where the parse kept its nodes, parses it before the view
+      // draws it, as a restored view does. The view's own demand comes on the
+      // next task, after a slow machine has painted the text as written.
+      let budget = slice
+      const target = scrollsTo(transaction)
+      if (target !== null) {
+        const jump = {
+          from: Math.max(0, target - jumpReach),
+          to: Math.min(state.doc.length, target + jumpReach),
+        }
+        if (uncovered(value.tree, jump.from, jump.to)) {
+          demand = jump
+          moved = true
+          budget = restoredFirstSlice
+        }
+      }
       if (near && !moved && !resumed)
         return parseNear(value, transaction.state, near.window, near.deadline)
       if (demand === value.demand && !resumed) return value
@@ -453,6 +472,7 @@ function syntaxField(options: FormattedSyntaxOptions) {
           value.settling,
           value.retained,
           oneStep,
+          budget,
         )
       }
       // The viewport needs its text now; an unfinished parse ahead starts over later.
@@ -464,6 +484,8 @@ function syntaxField(options: FormattedSyntaxOptions) {
         demand,
         false,
         value.retained,
+        false,
+        budget,
       )
     },
   })

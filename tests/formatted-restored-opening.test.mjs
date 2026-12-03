@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { EditorState } from '@codemirror/state'
+import { EditorView } from '@codemirror/view'
 import { uncovered } from '../src/renderer/src/chunked-markdown.ts'
 import {
   formattedSyntax,
@@ -81,3 +82,38 @@ test('a restored note shorter than a chunk opens parsed within its ceiling on a 
   // The ceiling still ends a parse step that takes all of it.
   assert.equal(uncovered(opened(48), at, note.length), true)
 })
+
+for (const { name, spec, parses } of [
+  {
+    name: 'a scroll command to it',
+    spec: { effects: EditorView.scrollIntoView(0) },
+    parses: true,
+  },
+  {
+    name: 'a selection moved there with a scroll',
+    spec: { selection: { anchor: 0 }, scrollIntoView: true },
+    parses: true,
+  },
+  {
+    name: 'a selection moved there without a scroll',
+    spec: { selection: { anchor: 0 } },
+    parses: false,
+  },
+])
+  test(`text the parse has not reached parses before its draw after ${name}: ${parses}`, (t) => {
+    // The clock stands still, so a parse that starts runs to its end.
+    t.mock.method(performance, 'now', () => 0)
+    const syntax = formattedSyntax({})
+    // Opened deep in the note, its start has no nodes yet.
+    const state = EditorState.create({
+      doc,
+      extensions: [
+        restoredOpening.of(doc.indexOf('line 1500 ')),
+        syntax.extension,
+      ],
+    })
+    assert.equal(uncovered(syntax.tree(state), 0, 200), true)
+    const next = state.update(spec).state
+    t.mock.restoreAll()
+    assert.equal(uncovered(syntax.tree(next), 0, 200), !parses)
+  })

@@ -1,4 +1,9 @@
-import { Annotation, Facet, type Transaction } from '@codemirror/state'
+import {
+  Annotation,
+  Facet,
+  type SelectionRange,
+  type Transaction,
+} from '@codemirror/state'
 import { EditorView, ViewPlugin } from '@codemirror/view'
 import { focusedEditor, readDOMPosition } from './native-dom-selection.ts'
 import { isViewDead } from './view-death.ts'
@@ -328,6 +333,17 @@ const revealed = Annotation.define<boolean>()
 // ponytail: CodeMirror exports no type for its scroll command's effect; its
 // value's class names it. A public effect type would replace this.
 const scrollTarget = (EditorView.scrollIntoView(0).value as object).constructor
+
+/** Where a transaction asks the view to scroll, if it does: its last command, as the view reads it. */
+export function scrollsTo(transaction: Transaction): number | null {
+  let target: number | null = null
+  for (const effect of transaction.effects)
+    if (effect.value instanceof scrollTarget)
+      target = (effect.value as { range: SelectionRange }).range.head
+  if (target === null && transaction.scrollIntoView)
+    target = transaction.state.selection.main.head
+  return target
+}
 
 /** Whether a transaction asks the view to scroll, other than to a reading position. */
 function asksScroll(transaction: Transaction) {

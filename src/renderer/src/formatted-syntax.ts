@@ -55,7 +55,7 @@ import {
   formattedTextFeatures,
   inlineStops,
 } from './formatted-contributions.ts'
-import { keepRead, keepReading } from './reading-position.ts'
+import { keepRead, keepReading, scrollsTo } from './reading-position.ts'
 
 /**
  * The formatted view owns its syntax tree. A transaction parses for at most
@@ -100,6 +100,8 @@ export const restoredOpening = Facet.define<number, number | null>({
  * running at the limit finishes past it.
  */
 const restoredFirstSlice = 48
+/** Text either side of a scroll command's target that parses before it is drawn. */
+const jumpReach = 4096
 
 const setDemand = StateEffect.define<Demand>()
 const resume = StateEffect.define<boolean>()
@@ -234,6 +236,11 @@ function syntaxField(options: FormattedSyntaxOptions) {
     return Math.min(prefix, state.doc.length)
   }
   const slice = options.slice ?? 8
+  // A smaller slice set by the caller still bounds it.
+  const firstSlice = Math.min(
+    restoredFirstSlice,
+    options.slice ?? restoredFirstSlice,
+  )
   const run = (
     parse: ChunkedPartialParse,
     demand: Demand,
@@ -304,6 +311,11 @@ function syntaxField(options: FormattedSyntaxOptions) {
         return { ...value, ahead: { parse, window } }
     }
   }
+  /** What each parse started from, for a new parse to take over from. */
+  const inputs = new WeakMap<
+    ChunkedPartialParse,
+    { fragments: readonly TreeFragment[]; joined: boolean }
+  >()
   const start = (
     state: EditorState,
     fragments: readonly TreeFragment[],
@@ -314,21 +326,15 @@ function syntaxField(options: FormattedSyntaxOptions) {
     budget = slice,
   ) => {
     const prefix = prefixOf(state)
-    return run(
-      chunkedFor(state).startChunkedParse(
-        new DocInput(state.doc),
-        fragments,
-        demand,
-        prefix,
-        joined,
-      ),
+    const parse = chunkedFor(state).startChunkedParse(
+      new DocInput(state.doc),
+      fragments,
       demand,
       prefix,
-      settling,
-      retained,
-      false,
-      budget,
+      joined,
     )
+    inputs.set(parse, { fragments, joined })
+    return run(parse, demand, prefix, settling, retained, false, budget)
   }
   const field = StateField.define<Syntax>({
     create(state) {
@@ -341,10 +347,7 @@ function syntaxField(options: FormattedSyntaxOptions) {
         false,
         [],
         false,
-        // A smaller slice set by the caller still bounds it.
-        restored === null
-          ? slice
-          : Math.min(restoredFirstSlice, options.slice ?? restoredFirstSlice),
+        restored === null ? slice : firstSlice,
       )
     },
     update(value, transaction) {
@@ -439,9 +442,66 @@ function syntaxField(options: FormattedSyntaxOptions) {
           TreeFragment.applyChanges(value.retained, ranges),
         )
       }
+      // A scroll command to text the tree leaves unparsed, as a jump back to
+      // text far from where the parse kept its nodes, parses it before the view
+      // draws it, as a restored view does. The view's own demand comes on the
+      // next task, after a slow machine has painted the text as written.
+      let budget = slice
+      let restart = false
+      const target = scrollsTo(transaction)
+      if (target !== null) {
+        const jump = {
+          from: Math.max(0, target - jumpReach),
+          to: Math.min(state.doc.length, target + jumpReach),
+        }
+        if (uncovered(value.tree, jump.from, jump.to)) {
+          demand = jump
+          moved = true
+          budget = firstSlice
+          // An unfinished parse only reads on, so text it left pending behind
+          // it needs a new parse from what this one started from.
+          restart =
+            value.parse !== null &&
+            uncovered(
+              value.tree,
+              jump.from,
+              Math.min(jump.to, value.parse.parsedPos),
+            )
+        }
+      }
       if (near && !moved && !resumed)
         return parseNear(value, transaction.state, near.window, near.deadline)
       if (demand === value.demand && !resumed) return value
+      // A restarted settling parse stays settling: the view keeps its layout
+      // mapped until the new parse ends, which within the budget is before
+      // the draw.
+      const origin =
+        restart && value.parse ? inputs.get(value.parse) : undefined
+      if (origin && value.parse) {
+        // What the parse verified before where it is, and what it started
+        // from after that, such as an edit's mapped or indexed text.
+        const at = value.parse.parsedPos
+        const length = state.doc.length
+        const verified = TreeFragment.applyChanges(
+          TreeFragment.addTree(value.tree),
+          [{ fromA: at, toA: length, fromB: at, toB: length }],
+          0,
+        )
+        const ahead = TreeFragment.applyChanges(
+          origin.fragments,
+          [{ fromA: 0, toA: at, fromB: 0, toB: at }],
+          0,
+        )
+        return start(
+          transaction.state,
+          [...verified, ...ahead],
+          demand,
+          value.settling,
+          value.retained,
+          origin.joined,
+          budget,
+        )
+      }
       if (value.parse) {
         value.parse.setDemand(demand)
         // An edit's reparse still lacks the edited chunks on a new viewport:
@@ -453,6 +513,7 @@ function syntaxField(options: FormattedSyntaxOptions) {
           value.settling,
           value.retained,
           oneStep,
+          budget,
         )
       }
       // The viewport needs its text now; an unfinished parse ahead starts over later.
@@ -464,6 +525,8 @@ function syntaxField(options: FormattedSyntaxOptions) {
         demand,
         false,
         value.retained,
+        false,
+        budget,
       )
     },
   })

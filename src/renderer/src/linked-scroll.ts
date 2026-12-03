@@ -1,5 +1,5 @@
 import { focusedEditor, mappedPositionAt } from './native-dom-selection'
-import { holdReadingAt } from './reading-position'
+import { holdLinedUp } from './reading-position'
 import { editorPosition, sourcePosition, sourceView } from './source-view'
 
 /** Markdown caret alignment stays active even when linked scrolling is disabled. */
@@ -13,6 +13,8 @@ export function linkScroll(
   let leader = initial
   let frame = 0
   let refinements = 0
+  // Whether the alignment under way scrolled the other pane.
+  let scrolled = false
   const paneState = (pane: HTMLElement) => {
     const content = pane.querySelector('.cm-content')
     const view = content && sourceView(content)
@@ -78,6 +80,7 @@ export function linkScroll(
       top: target.scrollTop + y - (point.top + point.bottom) / 2,
       view: to,
       at,
+      drawnTop: destination?.top ?? null,
     }
   }
   const sync = () => {
@@ -101,20 +104,27 @@ export function linkScroll(
       Math.min(top, target.scrollHeight - target.clientHeight),
     )
     const lined = Math.abs(target.scrollTop - clamped) < 1
-    // Through new heights the view keeps the text it reads as the reader's
-    // place, else the text at its pane's top. Unlinked, nothing lines the
-    // panes up again after that, so the lined-up line is held as the place.
-    // A line just scrolled to is drawn, and can be held, a frame later.
-    if (lined) {
-      if (aligned && !syncScrolling) holdReadingAt(aligned.view, aligned.at)
+    // Through new heights the view keeps its own place still. Unlinked,
+    // nothing lines the panes up again after that, so a line this alignment
+    // scrolled to is held as the place, where it is drawn a frame after the
+    // last scroll: lined up, or as near as the pane's end lets it come.
+    const drawnTop = aligned?.drawnTop ?? null
+    if (lined || refinements > 3) {
+      if (aligned && drawnTop !== null && scrolled && !syncScrolling)
+        holdLinedUp(aligned.view, aligned.at, drawnTop)
       return
     }
     target.scrollTop = clamped
-    if (markdown && refinements++ < 3) frame = requestAnimationFrame(sync)
+    scrolled = true
+    if (markdown) {
+      refinements++
+      frame = requestAnimationFrame(sync)
+    }
   }
   const schedule = () => {
     cancelAnimationFrame(frame)
     refinements = 0
+    scrolled = false
     frame = requestAnimationFrame(sync)
   }
   const scroll = (event: Event) => {

@@ -2,7 +2,11 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { EditorSelection, EditorState } from '@codemirror/state'
 import { EditorView, ViewPlugin } from '@codemirror/view'
-import { keepRead, keepReading } from '../src/renderer/src/reading-position.ts'
+import {
+  holdLinedUp,
+  keepRead,
+  keepReading,
+} from '../src/renderer/src/reading-position.ts'
 import { isViewDead, viewDied } from '../src/renderer/src/source-session.ts'
 
 /** An element whose scroll stays within what it scrolls, as a page's does. */
@@ -420,4 +424,52 @@ test('a view that dies with text held at the top is not read or scrolled on resi
   resize()
   assert.equal(view.deadReads, 0)
   assert.equal(pane.scrollTop, 500)
+})
+
+/**
+ * A reader whose own caret, at 50, is drawn at 100 while the line at 200,
+ * which another pane lined up with its caret, is drawn at 300. `lower` moves
+ * only that line, as new heights between the two do.
+ */
+function linedUp(t) {
+  const reading = reader(t)
+  let caretTop = 100
+  let linedTop = 300
+  reading.view.hasFocus = false
+  reading.view.coordsAtPos = (pos) => {
+    const top = pos === 200 ? linedTop : caretTop
+    return { top, bottom: top + 16 }
+  }
+  holdLinedUp(reading.view, 200, linedTop)
+  return {
+    ...reading,
+    lower: (by) => (linedTop += by),
+    lowerCaret: (by) => (caretTop += by),
+  }
+}
+
+test('a line lined up with another pane keeps still through new heights, not the view\'s own caret', async (t) => {
+  const { view, pane, lower } = linedUp(t)
+  keepReading(view)
+  lower(40)
+  await Promise.resolve()
+  assert.equal(pane.scrollTop, 540)
+})
+
+test('once the pane scrolls elsewhere the view\'s own caret is the place again', async (t) => {
+  const { view, pane, lowerCaret } = linedUp(t)
+  pane.scrollTop = 800
+  keepReading(view)
+  lowerCaret(40)
+  await Promise.resolve()
+  assert.equal(pane.scrollTop, 840)
+})
+
+test('text held at the top of a tall block stays held through a resize when a line is lined up', (t) => {
+  const { view, pane, scroll, resize, shift } = topReader(t)
+  scroll()
+  holdLinedUp(view, 60, 300)
+  shift(40)
+  resize()
+  assert.equal(pane.scrollTop, 540)
 })

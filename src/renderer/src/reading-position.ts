@@ -40,6 +40,8 @@ type Reading = {
   scrollRequest: number
   /** Read from the text at the top of a block taller than the pane, for as long as the pane stays. */
   isTop?: boolean
+  /** Lined up with another pane's caret, which the reader follows while this view has no focus. */
+  linedUp?: boolean
 }
 const reading = new WeakMap<EditorView, Reading | null>()
 
@@ -107,8 +109,17 @@ function readingPosition(view: EditorView): Reading | null {
     bottom: window.innerHeight,
   }
   let pos = view.state.selection.main.head
-  // A caret the view placed is not where the reader is.
-  let at = view.state.facet(placedSelection) ? null : view.coordsAtPos(pos, 1)
+  const lined = anchors.get(view)
+  const linedUp =
+    lined?.position.linedUp === true &&
+    !view.hasFocus &&
+    stayed(view, lined.position, lined.scroll)
+  // A caret the view placed is not where the reader is, nor is its own caret
+  // while the reader follows another pane's.
+  let at =
+    linedUp || view.state.facet(placedSelection)
+      ? null
+      : view.coordsAtPos(pos, 1)
   if (!at || at.top < top || at.top > bottom) {
     // The place held last, while nothing but holding it scrolled the pane:
     // read again, the text at the top of a line the editor lays out again
@@ -381,15 +392,22 @@ function hold(view: EditorView, position: Reading) {
 }
 
 /**
- * Holds the text at `pos` where the pane shows it now as the reader's place,
- * until anything else scrolls the pane, as a line another pane scrolled this
- * one to: new heights then keep that line still, not the pane's top.
+ * Holds the text at `pos`, drawn `top` on screen, as the reader's place until
+ * anything else scrolls the pane: the line another pane scrolled this one to,
+ * to line it up with its caret. New heights then keep that line still, not
+ * this view's own caret or the pane's top. `top` is passed in because reading
+ * it can run a measure, which can end the view.
  */
-export function holdReadingAt(view: EditorView, pos: number) {
+export function holdLinedUp(view: EditorView, pos: number, top: number) {
   if (isViewDead(view)) return
-  const at = view.coordsAtPos(pos, 1)
-  const position = at && reader(view, scrollingPane(view), pos, at.top)
-  if (position) hold(view, position)
+  // Text held at the top of a block taller than the pane is also put back
+  // after a resize, which this hold is not.
+  const held = anchors.get(view)
+  if (held?.position.isTop && stayed(view, held.position, held.scroll)) return
+  const position = reader(view, scrollingPane(view), pos, top)
+  if (!position) return
+  kept.delete(view)
+  hold(view, { ...position, linedUp: true })
 }
 
 /**

@@ -1605,9 +1605,9 @@ export async function loadDocument(
     throw new Error(
       'The document changed while opening another file. Try again.',
     )
-  // Opening and every save run under the file-operation lock, and a tab with
-  // this file returned above, so no save of it is running. A copy that cannot
-  // be removed now is tried again the next time the note opens.
+  // Opening and every save of a tab run under the file-operation lock, and a
+  // tab with this file returned above, so no save of it is running. A copy that
+  // cannot be removed now is tried again the next time the note opens.
   await removeUnfinishedCopies(chosen).catch(() => {})
   if (remember && chosen !== path && !isEmptyTab()) rememberLocation()
   if (!(await startTab(window, true))) return null

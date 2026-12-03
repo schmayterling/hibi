@@ -46,6 +46,7 @@ import {
   markedReadOnly,
   matchesMarkdown,
   readMarkdownChunks,
+  removeUnfinishedCopies,
   validateMarkdown,
   writeMarkdown,
   writeText,
@@ -1604,6 +1605,9 @@ export async function loadDocument(
     throw new Error(
       'The document changed while opening another file. Try again.',
     )
+  // No tab has this file, so none of its saves is running. A copy that cannot
+  // be removed now is tried again the next time the note opens.
+  await removeUnfinishedCopies(chosen).catch(() => {})
   if (remember && chosen !== path && !isEmptyTab()) rememberLocation()
   if (!(await startTab(window, true))) return null
   path = chosen

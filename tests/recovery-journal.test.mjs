@@ -232,6 +232,49 @@ test('after a killed process the prompt gets the text back, the file untouched, 
   )
 })
 
+test('a save cut short by a kill leaves no copy beside the note once the note opens again', {
+  timeout: 120000,
+}, async (t) => {
+  const { profile, file, launch } = await note(t)
+  const leftovers = async () =>
+    (await readdir(profile)).filter((name) =>
+      /^\.note\.md\.[0-9a-f-]{36}\.tmp$/.test(name),
+    )
+  const first = await launch()
+  await first.open('original')
+  await first.edit('words being saved')
+  await first.kept('words being saved')
+  // The save stops once its copy exists, so the kill lands in the middle of it.
+  await first.app.evaluate(() => {
+    const promises = process.getBuiltinModule('node:fs/promises')
+    const { open } = promises
+    globalThis.copyStarted = new Promise((resolve) => {
+      promises.open = async (...args) => {
+        const handle = await open(...args)
+        if (!/\.note\.md\..*\.tmp$/.test(String(args[0]))) return handle
+        resolve()
+        return new Promise(() => {})
+      }
+    })
+    process.getBuiltinModule('node:module').syncBuiltinESMExports()
+  })
+  await pressShortcut(first.app, `${mod}+s`)
+  await first.app.evaluate(() => globalThis.copyStarted)
+  await first.kill()
+  assert.equal((await leftovers()).length, 1)
+  assert.equal(await readFile(file, 'utf8'), 'original')
+  // Another note's copy stays until that note opens.
+  const other = `.other.md.${randomUUID()}.tmp`
+  await writeFile(join(profile, other), 'another note')
+
+  const second = await launch()
+  await second.page.getByRole('button', { name: 'Restore note.md' }).click()
+  await second.shows('words being saved')
+  assert.deepEqual(await leftovers(), [])
+  assert.equal(await readFile(file, 'utf8'), 'original')
+  assert.ok((await readdir(profile)).includes(other))
+})
+
 test('typing nonstop loses about the last second to a kill', {
   timeout: 180000,
 }, async (t) => {

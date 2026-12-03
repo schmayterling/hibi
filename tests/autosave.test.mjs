@@ -662,6 +662,44 @@ test('a read-only note is left alone and says so, until it can be written', {
   await page.locator('.toast').waitFor({ state: 'detached' })
 })
 
+// A full disk cannot be made on a CI runner, so the save's copy is refused as
+// the system would refuse it there, and a folder Hibi cannot write to the same way.
+for (const [code, place, why] of [
+  ['EACCES', 'in a folder Hibi cannot write to', /permission/],
+  ['ENOSPC', 'on a full disk', /disk is full/],
+])
+  test(`a note ${place} stays unchanged, and autosave says why in words`, {
+    timeout: 60000,
+    skip:
+      process.platform === 'win32' &&
+      code === 'EACCES' &&
+      'Windows reports a refused copy as a note another program holds',
+  }, async (t) => {
+    const { app, page, rich, pill, file } = await openNote(t)
+    await pill.getByText('Autosave · saved').waitFor()
+    await app.evaluate((_, code) => {
+      const promises = process.getBuiltinModule('node:fs/promises')
+      const { open } = promises
+      promises.open = async (...args) => {
+        const path = String(args[0])
+        if (/\.note\.md\..*\.tmp$/.test(path))
+          throw Object.assign(new Error(`${code}: refused, open '${path}'`), {
+            code,
+          })
+        return open(...args)
+      }
+      process.getBuiltinModule('node:module').syncBuiltinESMExports()
+    }, code)
+    await replaceRichText(page, rich, 'typed with nowhere to go')
+    await pill.getByText('Autosave · paused').waitFor()
+    const reason = await pill.getAttribute('data-tooltip')
+    assert.match(reason, /note\.md/)
+    assert.match(reason, why)
+    // No system error code, IPC wrapper or temporary file path.
+    assert.doesNotMatch(reason, new RegExp(`${code}|remote method|\\.tmp`))
+    assert.equal(await readFile(file, 'utf8'), 'original')
+  })
+
 test('text a program writes while autosave fills its copy stays, and autosave pauses', {
   timeout: 60000,
 }, async (t) => {

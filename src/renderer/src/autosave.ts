@@ -4,6 +4,7 @@ import {
   type AutosavePreferences as Preferences,
 } from '../../shared/autosave-preferences'
 import type { DocumentState } from '../../shared/desktop'
+import { errorMessage } from '../../shared/errors'
 import { stored } from '../../ui/stored-preference'
 import type { ToastApi, ToastHandle } from '../../ui/toasts'
 import { documentRuntime } from './document-runtime'
@@ -200,10 +201,7 @@ export function useAutosave(
             setResult({
               ...identity,
               status: 'error',
-              message:
-                error instanceof Error
-                  ? error.message
-                  : 'Could not save this file.',
+              message: errorMessage(error),
             })
           } finally {
             documentRuntime.endSave(token)

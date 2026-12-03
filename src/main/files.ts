@@ -30,6 +30,25 @@ export const markedReadOnly = (path: string) =>
     { code: 'EREADONLY' },
   )
 
+/** Keeps the error's code: callers tell held notes and conflicts apart by it. */
+function refusedNoteWrite(path: string, error: unknown): unknown {
+  const code = (error as NodeJS.ErrnoException)?.code ?? ''
+  const denied = ['EACCES', 'EPERM', 'EROFS'].includes(code)
+  const full = ['ENOSPC', 'EDQUOT'].includes(code)
+  // Windows reports a note another program holds with these codes, and its callers say so.
+  if (fileHeldOpen(error) || (!denied && !full)) return error
+  const name = basename(path)
+  return Object.assign(
+    new Error(
+      denied
+        ? `Could not save ${name} because Hibi does not have permission to change files in its folder, or the folder is read-only. Your text is still here and nothing was saved. Save it in a folder Hibi can write to.`
+        : `Could not save ${name} because its disk is full. Your text is still here and nothing was saved. Free up space and save again.`,
+      { cause: error },
+    ),
+    { code },
+  )
+}
+
 export function validateMarkdown(value: unknown): asserts value is string {
   if (typeof value !== 'string')
     throw new Error('Choose a UTF-8 text document.')
@@ -150,7 +169,9 @@ export async function writeMarkdown(
     renameDelays,
     onRefused,
     expected,
-  )
+  ).catch((error: unknown) => {
+    throw refusedNoteWrite(path, error)
+  })
   // A recovery copy goes after a save: the rename has to last a power cut first.
   await syncFolder(dirname(path))
 }

@@ -415,6 +415,71 @@ test('behind the switch, properties edit notes with crlf line breaks and a byte 
   }
 })
 
+test('behind the switch, a properties field reached while the note opens keeps the focus', {
+  timeout: 60000,
+}, async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'hibi-formatted-properties-'))
+  const file = join(folder, 'notes', 'note.md')
+  await mkdir(join(folder, 'notes'))
+  await writeFile(file, '---\ntitle: A\n---\n\n# Title\n')
+  const app = await electron.launch({
+    args: [resolve('.'), `--user-data-dir=${join(folder, 'profile')}`],
+  })
+  t.after(async () => {
+    await app.close()
+    await rm(folder, { recursive: true, force: true })
+  })
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async () => ({ response: 1 })
+  })
+  const page = await app.firstWindow()
+  await waitForDocumentEditor(app, page)
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showOpenDialog = async () => ({
+      canceled: false,
+      filePaths: [path],
+    })
+  }, file)
+  // The reader reaches the title field as soon as it takes input, before the
+  // formatted view below it is ready.
+  await page.evaluate(() => {
+    const reach = () => {
+      const label = [
+        ...document.querySelectorAll('.rich-pane .frontmatter label'),
+      ].find((each) => each.textContent.trim() === 'title')
+      const field = label && document.getElementById(label.htmlFor)
+      if (!field || field.disabled || window.reachedField) return
+      window.reachedField = field
+      field.focus()
+    }
+    new MutationObserver(reach).observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['disabled'],
+    })
+  })
+  await pressShortcut(app, `${mod}+o`)
+  await page
+    .locator('.editor-panes[data-source-ready="true"] .rich-pane .hibi-lp-h1', {
+      hasText: 'Title',
+    })
+    .waitFor()
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.insertText('AB')
+  const expected = '---\ntitle: AB\n---\n\n# Title\n'
+  await waitForAsync(
+    page,
+    async (expected) => (await window.hibi.getDocument()).markdown === expected,
+    expected,
+  ).catch(async () =>
+    assert.equal(
+      (await page.evaluate(() => window.hibi.getDocument())).markdown,
+      expected,
+    ),
+  )
+})
+
 test('behind the switch, frontmatter after a byte order mark shows once', {
   timeout: 120000,
 }, async (t) => {

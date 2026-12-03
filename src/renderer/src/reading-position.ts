@@ -1,6 +1,6 @@
 import { Annotation, Facet, type Transaction } from '@codemirror/state'
 import { EditorView, ViewPlugin } from '@codemirror/view'
-import { readDOMPosition } from './native-dom-selection.ts'
+import { focusedEditor, readDOMPosition } from './native-dom-selection.ts'
 import { isViewDead } from './view-death.ts'
 
 /**
@@ -112,7 +112,7 @@ function readingPosition(view: EditorView): Reading | null {
   const lined = anchors.get(view)
   const linedUp =
     lined?.position.linedUp === true &&
-    !view.hasFocus &&
+    !focusedEditor(view) &&
     stayed(view, lined.position, lined.scroll)
   // A caret the view placed is not where the reader is, nor is its own caret
   // while the reader follows another pane's.
@@ -566,6 +566,7 @@ export const keepRead = [
       keep &&
       (update.docChanged ||
         update.selectionSet ||
+        (keep.linedUp && focusedEditor(update.view)) ||
         !stayed(update.view, keep, keep.scroll))
     )
       kept.delete(update.view)

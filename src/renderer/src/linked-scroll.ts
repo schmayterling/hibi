@@ -13,8 +13,6 @@ export function linkScroll(
   let leader = initial
   let frame = 0
   let refinements = 0
-  // Whether the alignment under way scrolled the other pane.
-  let scrolled = false
   const paneState = (pane: HTMLElement) => {
     const content = pane.querySelector('.cm-content')
     const view = content && sourceView(content)
@@ -105,26 +103,25 @@ export function linkScroll(
     )
     const lined = Math.abs(target.scrollTop - clamped) < 1
     // Through new heights the view keeps its own place still. Unlinked,
-    // nothing lines the panes up again after that, so a line this alignment
-    // scrolled to is held as the place, where it is drawn a frame after the
-    // last scroll: lined up, or as near as the pane's end lets it come.
+    // nothing lines the panes up again after that, so the line lined up with
+    // the caret, or as near as the pane's end lets it come, is held as the
+    // place. A line just scrolled to is drawn, and can be held, a frame later.
     const drawnTop = aligned?.drawnTop ?? null
-    if (lined || refinements > 3) {
-      if (aligned && drawnTop !== null && scrolled && !syncScrolling)
+    if (lined) {
+      if (aligned && drawnTop !== null && !syncScrolling)
         holdLinedUp(aligned.view, aligned.at, drawnTop)
       return
     }
+    if (refinements > 3) return
     target.scrollTop = clamped
-    scrolled = true
-    if (markdown) {
-      refinements++
-      frame = requestAnimationFrame(sync)
-    }
+    // Unlinked, one more pass after the last refinement holds the line.
+    const another = refinements < 3 || !syncScrolling
+    refinements++
+    if (markdown && another) frame = requestAnimationFrame(sync)
   }
   const schedule = () => {
     cancelAnimationFrame(frame)
     refinements = 0
-    scrolled = false
     frame = requestAnimationFrame(sync)
   }
   const scroll = (event: Event) => {

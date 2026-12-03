@@ -435,7 +435,12 @@ function linedUp(t) {
   const reading = reader(t)
   let caretTop = 100
   let linedTop = 300
+  globalThis.HTMLElement = class {}
+  t.after(() => {
+    delete globalThis.HTMLElement
+  })
   reading.view.hasFocus = false
+  reading.view.contentDOM = { ownerDocument: { activeElement: null } }
   reading.view.coordsAtPos = (pos) => {
     const top = pos === 200 ? linedTop : caretTop
     return { top, bottom: top + 16 }
@@ -448,7 +453,7 @@ function linedUp(t) {
   }
 }
 
-test('a line lined up with another pane keeps still through new heights, not the view\'s own caret', async (t) => {
+test("a line lined up with another pane keeps still through new heights, not the view's own caret", async (t) => {
   const { view, pane, lower } = linedUp(t)
   keepReading(view)
   lower(40)
@@ -456,7 +461,18 @@ test('a line lined up with another pane keeps still through new heights, not the
   assert.equal(pane.scrollTop, 540)
 })
 
-test('once the pane scrolls elsewhere the view\'s own caret is the place again', async (t) => {
+test('a line lined up with another pane stops being held once its view takes focus', async (t) => {
+  const { view, pane, lower } = linedUp(t)
+  keepReading(view)
+  lower(40)
+  await Promise.resolve()
+  view.hasFocus = true
+  lower(40)
+  measured(view)
+  assert.equal(pane.scrollTop, 540)
+})
+
+test("once the pane scrolls elsewhere the view's own caret is the place again", async (t) => {
   const { view, pane, lowerCaret } = linedUp(t)
   pane.scrollTop = 800
   keepReading(view)

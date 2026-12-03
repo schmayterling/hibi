@@ -434,6 +434,24 @@ test('behind the switch, a properties field reached while the note opens keeps t
   })
   const page = await app.firstWindow()
   await waitForDocumentEditor(app, page)
+  // React reports each commit to its devtools hook once the commit's effects
+  // have run. One reported with the note's view ready has decided the focus.
+  await app.context().addInitScript(() => {
+    window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+      supportsFiber: true,
+      inject: () => 1,
+      onCommitFiberRoot() {},
+      onCommitFiberUnmount() {},
+      onPostCommitFiberRoot() {
+        const ready = document.querySelector(
+          '.editor-panes[data-source-ready="true"] .rich-pane .frontmatter',
+        )
+        if (ready) window.openingDecided = true
+      },
+    }
+  })
+  await page.reload()
+  await waitForDocumentEditor(app, page)
   await app.evaluate(({ dialog }, path) => {
     dialog.showOpenDialog = async () => ({
       canceled: false,
@@ -487,27 +505,7 @@ test('behind the switch, a properties field reached while the note opens keeps t
     ready: false,
   })
   await page.evaluate(() => window.releaseFonts())
-  await title.evaluate(
-    (field) =>
-      new Promise((resolve) => {
-        const ready = () => {
-          if (field.closest('.editor-panes').dataset.sourceReady === 'true')
-            resolve()
-          else requestAnimationFrame(ready)
-        }
-        ready()
-      }),
-  )
-  // The view takes the focus, if it does, in an effect React runs after the
-  // render that marks it ready, which has run by two frames later in practice
-  // though React does not promise it. Run late, it lets this pass only where
-  // the focus would move; where it stays, as it should, no timing changes that.
-  await page.evaluate(
-    () =>
-      new Promise((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(resolve)),
-      ),
-  )
+  await page.waitForFunction(() => window.openingDecided === true)
   assert.deepEqual(await reached(), {
     focused: true,
     blurred: false,

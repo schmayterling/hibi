@@ -510,7 +510,9 @@ export function MarkdownEditor({
       focused,
     )
   // A new view takes focus with the caret at the end of its last text, unless
-  // the user already moved focus or the caret elsewhere.
+  // the caret moved, or the focus is outside the editor or on a control in its
+  // formatted pane: one the reader reached, or an addon's editor above the
+  // text focused itself.
   const placed = useRef(false)
   useEffect(() => {
     if (!autoFocus || placed.current || !formattedReady) return

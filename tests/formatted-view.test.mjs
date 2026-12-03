@@ -434,8 +434,8 @@ test('behind the switch, a properties field reached while the note opens keeps t
   })
   const page = await app.firstWindow()
   await waitForDocumentEditor(app, page)
-  // React reports each commit to its devtools hook once the commit's effects
-  // have run. One reported with the note's view ready has decided the focus.
+  // React reports a commit with effects to its devtools hook once they have
+  // run. One reported with the note's view ready has decided the focus.
   await app.context().addInitScript(() => {
     window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
       supportsFiber: true,

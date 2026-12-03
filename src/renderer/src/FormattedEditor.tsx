@@ -530,7 +530,7 @@ export function MarkdownEditor({
       (active &&
         active !== window.document.body &&
         !content.current?.contains(active)) ||
-      // A control in the note the reader reached before the view was ready:
+      // A control in the note that had the focus before the view was ready:
       // in its text, or among the properties above it.
       (active !== view.contentDOM && pane?.contains(active))
     )

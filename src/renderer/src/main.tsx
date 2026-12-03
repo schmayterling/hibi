@@ -3600,8 +3600,11 @@ function App() {
             renderPane,
           )}
         </div>
-        {!activeAddonTab && !busy && (
-          <TabSplitDrop onSplit={(id) => void splitDocumentTab(id)} />
+        {!activeAddonTab && (
+          <TabSplitDrop
+            disabled={busy}
+            onSplit={(id) => void splitDocumentTab(id)}
+          />
         )}
         <AddonTab hidden={settingsOpen} />
         <AddonPanel hidden={settingsOpen || zen || !!activeAddonTab} />

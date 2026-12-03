@@ -689,6 +689,7 @@ test('a tab dragged onto the right half of the editor opens beside the note show
   await open(a)
   await open(b)
   await page.getByRole('tab', { name: /^a\.md/ }).click()
+  await page.getByRole('tab', { name: /^a\.md/, selected: true }).waitFor()
   await waitForAsync(
     page,
     async () => (await window.hibi.getDocument()).name === 'a.md',
@@ -733,28 +734,37 @@ test('a tab dragged onto the right half of the editor opens beside the note show
   )
   assert.ok(left.x < right.x)
   assert.equal(await zone.count(), 0)
-  // A tab closed mid-drag sends its end nowhere; the next pointer move, or
-  // files dragged in, still take the zone away.
-  const startTabDrag = () =>
-    page.evaluate(() => {
-      const data = new DataTransfer()
-      data.setData('application/x-hibi-tab', 'closed')
-      document.body.dispatchEvent(
-        new DragEvent('dragstart', { dataTransfer: data, bubbles: true }),
-      )
-    })
-  await startTabDrag()
-  await zone.waitFor()
-  await page.mouse.move(surface.x + 10, surface.y + 10)
-  await zone.waitFor({ state: 'detached' })
-  await startTabDrag()
-  await zone.waitFor()
+  // A tab closed mid-drag has left the page; its end still takes the zone
+  // away. In a narrow window the zone stays on the editor's right half.
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].setContentSize(680, 600),
+  )
+  await page.waitForFunction(() => innerWidth <= 700)
+  const narrow = await page.locator('.editor-surface').boundingBox()
   await page.evaluate(() => {
+    const tab = document.createElement('div')
+    document.body.append(tab)
     const data = new DataTransfer()
-    data.items.add(new File(['x'], 'photo.png', { type: 'image/png' }))
-    document.body.dispatchEvent(
-      new DragEvent('dragenter', { dataTransfer: data, bubbles: true }),
+    data.setData('application/x-hibi-tab', 'closed')
+    tab.dispatchEvent(
+      new DragEvent('dragstart', { dataTransfer: data, bubbles: true }),
     )
+    tab.remove()
+    window.closedTab = tab
   })
+  await zone.waitFor()
+  const placed = await zone.boundingBox()
+  assert.deepEqual(
+    [placed.x, placed.y, placed.width, placed.height].map(Math.round),
+    [
+      narrow.x + narrow.width / 2,
+      narrow.y,
+      narrow.width / 2,
+      narrow.height,
+    ].map(Math.round),
+  )
+  await page.evaluate(() =>
+    window.closedTab.dispatchEvent(new DragEvent('dragend')),
+  )
   await zone.waitFor({ state: 'detached' })
 })

@@ -440,44 +440,77 @@ test('behind the switch, a properties field reached while the note opens keeps t
       filePaths: [path],
     })
   }, file)
-  // The reader reaches the title field as soon as it takes input, before the
-  // formatted view below it is ready.
+  // The note's formatted view is ready once its font has loaded. Holding that
+  // load keeps it not ready while the reader reaches the title field.
   await page.evaluate(() => {
-    const reach = () => {
-      const label = [
-        ...document.querySelectorAll('.rich-pane .frontmatter label'),
-      ].find((each) => each.textContent.trim() === 'title')
-      const field = label && document.getElementById(label.htmlFor)
-      if (!field || field.disabled || window.reachedField) return
-      window.reachedField = field
-      field.focus()
+    const load = document.fonts.load.bind(document.fonts)
+    const held = []
+    window.releaseFonts = () => {
+      document.fonts.load = load
+      for (const run of held.splice(0)) run()
     }
-    new MutationObserver(reach).observe(document.body, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['disabled'],
-    })
+    document.fonts.load = (...args) =>
+      new Promise((resolve, reject) => {
+        held.push(() => load(...args).then(resolve, reject))
+      })
   })
   await pressShortcut(app, `${mod}+o`)
-  await page
-    .locator('.editor-panes[data-source-ready="true"] .rich-pane .hibi-lp-h1', {
-      hasText: 'Title',
-    })
-    .waitFor()
-  await page.keyboard.press('ControlOrMeta+a')
-  await page.keyboard.insertText('AB')
-  const expected = '---\ntitle: AB\n---\n\n# Title\n'
-  await waitForAsync(
-    page,
-    async (expected) => (await window.hibi.getDocument()).markdown === expected,
-    expected,
-  ).catch(async () =>
-    assert.equal(
-      (await page.evaluate(() => window.hibi.getDocument())).markdown,
-      expected,
-    ),
+  const title = page
+    .locator('.rich-pane .frontmatter')
+    .getByRole('textbox', { name: 'title', exact: true })
+  await title.waitFor()
+  await title.evaluate(
+    (field) =>
+      new Promise((resolve) => {
+        const enabled = () => {
+          if (field.disabled) requestAnimationFrame(enabled)
+          else resolve()
+        }
+        enabled()
+      }),
   )
+  await title.focus()
+  const reached = () =>
+    title.evaluate((field) => ({
+      focused: document.activeElement === field,
+      blurred: window.titleBlurred === true,
+      ready: field.closest('.editor-panes').dataset.sourceReady === 'true',
+    }))
+  await title.evaluate((field) => {
+    field.addEventListener('blur', () => {
+      window.titleBlurred = true
+    })
+  })
+  assert.deepEqual(await reached(), {
+    focused: true,
+    blurred: false,
+    ready: false,
+  })
+  await page.evaluate(() => window.releaseFonts())
+  await title.evaluate(
+    (field) =>
+      new Promise((resolve) => {
+        const ready = () => {
+          if (field.closest('.editor-panes').dataset.sourceReady === 'true')
+            resolve()
+          else requestAnimationFrame(ready)
+        }
+        ready()
+      }),
+  )
+  // The view takes the focus, if it does, in an effect React runs after the
+  // render that marks it ready; it has run two frames later.
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  )
+  assert.deepEqual(await reached(), {
+    focused: true,
+    blurred: false,
+    ready: true,
+  })
 })
 
 test('behind the switch, frontmatter after a byte order mark shows once', {

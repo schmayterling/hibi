@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
@@ -361,13 +368,17 @@ test('Mermaid and BBCode edit, preview, and export without executing content', {
   assert.notEqual(exportedLook[0], 'rgba(0, 0, 0, 0)')
   assert.equal(exportedLook[1], 'solid')
   await writeFile(
-    join(temp, 'rock&roll.png'),
+    join(temp, 'image.png'),
     Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA3sAAAAASUVORK5CYII=',
       'base64',
     ),
   )
-  await open('images.bbcode', '[img]rock&roll.png[/img]', 'BBCode')
+  await open('images.bbcode', '[img]image.png[/img]', 'BBCode')
+  await page.locator('.bbcode-content img[src^="data:image/png"]').waitFor()
+  // A local image named with & still loads.
+  await copyFile(join(temp, 'image.png'), join(temp, 'rock&roll.png'))
+  await open('rock.bbcode', '[img]rock&roll.png[/img]', 'BBCode')
   await page.locator('.bbcode-content img[src^="data:image/png"]').waitFor()
   await page.getByRole('button', { name: /^bold$/i, exact: true }).waitFor()
   const original =

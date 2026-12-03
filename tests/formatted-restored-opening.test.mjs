@@ -229,3 +229,21 @@ test('scroll commands to text ahead of an unfinished parse let it read on', (t) 
   t.mock.restoreAll()
   assert.equal(uncovered(syntax.tree(state), 0, 8192), false)
 })
+
+test('a scroll command back into text an unfinished opening read past parses it from what that opening read', (t) => {
+  const note = 'short *paragraph* text\n\n'.repeat(35000)
+  const time = clock(t)
+  time.step = 20
+  const syntax = formattedSyntax({})
+  let state = EditorState.create({
+    doc: note,
+    extensions: [restoredOpening.of(760000), syntax.extension],
+  })
+  // Scroll commands to its place carry the opening's parse far down the note.
+  for (let command = 0; command < 14; command++)
+    state = state.update({ effects: EditorView.scrollIntoView(760000) }).state
+  assert.equal(uncovered(syntax.tree(state), 180000, 180050), true)
+  state = state.update({ effects: EditorView.scrollIntoView(180000) }).state
+  t.mock.restoreAll()
+  assert.equal(uncovered(syntax.tree(state), 180000, 180050), false)
+})

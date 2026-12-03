@@ -477,16 +477,31 @@ function syntaxField(options: FormattedSyntaxOptions) {
       // the draw.
       const origin =
         restart && value.parse ? inputs.get(value.parse) : undefined
-      if (origin)
+      if (origin && value.parse) {
+        // What the parse verified before where it is, and what it started
+        // from after that, such as an edit's mapped or indexed text.
+        const at = value.parse.parsedPos
+        const length = state.doc.length
+        const verified = TreeFragment.applyChanges(
+          TreeFragment.addTree(value.tree),
+          [{ fromA: at, toA: length, fromB: at, toB: length }],
+          0,
+        )
+        const ahead = TreeFragment.applyChanges(
+          origin.fragments,
+          [{ fromA: 0, toA: at, fromB: 0, toB: at }],
+          0,
+        )
         return start(
           transaction.state,
-          origin.fragments,
+          [...verified, ...ahead],
           demand,
           value.settling,
           value.retained,
           origin.joined,
           budget,
         )
+      }
       if (value.parse) {
         value.parse.setDemand(demand)
         // An edit's reparse still lacks the edited chunks on a new viewport:

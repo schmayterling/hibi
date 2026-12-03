@@ -6,3 +6,18 @@ release
 .github
 .vscode
 *.log
+.DS_Store
+
+# Secrets and local state never belong in an image layer
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+!tests/fixtures/*.pem
+src/useraddons
+test-results
+.codspeed
+.kilo

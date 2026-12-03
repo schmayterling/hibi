@@ -134,6 +134,67 @@ test('Mermaid and BBCode edit, preview, and export without executing content', {
     '240px',
   )
   assert.ok((await diagram.boundingBox()).height <= 240)
+  // The diagram zooms from its fitted size to eight times it (#898).
+  const zoomIn = page.getByRole('button', { name: 'Zoom in', exact: true })
+  const zoomOut = page.getByRole('button', { name: 'Zoom out', exact: true })
+  const fit = page.getByRole('button', { name: 'Fit to pane', exact: true })
+  const fitted = await diagram.boundingBox()
+  assert.deepEqual(
+    [await zoomOut.isDisabled(), await fit.isDisabled()],
+    [true, true],
+  )
+  // One press zooms as far as one notch of the wheel does in the image viewer.
+  await zoomIn.click()
+  const notch = Math.exp(0.2)
+  const pressed = await diagram.boundingBox()
+  assert.ok(Math.abs(pressed.height / fitted.height - notch) < 0.01)
+  assert.ok(Math.abs(pressed.width / fitted.width - notch) < 0.01)
+  // Five more presses make the diagram taller than the pane. Ctrl with the
+  // wheel then zooms one notch and keeps the point under the pointer.
+  for (let press = 0; press < 5; press++) await zoomIn.click()
+  const tall = await diagram.boundingBox()
+  const pane = await page.locator('.rich-pane').boundingBox()
+  assert.ok(tall.height > pane.height)
+  const visibleTop = Math.max(tall.y, pane.y)
+  const visibleBottom = Math.min(tall.y + tall.height, pane.y + pane.height)
+  const pointer = {
+    x: tall.x + tall.width / 2,
+    y: (visibleTop + visibleBottom) / 2,
+  }
+  const down = (pointer.y - tall.y) / tall.height
+  await page.mouse.move(pointer.x, pointer.y)
+  await page.keyboard.down('Control')
+  await page.mouse.wheel(0, -100)
+  await page.keyboard.up('Control')
+  await page.waitForFunction(
+    ([height]) =>
+      document
+        .querySelector('.format-content .mermaid-diagram > svg')
+        .getBoundingClientRect().height >
+      height + 1,
+    [tall.height],
+  )
+  const wheeled = await diagram.boundingBox()
+  assert.ok(Math.abs(wheeled.height / tall.height - notch) < 0.01)
+  assert.ok(Math.abs(wheeled.y + down * wheeled.height - pointer.y) < 1)
+  // Four more presses pass eight times, where zooming in stops. Wider than
+  // the pane, the diagram keeps its shape and scrolls sideways.
+  for (let press = 0; press < 4; press++) await zoomIn.click()
+  assert.equal(await zoomIn.isDisabled(), true)
+  const largest = await diagram.boundingBox()
+  assert.ok(Math.abs(largest.height / fitted.height - 8) < 0.05)
+  assert.ok(Math.abs(largest.width / fitted.width - 8) < 0.05)
+  assert.ok(
+    await page
+      .locator('.format-content .mermaid-diagram')
+      .evaluate((figure) => figure.scrollWidth > figure.clientWidth),
+  )
+  await fit.click()
+  const refitted = await diagram.boundingBox()
+  assert.deepEqual(
+    [Math.round(refitted.width), Math.round(refitted.height)],
+    [Math.round(fitted.width), Math.round(fitted.height)],
+  )
   assert.equal(
     await page.getByRole('button', { name: /^normal$/i }).isDisabled(),
     true,

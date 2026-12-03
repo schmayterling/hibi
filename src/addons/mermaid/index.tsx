@@ -3,7 +3,7 @@ import { formattedRegistry } from '../../renderer/src/formatted-registry'
 import css from '../_shared/format-style.css?inline'
 import { localPreview, localRender } from '../_shared/local-preview'
 import { defineAddon } from '../api'
-import { Diagram, editMermaidSource, MermaidBlockContent } from './BlockContent'
+import { editMermaidSource, MermaidBlockContent } from './BlockContent'
 import manifest from './manifest'
 import { getPreferences, settingsEvent } from './preferences'
 import { diagramTheme, renderDiagram } from './render'
@@ -11,22 +11,19 @@ import { diagramTheme, renderDiagram } from './render'
 const theme = diagramTheme((role) => `var(--${role})`)
 const previewCss = () => {
   const height = getPreferences().maxHeight
+  // A zoomed document diagram scrolls across the whole pane. Pele sets the
+  // drawing's max-width inline, so only !important lets it grow past the pane.
   return `${css}
 img.mermaid-diagram{display:block;width:auto;height:auto;max-width:100%;max-height:${height}px;margin:auto}
 .mermaid-diagram{margin:0;${theme};--pele-font:var(--font-ui);--pele-font-mono:var(--font-mono);--pele-radius:var(--radius-control)}
 .mermaid-diagram>svg{display:block;margin:auto;max-height:${height}px}
 .mermaid-diagram:not(:empty)+.document-notice{display:none}
 .mermaid-block{position:relative;margin:1em 0;padding:16px;border:1px solid var(--border);border-radius:var(--radius-control)}
-.mermaid-block>button{position:absolute;right:8px;top:8px}`
+.mermaid-block>button{position:absolute;right:8px;top:8px}
+.mermaid-zoom .mermaid-diagram{overflow-x:auto;margin-inline:calc(-1 * var(--editor-padding,48px));padding-inline:var(--editor-padding,48px)}
+.mermaid-zoom .mermaid-diagram>svg{zoom:var(--diagram-zoom);max-width:calc(100% * var(--diagram-zoom))!important}`
 }
-function PreviewDiagram({ source }: { source: string }) {
-  return (
-    <Diagram
-      source={source}
-      emptyText="Write Mermaid source to draw a diagram."
-    />
-  )
-}
+const PreviewDiagram = lazy(() => import('./PreviewDiagram'))
 
 let stop: (() => void) | undefined
 export default defineAddon({

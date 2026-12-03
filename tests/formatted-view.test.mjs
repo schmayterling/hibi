@@ -499,7 +499,9 @@ test('behind the switch, a properties field reached while the note opens keeps t
       }),
   )
   // The view takes the focus, if it does, in an effect React runs after the
-  // render that marks it ready; it has run two frames later.
+  // render that marks it ready, which has run by two frames later in practice
+  // though React does not promise it. Run late, it lets this pass only where
+  // the focus would move; where it stays, as it should, no timing changes that.
   await page.evaluate(
     () =>
       new Promise((resolve) =>

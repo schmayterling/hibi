@@ -334,14 +334,15 @@ const revealed = Annotation.define<boolean>()
 // value's class names it. A public effect type would replace this.
 const scrollTarget = (EditorView.scrollIntoView(0).value as object).constructor
 
-/** Where a transaction asks the view to scroll, if it does. */
+/** Where a transaction asks the view to scroll, if it does: its last command, as the view reads it. */
 export function scrollsTo(transaction: Transaction): number | null {
+  let target: number | null = null
   for (const effect of transaction.effects)
     if (effect.value instanceof scrollTarget)
-      return (effect.value as { range: SelectionRange }).range.head
-  return transaction.scrollIntoView
-    ? transaction.state.selection.main.head
-    : null
+      target = (effect.value as { range: SelectionRange }).range.head
+  if (target === null && transaction.scrollIntoView)
+    target = transaction.state.selection.main.head
+  return target
 }
 
 /** Whether a transaction asks the view to scroll, other than to a reading position. */

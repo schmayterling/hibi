@@ -236,6 +236,11 @@ function syntaxField(options: FormattedSyntaxOptions) {
     return Math.min(prefix, state.doc.length)
   }
   const slice = options.slice ?? 8
+  // A smaller slice set by the caller still bounds it.
+  const firstSlice = Math.min(
+    restoredFirstSlice,
+    options.slice ?? restoredFirstSlice,
+  )
   const run = (
     parse: ChunkedPartialParse,
     demand: Demand,
@@ -343,10 +348,7 @@ function syntaxField(options: FormattedSyntaxOptions) {
         false,
         [],
         false,
-        // A smaller slice set by the caller still bounds it.
-        restored === null
-          ? slice
-          : Math.min(restoredFirstSlice, options.slice ?? restoredFirstSlice),
+        restored === null ? slice : firstSlice,
       )
     },
     update(value, transaction) {
@@ -446,6 +448,11 @@ function syntaxField(options: FormattedSyntaxOptions) {
       // draws it, as a restored view does. The view's own demand comes on the
       // next task, after a slow machine has painted the text as written.
       let budget = slice
+      // An unfinished parse that went past the target left it pending and
+      // only reads on, so a new parse from its verified chunks takes over. A
+      // settling one stays settling: the view keeps its layout mapped until
+      // the new parse ends, which within the budget is before the draw.
+      let restart = false
       const target = scrollsTo(transaction)
       if (target !== null) {
         const jump = {
@@ -455,13 +462,14 @@ function syntaxField(options: FormattedSyntaxOptions) {
         if (uncovered(value.tree, jump.from, jump.to)) {
           demand = jump
           moved = true
-          budget = restoredFirstSlice
+          budget = firstSlice
+          restart = value.parse !== null && value.parse.parsedPos > jump.from
         }
       }
       if (near && !moved && !resumed)
         return parseNear(value, transaction.state, near.window, near.deadline)
       if (demand === value.demand && !resumed) return value
-      if (value.parse) {
+      if (value.parse && !restart) {
         value.parse.setDemand(demand)
         // An edit's reparse still lacks the edited chunks on a new viewport:
         // the layout stays mapped, or a table's open cell editor would go.
@@ -482,7 +490,7 @@ function syntaxField(options: FormattedSyntaxOptions) {
         transaction.state,
         TreeFragment.addTree(value.tree),
         demand,
-        false,
+        value.settling,
         value.retained,
         false,
         budget,

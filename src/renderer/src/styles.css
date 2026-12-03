@@ -621,6 +621,27 @@ button:disabled {
     display: none;
   }
 }
+.tab-split-drop {
+  position: absolute;
+  inset: 0 0 0 50%;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-control);
+  color: var(--accent);
+  font: var(--text-ui) var(--font-ui);
+}
+.tab-split-drop > span {
+  opacity: 0;
+}
+.tab-split-drop[data-over="true"] {
+  background: color-mix(in oklch, var(--accent) 12%, transparent);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.tab-split-drop[data-over="true"] > span {
+  opacity: 1;
+}
 .app[data-screen="settings"] .editor-surface {
   opacity: 0;
   visibility: hidden;

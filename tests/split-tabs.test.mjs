@@ -653,3 +653,66 @@ test('split panes keep both editors mounted, edit both files, and share one docu
     /line 99/,
   )
 })
+
+test('a tab dragged onto the right half of the editor opens beside the note shown, and the left half takes no drop', {
+  timeout: 60000,
+}, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hibi-split-drag-'))
+  const a = join(root, 'a.md')
+  const b = join(root, 'b.md')
+  await writeFile(a, 'original a')
+  await writeFile(b, 'original b')
+  const app = await electron.launch({
+    args: [resolve('.'), `--user-data-dir=${join(root, 'profile')}`],
+  })
+  t.after(async () => {
+    await app.close()
+    await rm(root, { recursive: true, force: true })
+  })
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(7500)
+  await waitForFormattedEditor(app, page)
+  const open = async (file) => {
+    await app.evaluate(({ dialog }, path) => {
+      dialog.showOpenDialog = async () => ({
+        canceled: false,
+        filePaths: [path],
+      })
+    }, file)
+    await clickMenu(app, 'Open…')
+    await waitForAsync(
+      page,
+      async (name) => (await window.hibi.getDocument()).name === name,
+      basename(file),
+    )
+  }
+  await open(a)
+  await open(b)
+  await page.getByRole('tab', { name: /^a\.md/ }).click()
+  await waitForAsync(
+    page,
+    async () => (await window.hibi.getDocument()).name === 'a.md',
+  )
+  const surface = await page.locator('.editor-surface').boundingBox()
+  const drag = async (x) => {
+    const tab = await page.getByRole('tab', { name: /^b\.md/ }).boundingBox()
+    await page.mouse.move(tab.x + tab.width / 2, tab.y + tab.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(x, surface.y + surface.height / 2, { steps: 8 })
+    await page.mouse.up()
+  }
+  const editing = (name) =>
+    page.getByRole('region', { name: `Editing ${name}`, exact: true })
+  await drag(surface.x + surface.width / 4)
+  assert.equal(await editing('b.md').count(), 0)
+  const shown = await page.evaluate(() => window.hibi.getDocument())
+  assert.deepEqual([shown.name, shown.markdown], ['a.md', 'original a'])
+  await drag(surface.x + (surface.width * 3) / 4)
+  await editing('b.md').waitFor()
+  await editing('a.md').waitFor()
+  const [left, right] = await Promise.all(
+    ['a.md', 'b.md'].map((name) => editing(name).boundingBox()),
+  )
+  assert.ok(left.x < right.x)
+  assert.equal(await page.locator('.tab-split-drop').count(), 0)
+})

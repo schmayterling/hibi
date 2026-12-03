@@ -118,6 +118,7 @@ import { StatusBar, type StatusBarVisibility } from './StatusBar'
 import { settingsCategories } from './settings-categories'
 import { settingsPages } from './settings-pages'
 import { sourceView } from './source-view'
+import { TabSplitDrop } from './TabSplitDrop'
 import { Titlebar } from './Titlebar'
 import { toolbar } from './toolbar'
 import { viewNotifications } from './view-notifications'
@@ -3599,6 +3600,9 @@ function App() {
             renderPane,
           )}
         </div>
+        {!activeAddonTab && (
+          <TabSplitDrop onSplit={(id) => void splitDocumentTab(id)} />
+        )}
         <AddonTab hidden={settingsOpen} />
         <AddonPanel hidden={settingsOpen || zen || !!activeAddonTab} />
       </div>

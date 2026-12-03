@@ -633,6 +633,8 @@ button:disabled {
 }
 .tab-split-drop > span {
   opacity: 0;
+  /* Over the label, the drag stays over the zone. */
+  pointer-events: none;
 }
 .tab-split-drop[data-over="true"] {
   background: color-mix(in oklch, var(--accent) 12%, transparent);

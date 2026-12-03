@@ -694,20 +694,25 @@ test('a tab dragged onto the right half of the editor opens beside the note show
     async () => (await window.hibi.getDocument()).name === 'a.md',
   )
   const surface = await page.locator('.editor-surface').boundingBox()
-  const drag = async (x) => {
+  // Holds tab b over the editor, the middle of the zone included.
+  const hold = async (x) => {
     const tab = await page.getByRole('tab', { name: /^b\.md/ }).boundingBox()
     await page.mouse.move(tab.x + tab.width / 2, tab.y + tab.height / 2)
     await page.mouse.down()
     await page.mouse.move(x, surface.y + surface.height / 2, { steps: 8 })
-    await page.mouse.up()
   }
+  const lit = page.locator('.tab-split-drop[data-over="true"]')
   const editing = (name) =>
     page.getByRole('region', { name: `Editing ${name}`, exact: true })
-  await drag(surface.x + surface.width / 4)
+  await hold(surface.x + surface.width / 4)
+  assert.equal(await lit.count(), 0)
+  await page.mouse.up()
   assert.equal(await editing('b.md').count(), 0)
   const shown = await page.evaluate(() => window.hibi.getDocument())
   assert.deepEqual([shown.name, shown.markdown], ['a.md', 'original a'])
-  await drag(surface.x + (surface.width * 3) / 4)
+  await hold(surface.x + (surface.width * 3) / 4)
+  assert.equal(await lit.count(), 1)
+  await page.mouse.up()
   await editing('b.md').waitFor()
   await editing('a.md').waitFor()
   const [left, right] = await Promise.all(

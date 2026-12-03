@@ -510,7 +510,9 @@ export function MarkdownEditor({
       focused,
     )
   // A new view takes focus with the caret at the end of its last text, unless
-  // the user already moved focus or the caret elsewhere.
+  // the caret moved, or the focus is outside the editor or on a control in its
+  // formatted pane: one the reader reached, or an addon's editor above the
+  // text focused itself.
   const placed = useRef(false)
   useEffect(() => {
     if (!autoFocus || placed.current || !formattedReady) return
@@ -520,6 +522,7 @@ export function MarkdownEditor({
       '.rich-pane .cm-content',
     )
     const view = element && sourceView(element)
+    const pane = element?.closest('.rich-pane')
     const active = window.document.activeElement
     if (
       !view ||
@@ -527,8 +530,9 @@ export function MarkdownEditor({
       (active &&
         active !== window.document.body &&
         !content.current?.contains(active)) ||
-      // A control in the note the reader reached before the view was ready.
-      (active !== view.contentDOM && view.contentDOM.contains(active))
+      // A control in the note that had the focus before the view was ready:
+      // in its text, or among the properties above it.
+      (active !== view.contentDOM && pane?.contains(active))
     )
       return
     // As its Selection.atEnd: the end of the last text, or the last block

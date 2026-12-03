@@ -415,6 +415,104 @@ test('behind the switch, properties edit notes with crlf line breaks and a byte 
   }
 })
 
+test('behind the switch, a properties field reached while the note opens keeps the focus', {
+  timeout: 60000,
+}, async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'hibi-formatted-properties-'))
+  const file = join(folder, 'notes', 'note.md')
+  await mkdir(join(folder, 'notes'))
+  await writeFile(file, '---\ntitle: A\n---\n\n# Title\n')
+  const app = await electron.launch({
+    args: [resolve('.'), `--user-data-dir=${join(folder, 'profile')}`],
+  })
+  t.after(async () => {
+    await app.close()
+    await rm(folder, { recursive: true, force: true })
+  })
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async () => ({ response: 1 })
+  })
+  const page = await app.firstWindow()
+  await waitForDocumentEditor(app, page)
+  // React reports a commit with effects to its devtools hook once they have
+  // run. One reported with the note's view ready has decided the focus.
+  await app.context().addInitScript(() => {
+    window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+      supportsFiber: true,
+      inject: () => 1,
+      onCommitFiberRoot() {},
+      onCommitFiberUnmount() {},
+      onPostCommitFiberRoot() {
+        const ready = document.querySelector(
+          '.editor-panes[data-source-ready="true"] .rich-pane .frontmatter',
+        )
+        if (ready) window.openingDecided = true
+      },
+    }
+  })
+  await page.reload()
+  await waitForDocumentEditor(app, page)
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showOpenDialog = async () => ({
+      canceled: false,
+      filePaths: [path],
+    })
+  }, file)
+  // The note's formatted view is ready once its font has loaded. Holding that
+  // load keeps it not ready while the reader reaches the title field.
+  await page.evaluate(() => {
+    const load = document.fonts.load.bind(document.fonts)
+    const held = []
+    window.releaseFonts = () => {
+      document.fonts.load = load
+      for (const run of held.splice(0)) run()
+    }
+    document.fonts.load = (...args) =>
+      new Promise((resolve, reject) => {
+        held.push(() => load(...args).then(resolve, reject))
+      })
+  })
+  await pressShortcut(app, `${mod}+o`)
+  const title = page
+    .locator('.rich-pane .frontmatter')
+    .getByRole('textbox', { name: 'title', exact: true })
+  await title.waitFor()
+  await title.evaluate(
+    (field) =>
+      new Promise((resolve) => {
+        const enabled = () => {
+          if (field.disabled) requestAnimationFrame(enabled)
+          else resolve()
+        }
+        enabled()
+      }),
+  )
+  await title.focus()
+  const reached = () =>
+    title.evaluate((field) => ({
+      focused: document.activeElement === field,
+      blurred: window.titleBlurred === true,
+      ready: field.closest('.editor-panes').dataset.sourceReady === 'true',
+    }))
+  await title.evaluate((field) => {
+    field.addEventListener('blur', () => {
+      window.titleBlurred = true
+    })
+  })
+  assert.deepEqual(await reached(), {
+    focused: true,
+    blurred: false,
+    ready: false,
+  })
+  await page.evaluate(() => window.releaseFonts())
+  await page.waitForFunction(() => window.openingDecided === true)
+  assert.deepEqual(await reached(), {
+    focused: true,
+    blurred: false,
+    ready: true,
+  })
+})
+
 test('behind the switch, frontmatter after a byte order mark shows once', {
   timeout: 120000,
 }, async (t) => {

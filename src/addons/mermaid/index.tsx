@@ -11,8 +11,9 @@ import { diagramTheme, renderDiagram } from './render'
 const theme = diagramTheme((role) => `var(--${role})`)
 const previewCss = () => {
   const height = getPreferences().maxHeight
-  // A zoomed document diagram scrolls across the whole pane. Pele sets the
-  // drawing's max-width inline, so only !important lets it grow past the pane.
+  // A zoomed document diagram scrolls sideways across the whole pane, while
+  // the figure Pele measures keeps its width. Pele sets the drawing's
+  // max-width inline, so only !important lets it grow past the pane.
   return `${css}
 img.mermaid-diagram{display:block;width:auto;height:auto;max-width:100%;max-height:${height}px;margin:auto}
 .mermaid-diagram{margin:0;${theme};--pele-font:var(--font-ui);--pele-font-mono:var(--font-mono);--pele-radius:var(--radius-control)}
@@ -20,8 +21,11 @@ img.mermaid-diagram{display:block;width:auto;height:auto;max-width:100%;max-heig
 .mermaid-diagram:not(:empty)+.document-notice{display:none}
 .mermaid-block{position:relative;margin:1em 0;padding:16px;border:1px solid var(--border);border-radius:var(--radius-control)}
 .mermaid-block>button{position:absolute;right:8px;top:8px}
-.mermaid-zoom .mermaid-diagram{overflow-x:auto;margin-inline:calc(-1 * var(--editor-padding,48px));padding-inline:var(--editor-padding,48px)}
-.mermaid-zoom .mermaid-diagram>svg{zoom:var(--diagram-zoom);max-width:calc(100% * var(--diagram-zoom))!important}`
+.mermaid-zoom{overflow-x:auto;
+  margin-inline:calc(-1 * var(--editor-padding,48px));
+  padding-inline:var(--editor-padding,48px)}
+.mermaid-zoom .mermaid-diagram>svg{zoom:var(--diagram-zoom);
+  max-width:calc(100% * var(--diagram-zoom))!important}`
 }
 const PreviewDiagram = lazy(() => import('./PreviewDiagram'))
 

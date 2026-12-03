@@ -211,7 +211,8 @@ test('Mermaid and BBCode edit, preview, and export without executing content', {
       '[box=Rules]Be kind[/box][spoilerbox]Twist[/spoilerbox]',
       'A [spoiler]secret[/spoiler], [c]inline[/c], [strike]gone[/strike] and [email=team@example.com]mail[/email].',
       '[quote="May"]Hello[/quote]',
-      '[ul][li]One[/li][/ul][ol][li]First[/li][/ol][ol]\n[*]Starred\n[/ol]',
+      '[ul]\n[li]One[/li]\n[li]Two[/li]\n[/ul][ol]\n[li]First[/li]\n[li]Second[/li]\n[/ol]',
+      '[ol]\n[*]Starred\n[*]Again\n[/ol]',
       '[email]sales&support@example.com[/email] [url=https://example.com/?a=1&b=2]query[/url]',
       '[img class=document-notice style=position:fixed]missing.png[/img]',
       '[table][tr][th]Round[/th][th]Date[/th][/tr][tr][td]Finals[/td][td]Sep 26[/td][/tr][/table]',
@@ -253,9 +254,15 @@ test('Mermaid and BBCode edit, preview, and export without executing content', {
           one('blockquote cite')?.textContent,
           one('blockquote p')?.textContent,
         ],
-        lists: [...content.querySelectorAll('li')].map((item) =>
-          item.textContent.trim(),
-        ),
+        lists: [...content.querySelectorAll('ul, ol')]
+          .slice(0, 2)
+          .map((list) => [
+            list.localName,
+            ...[...list.children].map((item) => item.textContent),
+          ]),
+        starred: [
+          ...([...content.querySelectorAll('ol')].at(-1)?.children ?? []),
+        ].map((item) => item.textContent.trim()),
         table: [...content.querySelectorAll('tr')].map((row) =>
           [...row.children].map(
             (cell) => `${cell.localName}:${cell.textContent}`,
@@ -289,7 +296,11 @@ test('Mermaid and BBCode edit, preview, and export without executing content', {
       ],
       image: [null, null],
       quote: ['May', 'Hello'],
-      lists: ['One', 'First', 'Starred'],
+      lists: [
+        ['ul', 'One', 'Two'],
+        ['ol', 'First', 'Second'],
+      ],
+      starred: ['Starred', 'Again'],
       table: [
         ['th:Round', 'th:Date'],
         ['td:Finals', 'td:Sep 26'],
@@ -350,13 +361,13 @@ test('Mermaid and BBCode edit, preview, and export without executing content', {
   assert.notEqual(exportedLook[0], 'rgba(0, 0, 0, 0)')
   assert.equal(exportedLook[1], 'solid')
   await writeFile(
-    join(temp, 'image.png'),
+    join(temp, 'rock&roll.png'),
     Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA3sAAAAASUVORK5CYII=',
       'base64',
     ),
   )
-  await open('images.bbcode', '[img]image.png[/img]', 'BBCode')
+  await open('images.bbcode', '[img]rock&roll.png[/img]', 'BBCode')
   await page.locator('.bbcode-content img[src^="data:image/png"]').waitFor()
   await page.getByRole('button', { name: /^bold$/i, exact: true }).waitFor()
   const original =

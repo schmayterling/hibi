@@ -41,6 +41,22 @@ function fontSize(value: unknown) {
 const tags = preset.extend((defaults) => {
   const list = defaults.list
   if (!list) throw new Error('BBob no longer draws [list].')
+  // [ul] and [ol] take [li] items as they are, and [*] items as [list] does.
+  // BBob's [list] would fold everything after an [li] into it.
+  const listOf = (
+    tag: string,
+    node: Node,
+    ...rest: Parameters<typeof list> extends [Node, ...infer Rest]
+      ? Rest
+      : never
+  ) => {
+    const content = Array.isArray(node.content) ? node.content : []
+    const starred = content.some(
+      (item) => typeof item === 'object' && item?.tag === '*',
+    )
+    if (!starred) return element(tag, {}, node.content)
+    return { ...list({ ...node, attrs: {} }, ...rest), tag }
+  }
   return {
     ...defaults,
     b: (node) => element('strong', {}, node.content),
@@ -80,12 +96,8 @@ const tags = preset.extend((defaults) => {
       const address = argument(node) ?? render(node.content ?? [])
       return element('a', { href: `mailto:${address}` }, node.content)
     },
-    // [ul] and [ol] take [*] items as [list] does, so BBob draws them.
-    ul: (node, data, options) => list({ ...node, attrs: {} }, data, options),
-    ol: (node, data, options) => ({
-      ...list({ ...node, attrs: {} }, data, options),
-      tag: 'ol',
-    }),
+    ul: (node, data, options) => listOf('ul', node, data, options),
+    ol: (node, data, options) => listOf('ol', node, data, options),
     li: (node) => element('li', {}, node.content),
     pre: (node) => element('pre', {}, node.content),
     table: (node) => element('table', {}, node.content),

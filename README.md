@@ -54,7 +54,7 @@ for build commands, tests, and addon development, see [developer and agent notes
 
 ## docker
 
-You can use the multi-stage Docker environment to develop or build Hibi without installing Node.js or PNPM on your host system.
+You can use the multi-stage Docker environment to develop or build Hibi without installing Node.js on your host system.
 
 ### development environment
 
@@ -68,8 +68,8 @@ docker build --target dev -t hibi:dev .
 docker run --rm -it -v "$(pwd):/app" -w /app hibi:dev bash
 
 # or run checks and the dev server
-docker run --rm -v "$(pwd):/app" -w /app hibi:dev pnpm run typecheck
-docker run --rm -it -v "$(pwd):/app" -w /app -p 5173:5173 hibi:dev pnpm run dev
+docker run --rm -v "$(pwd):/app" -w /app hibi:dev npm run typecheck
+docker run --rm -it -v "$(pwd):/app" -w /app -p 5173:5173 hibi:dev npm run dev
 ```
 
 ### export standalone application artifact

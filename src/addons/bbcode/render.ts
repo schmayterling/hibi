@@ -51,9 +51,11 @@ const tags = preset.extend((defaults) => {
       : never
   ) => {
     const content = Array.isArray(node.content) ? node.content : []
-    const starred = content.some(
-      (item) => typeof item === 'object' && item?.tag === '*',
-    )
+    // BBob's [list] starts an item at [*], or at text that starts with *.
+    const starred = content.some((item) => {
+      if (typeof item === 'string') return item.startsWith('*')
+      return typeof item === 'object' && item?.tag === '*'
+    })
     if (!starred) return element(tag, {}, node.content)
     return { ...list({ ...node, attrs: {} }, ...rest), tag }
   }

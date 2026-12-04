@@ -220,6 +220,7 @@ test('Mermaid and BBCode edit, preview, and export without executing content', {
       '[quote="May"]Hello[/quote]',
       '[ul]\n[li]One[/li]\n[li]Two[/li]\n[/ul][ol]\n[li]First[/li]\n[li]Second[/li]\n[/ol]',
       '[ol]\n[*]Starred\n[*]Again\n[/ol]',
+      '[ul]\n*Bare\n*Too\n[/ul]',
       '[email]sales&support@example.com[/email] [url=https://example.com/?a=1&b=2]query[/url]',
       '[img class=document-notice style=position:fixed]missing.png[/img]',
       '[table][tr][th]Round[/th][th]Date[/th][/tr][tr][td]Finals[/td][td]Sep 26[/td][/tr][/table]',
@@ -261,15 +262,14 @@ test('Mermaid and BBCode edit, preview, and export without executing content', {
           one('blockquote cite')?.textContent,
           one('blockquote p')?.textContent,
         ],
-        lists: [...content.querySelectorAll('ul, ol')]
-          .slice(0, 2)
-          .map((list) => [
-            list.localName,
-            ...[...list.children].map((item) => item.textContent),
-          ]),
-        starred: [
-          ...([...content.querySelectorAll('ol')].at(-1)?.children ?? []),
-        ].map((item) => item.textContent.trim()),
+        // [li] items keep their text exactly; [*] items run to the next.
+        lists: [...content.querySelectorAll('ul, ol')].map((list, index) => [
+          list.localName,
+          ...[...list.children].map((item) => {
+            const text = index < 2 ? item.textContent : item.textContent.trim()
+            return `${item.localName}:${text}`
+          }),
+        ]),
         table: [...content.querySelectorAll('tr')].map((row) =>
           [...row.children].map(
             (cell) => `${cell.localName}:${cell.textContent}`,
@@ -304,10 +304,11 @@ test('Mermaid and BBCode edit, preview, and export without executing content', {
       image: [null, null],
       quote: ['May', 'Hello'],
       lists: [
-        ['ul', 'One', 'Two'],
-        ['ol', 'First', 'Second'],
+        ['ul', 'li:One', 'li:Two'],
+        ['ol', 'li:First', 'li:Second'],
+        ['ol', 'li:Starred', 'li:Again'],
+        ['ul', 'li:Bare', 'li:Too'],
       ],
-      starred: ['Starred', 'Again'],
       table: [
         ['th:Round', 'th:Date'],
         ['td:Finals', 'td:Sep 26'],

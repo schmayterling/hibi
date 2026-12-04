@@ -34,6 +34,7 @@ export function TabSplitDrop({
       setDragging(true)
       // A tab closed mid-drag has left the page, so its dragend reaches only
       // the tab itself.
+      source?.removeEventListener('dragend', end)
       source = event.target
       source?.addEventListener('dragend', end)
     }

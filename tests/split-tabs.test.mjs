@@ -781,9 +781,11 @@ test('a tab dragged onto the right half of the editor opens beside the note show
   await zone.waitFor()
   await page.mouse.move(narrow.x + 20, narrow.y + 20)
   await zone.waitFor({ state: 'detached' })
+  // A press without a move, over the zone, ends it before the release.
+  await page.mouse.move(narrow.x + narrow.width * 0.75, narrow.y + 20)
   await refusedDrag()
   await zone.waitFor()
   await page.mouse.down()
-  await page.mouse.up()
   await zone.waitFor({ state: 'detached' })
+  await page.mouse.up()
 })

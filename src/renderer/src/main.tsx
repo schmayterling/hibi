@@ -1967,12 +1967,22 @@ function App() {
     }
   }
 
-  async function splitDocumentTab(id: string) {
+  async function openFileToRight(path: string, target?: WorkspaceTarget) {
+    const left = splitTabsRef.current?.left ?? currentDocument.current?.tabId
+    if (!(await openFile(path, undefined, target))) return false
+    const right = currentDocument.current?.tabId
+    if (right) await splitDocumentTab(right, left)
+    return true
+  }
+
+  async function splitDocumentTab(
+    id: string,
+    left = currentDocument.current?.tabId,
+  ) {
     if (busyRef.current) return
-    const left = currentDocument.current?.tabId
-    if (!left || !currentDocument.current?.tabs.some((tab) => tab.id === id))
-      return
-    if (left !== id) {
+    const open = new Set(currentDocument.current?.tabs.map((tab) => tab.id))
+    if (!left || !open.has(left) || !open.has(id)) return
+    if (currentDocument.current?.tabId !== id) {
       startBusy()
       try {
         await focusRetainedTab(id)
@@ -3382,6 +3392,10 @@ function App() {
         isCurrent={() => workspaceView.isCurrent(workspace)}
         onOpen={() => addonHost.app.runAction('open-workspace')}
         onFile={(path, target) => openFile(path, undefined, target)}
+        {...(document?.tabsEnabled && document.tabs.length
+          ? { onFileToRight: openFileToRight }
+          : {})}
+        platform={info?.platform ?? 'darwin'}
         tabs={document?.tabsEnabled !== false}
         onRefresh={() => void refreshFiles()}
         commands={addonHost.commands}

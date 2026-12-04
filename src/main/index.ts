@@ -312,7 +312,11 @@ import {
   workspaceRelativePath,
   workspaceRoot,
 } from './workspace'
-import { workspaceAction, workspaceClipboardPaths } from './workspace-actions'
+import {
+  revealWorkspaceEntry,
+  workspaceAction,
+  workspaceClipboardPaths,
+} from './workspace-actions'
 import {
   createWorkspaceBinary,
   createWorkspaceText,
@@ -2757,6 +2761,13 @@ if (!app.requestSingleInstanceLock()) {
           runFileOperation(event, (window) =>
             workspaceAction(window, input, includeEntries !== false),
           ),
+      )
+      handle(
+        WORKSPACE_CHANNELS.reveal,
+        (event, path: unknown, target: unknown) => {
+          trustedWindow(event)
+          return revealWorkspaceEntry(path, target)
+        },
       )
       handle(WORKSPACE_CHANNELS.open, (event, includeEntries: unknown) =>
         runWorkspaceOpen(

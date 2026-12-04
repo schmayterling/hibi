@@ -27,6 +27,7 @@ export const WORKSPACE_CHANNELS = {
   queryReferences: 'workspace:query-references',
   listChanged: 'workspace:list-changed',
   action: 'workspace:action',
+  reveal: 'workspace:reveal',
   snapshot: 'workspace:snapshot',
   index: 'workspace:index',
   recent: 'workspace:recent',

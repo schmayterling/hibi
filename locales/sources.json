@@ -4487,6 +4487,9 @@
   "b54029154628": [
     "src/site/bootstrap.tsx"
   ],
+  "b29f86c9c00f": [
+    "src/renderer/src/workspace-menu.ts"
+  ],
   "50f9f5351a9f": [
     "src/renderer/src/RecoverySettings.tsx"
   ],
@@ -5573,6 +5576,15 @@
   "e47e29a3dcf7": [
     "src/addons/discord-presence/Settings.tsx"
   ],
+  "b390c3cc030e": [
+    "src/renderer/src/workspace-menu.ts"
+  ],
+  "c2a9c77acf9b": [
+    "src/renderer/src/workspace-menu.ts"
+  ],
+  "da478765741e": [
+    "src/renderer/src/workspace-menu.ts"
+  ],
   "d939dc73e46c": [
     "src/renderer/src/ToolbarSettings.tsx"
   ],
@@ -6588,6 +6600,9 @@
     "src/addons/documentation/native.ts",
     "src/addons/documentation/site-worker.ts",
     "src/main/workspace.ts"
+  ],
+  "5b6568ea2b46": [
+    "src/main/workspace-actions.ts"
   ],
   "bcfba9ceabd5": [
     "src/main/workspace-actions.ts"

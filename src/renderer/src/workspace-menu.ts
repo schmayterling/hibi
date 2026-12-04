@@ -17,6 +17,13 @@ export type WorkspaceRename = {
   selectExtension?: boolean
 } | null
 
+// Each name sits in a `label` field so the copy catalog indexes it.
+const fileManagers: Record<string, { label: string }> = {
+  darwin: { label: 'Show in Finder' },
+  win32: { label: 'Show in File Explorer' },
+}
+const otherFileManager = { label: 'Show in folder' }
+
 export function workspaceMenuItems(
   entry: WorkspaceEntry,
   {
@@ -24,15 +31,30 @@ export function workspaceMenuItems(
     onAction,
     create,
     rename,
+    openToRight,
+    reveal,
   }: {
     dialogs: DialogApi
     onAction: (action: WorkspaceAction) => Promise<WorkspaceActionResult | null>
     create: (kind: 'new-file' | 'new-folder', parent: string) => Promise<void>
     rename: (target: WorkspaceRename) => void
+    /** Present when a file can be shown beside the note on screen. */
+    openToRight?: (path: string) => Promise<unknown>
+    /** Present when the entry's workspace session is known; `platform` names the file manager. */
+    reveal?: { target: WorkspaceTarget; platform: string }
   },
 ): MenuItem[] {
   const path = entry.path
   return [
+    ...(openToRight && entry.kind === 'file'
+      ? [
+          {
+            id: 'open-to-right',
+            label: 'Open to the right',
+            onSelect: () => openToRight(path),
+          },
+        ]
+      : []),
     ...(entry.kind === 'folder'
       ? [
           {
@@ -85,6 +107,16 @@ export function workspaceMenuItems(
       onSelect: () =>
         window.hibi.copyWorkspacePaths([path], { absolute: true }),
     },
+    ...(reveal
+      ? [
+          {
+            id: 'reveal',
+            ...(fileManagers[reveal.platform] ?? otherFileManager),
+            onSelect: () =>
+              window.hibi.revealWorkspaceEntry(path, reveal.target),
+          },
+        ]
+      : []),
     {
       id: 'delete',
       label: 'Move to trash',

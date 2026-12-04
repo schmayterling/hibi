@@ -106,6 +106,7 @@ import { LoadingScreen } from './LoadingScreen'
 import { LikelyAddonError, likelyAddonsNotices } from './likely-addons'
 import { installRendererDiagnostics } from './local-diagnostics'
 import { transformMarkdown } from './markdown-projection'
+import { sendNotePlaces } from './note-places'
 import {
   type OutlineHeading,
   type OutlineRequest,
@@ -129,7 +130,11 @@ startupMark('renderer-entry')
 const stopLocalDiagnostics = installRendererDiagnostics(window.hibiDiagnostics)
 import.meta.hot?.dispose(stopLocalDiagnostics)
 // Registered here, not where the runtime loads: harness pages load it without the preload.
-window.hibi.onUndoHistoryFlush(flushUndoHistory)
+// Before tabs close or Hibi quits, main asks for what the editor has not sent:
+// undo histories and where notes were left.
+window.hibi.onUndoHistoryFlush(async () => {
+  await Promise.all([flushUndoHistory(), sendNotePlaces()])
+})
 // Only the app writes default-view, so its absence marks a profile's first launch.
 // The introduction stays pending until a launch without files can show it.
 if (localStorage.getItem('introduction') === null)

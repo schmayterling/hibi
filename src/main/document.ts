@@ -843,7 +843,7 @@ export function getDocument(): DocumentState {
     contentVersion: current.version,
     canAutosave: path !== null,
   }
-  const opening = offeredNotePlace(activeTab)
+  const opening = offeredNotePlace(store)
   if (opening) state.openingPlace = opening
   documentSources.set(state, {
     store,
@@ -1624,6 +1624,6 @@ export async function loadDocument(
   saved = source.snapshot()
   advanceRevision()
   refreshDirtyIndicator(window)
-  offerNotePlace(activeTab, openingPlace)
+  offerNotePlace(source, openingPlace)
   return getDocument()
 }

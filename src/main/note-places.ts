@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { app } from 'electron'
 import { type NotePlace, parseNotePlace } from '../shared/note-place'
+import type { SourceStore } from '../shared/source-buffer'
 import { writeText } from './files'
 
 const placesPath = () => join(app.getPath('userData'), 'note-places.json')
@@ -45,12 +46,19 @@ const write = () => {
     )
 }
 
-/** Places offered to a tab's editor, until the tab reports one of its own. */
-const offered = new Map<string, NotePlace>()
-export function offerNotePlace(tabId: string, place: NotePlace | undefined) {
-  if (place) offered.set(tabId, place)
+/**
+ * Places offered to the editor of a file just opened, by the store its text
+ * was loaded into, until its tab reports one of its own. A tab that gets other
+ * text, or closes, gets another store and leaves its offer behind.
+ */
+const offered = new WeakMap<SourceStore, NotePlace>()
+export function offerNotePlace(
+  store: SourceStore,
+  place: NotePlace | undefined,
+) {
+  if (place) offered.set(store, place)
 }
-export const offeredNotePlace = (tabId: string) => offered.get(tabId)
+export const offeredNotePlace = (store: SourceStore) => offered.get(store)
 
 /** Where the note at `path` was left, if its text has the length it had then. */
 export async function notePlace(path: string, units: number) {
@@ -58,15 +66,17 @@ export async function notePlace(path: string, units: number) {
   return place?.units === units ? place : undefined
 }
 
-/** Keeps where tab `tabId`'s note at `path` is now, as its newest place. */
+/** Keeps where the note at `path`, with its text in `store`, is now, as its newest place. */
 export async function rememberNotePlace(
-  tabId: string,
+  store: SourceStore,
   path: string,
   value: unknown,
 ) {
   const place = parseNotePlace(value)
-  if (!place) return
-  offered.delete(tabId)
+  // A place reported for other text, as by an empty tab a file then opened
+  // into, is not this note's.
+  if (!place || place.units !== store.snapshot().utf16Length) return
+  offered.delete(store)
   const known = await loaded()
   known.delete(path)
   known.set(path, place)

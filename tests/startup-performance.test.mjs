@@ -189,7 +189,7 @@ test('startup catalog stays within the main byte budget and leaves notices and a
   // Default-on autosave and resting from each attempt's end, for at most five
   // minutes, adds 227 (#883).
   // Reopening a saved note where it was left, from the place its tab last
-  // reported, adds 215 (#699).
+  // reported and sent before the tab closes or Hibi quits, adds 752 (#699).
   const bytes = initial.reduce((sum, chunk) => sum + chunk.bytes, 0)
   assert.ok(
     bytes <=
@@ -237,7 +237,7 @@ test('startup catalog stays within the main byte budget and leaves notices and a
         40 +
         1207 +
         227 +
-        215,
+        752,
     `startup catalog grew to ${bytes} bytes`,
   )
   const modules = initial.flatMap((chunk) => chunk.modules).join('\n')

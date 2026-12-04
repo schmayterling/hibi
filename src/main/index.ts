@@ -2452,9 +2452,9 @@ if (!app.requestSingleInstanceLock()) {
         (event, tabId: unknown, place: unknown) => {
           trustedWindow(event)
           const document = getSavedDocument(tabId)
-          return document && typeof tabId === 'string'
-            ? rememberNotePlace(tabId, document.path, place)
-            : undefined
+          if (!document || typeof tabId !== 'string') return
+          const store = getDocumentSourceFor(tabId)
+          return rememberNotePlace(store, document.path, place)
         },
       )
       handle(UNDO_HISTORY_CHANNELS.flushed, (event, token: unknown) => {

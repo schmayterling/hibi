@@ -323,6 +323,10 @@ export function Introduction({
             choose. You don’t need an account, and your files stay on your
             computer, ready to open in any other app.
           </p>
+          <p>
+            By default, Hibi saves your changes as you write once a note has a
+            file. You can turn this off with Autosave in Editor settings.
+          </p>
           <div className="introduction-actions">
             <Button
               variant="row"

@@ -602,6 +602,9 @@
   "42575392ebf8": [
     "src/renderer/src/markdown-syntax.ts"
   ],
+  "a77ef4409237": [
+    "src/renderer/src/Introduction.tsx"
+  ],
   "f9a00edd1208": [
     "src/addons/dictionary/SideView.tsx"
   ],

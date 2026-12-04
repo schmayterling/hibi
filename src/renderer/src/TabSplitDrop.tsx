@@ -18,20 +18,41 @@ export function TabSplitDrop({
   const [dragging, setDragging] = useState(false)
   const [over, setOver] = useState(false)
   useEffect(() => {
+    let active = false
+    let source: EventTarget | null = null
     const end = () => {
+      if (!active) return
+      active = false
+      source?.removeEventListener('dragend', end)
+      source = null
       setDragging(false)
       setOver(false)
     }
     const start = (event: DragEvent) => {
       if (!event.dataTransfer?.types.includes(tabDrag)) return
+      active = true
       setDragging(true)
       // A tab closed mid-drag has left the page, so its dragend reaches only
       // the tab itself.
-      event.target?.addEventListener('dragend', end, { once: true })
+      source = event.target
+      source?.addEventListener('dragend', end)
     }
+    // macOS can refuse a drag after dragstart and send no dragend at all.
+    // Pages get no pointer events during a drag, so the next one ends it.
+    const pointerEnds = ['pointermove', 'pointerdown'] as const
     document.addEventListener('dragstart', start)
-    return () => document.removeEventListener('dragstart', start)
+    for (const type of pointerEnds) document.addEventListener(type, end, true)
+    return () => {
+      document.removeEventListener('dragstart', start)
+      for (const type of pointerEnds)
+        document.removeEventListener(type, end, true)
+      source?.removeEventListener('dragend', end)
+    }
   }, [])
+  // A zone hidden while busy shows again unlit, wherever the pointer went.
+  useEffect(() => {
+    if (disabled) setOver(false)
+  }, [disabled])
   if (!dragging || disabled) return null
   const accept = (event: ReactDragEvent) => {
     event.preventDefault()

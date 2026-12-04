@@ -767,4 +767,23 @@ test('a tab dragged onto the right half of the editor opens beside the note show
     window.closedTab.dispatchEvent(new DragEvent('dragend')),
   )
   await zone.waitFor({ state: 'detached' })
+  // macOS can refuse a drag with no dragend at all; the next pointer move,
+  // or a click without one, ends the zone.
+  const refusedDrag = () =>
+    page.evaluate(() => {
+      const data = new DataTransfer()
+      data.setData('application/x-hibi-tab', 'refused')
+      document.body.dispatchEvent(
+        new DragEvent('dragstart', { dataTransfer: data, bubbles: true }),
+      )
+    })
+  await refusedDrag()
+  await zone.waitFor()
+  await page.mouse.move(narrow.x + 20, narrow.y + 20)
+  await zone.waitFor({ state: 'detached' })
+  await refusedDrag()
+  await zone.waitFor()
+  await page.mouse.down()
+  await page.mouse.up()
+  await zone.waitFor({ state: 'detached' })
 })

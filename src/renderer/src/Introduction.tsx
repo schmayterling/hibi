@@ -324,8 +324,9 @@ export function Introduction({
             computer, ready to open in any other app.
           </p>
           <p>
-            By default, Hibi saves your changes as you write once a note has a
-            file. You can turn this off with Autosave in Editor settings.
+            By default, Hibi saves a note a moment after you stop typing, once
+            it has been saved for the first time. You can turn this off with
+            Autosave in Editor settings.
           </p>
           <div className="introduction-actions">
             <Button

@@ -48,6 +48,8 @@ export type WorkspaceEntry = {
   name: string
   kind: 'file' | 'folder'
   dirty?: boolean
+  /** A new file that is open but has not been saved to the workspace yet. */
+  pending?: boolean
   children?: WorkspaceEntry[]
 }
 

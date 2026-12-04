@@ -107,7 +107,8 @@ export function workspaceMenuItems(
       onSelect: () =>
         window.hibi.copyWorkspacePaths([path], { absolute: true }),
     },
-    ...(reveal
+    // A file that is not saved yet has nothing on disk for the file manager to select.
+    ...(reveal && !entry.pending
       ? [
           {
             id: 'reveal',

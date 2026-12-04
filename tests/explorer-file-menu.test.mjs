@@ -1,10 +1,17 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { electron, waitForDocumentEditor } from './electron.mjs'
-import { pressShortcut } from './keyboard.mjs'
+import { clickMenu, pressShortcut } from './keyboard.mjs'
 
 test('the file menu opens a note to the right and shows a file in the file manager', {
   timeout: 90000,
@@ -14,7 +21,9 @@ test('the file menu opens a note to the right and shows a file in the file manag
   await mkdir(root, { recursive: true })
   await writeFile(join(root, 'a.md'), 'note a')
   await writeFile(join(root, 'b.md'), 'note b')
+  await writeFile(join(root, 'c.md'), 'note c')
   await writeFile(join(temp, 'outside.md'), 'outside')
+  await symlink(join(temp, 'outside.md'), join(root, 'linked.md'))
   const app = await electron.launch({
     args: [resolve('.'), `--user-data-dir=${join(temp, 'profile')}`],
   })
@@ -49,6 +58,24 @@ test('the file menu opens a note to the right and shows a file in the file manag
   }
 
   await t.test(
+    'Open to the right from an empty new tab opens the file without a split',
+    async () => {
+      await clickMenu(app, 'New')
+      await page.getByRole('tab', { name: 'untitled.md' }).waitFor()
+      await choose('b.md', 'Open to the right')
+      await page.getByRole('tab', { name: 'b.md' }).waitFor()
+      await page
+        .locator('.app[aria-busy="false"] .editor-page')
+        .getByText('note b')
+        .waitFor()
+      assert.equal(
+        await page.locator('.editor-page[data-side="right"]').count(),
+        0,
+      )
+    },
+  )
+
+  await t.test(
     'Open to the right shows the file beside the note on screen',
     async () => {
       await tree.locator('[id="sidebar-a.md"]').click()
@@ -65,6 +92,30 @@ test('the file menu opens a note to the right and shows a file in the file manag
     },
   )
 
+  const left = page.locator('.editor-page[data-side="left"]')
+  const right = page.locator('.editor-page[data-side="right"]')
+
+  await t.test(
+    'a file opened to the right of a split leaves the left pane in its view',
+    async () => {
+      await page
+        .getByRole('button', { name: 'Source view', exact: true })
+        .click()
+      await right.locator('.source-pane .cm-content').waitFor()
+      await choose('c.md', 'Open to the right')
+      await right
+        .and(page.locator('[data-active="true"]'))
+        .locator('.source-pane .cm-content')
+        .getByText('note c')
+        .waitFor()
+      await left.locator('.rich-pane').getByText('note a').waitFor()
+      assert.equal(
+        await left.locator('.source-pane .cm-content').isVisible(),
+        false,
+      )
+    },
+  )
+
   await t.test(
     'the reveal item hands the file manager the file inside the workspace',
     async () => {
@@ -77,15 +128,19 @@ test('the file menu opens a note to the right and shows a file in the file manag
     },
   )
 
-  await t.test('a path outside the workspace is refused', async () => {
-    const reveal = (path) =>
-      page.evaluate(async (path) => {
+  const reveal = (path, sessionsAgo = 0) =>
+    page.evaluate(
+      async ([path, sessionsAgo]) => {
         const { id, workspaceGeneration } = await window.hibi.getWorkspace()
         return window.hibi.revealWorkspaceEntry(path, {
           workspaceId: id,
-          workspaceGeneration,
+          workspaceGeneration: workspaceGeneration - sessionsAgo,
         })
-      }, path)
+      },
+      [path, sessionsAgo],
+    )
+
+  await t.test('a path outside the workspace is refused', async () => {
     await assert.rejects(reveal('../outside.md'), /without slashes or reserved/)
     await assert.rejects(
       reveal(join(temp, 'outside.md')),
@@ -93,4 +148,26 @@ test('the file menu opens a note to the right and shows a file in the file manag
     )
     assert.equal((await app.evaluate(() => globalThis.revealedItems)).length, 1)
   })
+
+  await t.test(
+    'a link inside the workspace to a file outside it is refused',
+    async () => {
+      await assert.rejects(reveal('linked.md'), /symbolic link/)
+      assert.equal(
+        (await app.evaluate(() => globalThis.revealedItems)).length,
+        1,
+      )
+    },
+  )
+
+  await t.test(
+    'a request from a workspace session that was replaced is refused',
+    async () => {
+      await assert.rejects(reveal('b.md', 1), /workspace changed/)
+      assert.equal(
+        (await app.evaluate(() => globalThis.revealedItems)).length,
+        1,
+      )
+    },
+  )
 })

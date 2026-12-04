@@ -1968,16 +1968,25 @@ function App() {
   }
 
   async function openFileToRight(path: string, target?: WorkspaceTarget) {
-    const left = splitTabsRef.current?.left ?? currentDocument.current?.tabId
+    const shown = currentDocument.current
+    const split = splitTabsRef.current
     if (!(await openFile(path, undefined, target))) return false
-    const right = currentDocument.current?.tabId
-    if (right) await splitDocumentTab(right, left)
+    const opened = currentDocument.current
+    // An empty untitled tab takes the file itself, so the file shows where that tab was.
+    if (!opened || (opened.tabId === shown?.tabId && opened.id !== shown.id))
+      return true
+    await splitDocumentTab(
+      opened.tabId,
+      split?.left ?? shown?.tabId,
+      split?.leftMode,
+    )
     return true
   }
 
   async function splitDocumentTab(
     id: string,
     left = currentDocument.current?.tabId,
+    leftMode = mode,
   ) {
     if (busyRef.current) return
     const open = new Set(currentDocument.current?.tabs.map((tab) => tab.id))
@@ -1998,7 +2007,7 @@ function App() {
         left,
         right: id,
         active: 'right',
-        leftMode: mode,
+        leftMode,
         rightMode: mode,
       })
       focusSplitSide.current = 'right'

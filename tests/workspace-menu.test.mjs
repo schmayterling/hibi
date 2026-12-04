@@ -134,3 +134,33 @@ for (const [platform, label] of [
     await reveal.onSelect()
     assert.deepEqual(calls, [['docs/a.md', menuTarget]])
   })
+
+test('a folder offers the reveal, and a file that is not saved yet does not', async () => {
+  const calls = []
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      hibi: {
+        revealWorkspaceEntry: async (path, target) =>
+          calls.push([path, target]),
+      },
+    },
+  })
+  const options = {
+    ...menuOptions,
+    reveal: { target: menuTarget, platform: 'darwin' },
+  }
+  const folder = workspaceMenuItems(
+    { path: 'docs/drafts', name: 'drafts', kind: 'folder' },
+    options,
+  )
+  await folder.find((item) => item.id === 'reveal').onSelect()
+  assert.deepEqual(calls, [['docs/drafts', menuTarget]])
+
+  const unsaved = workspaceMenuItems(
+    { path: 'docs/new.md', name: 'new.md', kind: 'file', pending: true },
+    options,
+  ).map((item) => item.id)
+  assert.equal(unsaved.includes('reveal'), false)
+  assert.equal(unsaved.includes('copy-absolute-path'), true)
+})

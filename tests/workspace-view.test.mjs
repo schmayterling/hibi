@@ -203,6 +203,32 @@ test('dirty documents flag existing rows and only pending drafts create rows', a
   )
 })
 
+test('a draft with no file yet says so on its row, and a saved file does not', async () => {
+  const view = createWorkspaceView(
+    {
+      getWorkspaceHeader: async () => initial,
+      readWorkspaceViewPage: async (request) =>
+        pageWorkspaceEntries(
+          request.drafts
+            ? [file('kept.md', true), file('new.md', true, true)]
+            : [file('kept.md')],
+          initial,
+          request,
+          listed,
+        ),
+    },
+    () => {},
+  )
+  const result = await view.refresh()
+  assert.deepEqual(
+    result.entries.map((entry) => [entry.path, entry.pending]),
+    [
+      ['kept.md', undefined],
+      ['new.md', true],
+    ],
+  )
+})
+
 test('new refresh invalidates in-flight pages and never publishes a previous generation', async () => {
   let header = initial
   let release

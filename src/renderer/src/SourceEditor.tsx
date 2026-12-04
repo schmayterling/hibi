@@ -150,6 +150,7 @@ import { LikelyAddonError } from './likely-addons'
 import { formattedTabIndents, livePreview } from './live-preview'
 import { mountedDocumentEdits } from './mounted-document-edits'
 import { mappedPositionAt } from './native-dom-selection'
+import { reportNotePlace } from './note-places'
 import { placedByView, scrolledItself } from './reading-position'
 import {
   observeSourceAnnotations,
@@ -1276,9 +1277,20 @@ export function SourceEditor({
     const restore = place && keptPlaceScroll(place.top, place.margin)
     // Until it gets there, a restored view's place is the one it kept.
     shownPlace.current = place && { top: place.top, margin: place.margin }
+    // Where this view is, for the note to open there next time.
+    const reportPlace = (editor: EditorView) => {
+      const at = shownPlace.current
+      if (shown.current && at)
+        reportNotePlace(
+          document.tabId,
+          bridge.notePlace(editor, at.top, at.margin),
+        )
+    }
     const record = (editor: EditorView) => {
-      if (shown.current && editor.inView && !restore?.pending())
+      if (shown.current && editor.inView && !restore?.pending()) {
         shownPlace.current = placeOf(editor)
+        reportPlace(editor)
+      }
     }
     type PendingCompletion = {
       request: CompletionRequest
@@ -2304,6 +2316,7 @@ export function SourceEditor({
                 shownPlace.current.top,
                 1,
               )
+            if (update.selectionSet) reportPlace(update.view)
             if (
               !update.transactions.length &&
               (update.geometryChanged || update.viewportChanged)

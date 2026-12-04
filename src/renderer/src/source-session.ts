@@ -17,6 +17,7 @@ import {
   validateSourceEdits,
 } from '../../shared/document-edits.ts'
 import type { DocumentSession } from '../../shared/document-session.ts'
+import type { NotePlace } from '../../shared/note-place.ts'
 import type { SourceSnapshot } from '../../shared/source-buffer.ts'
 import {
   registerSourceHistory,
@@ -426,6 +427,27 @@ export function createSourceSession(
   }
   const captureHistory = (state: EditorState) =>
     state.facet(sourceHistoryEffects).flatMap((capture) => capture(state))
+  // Where the note was left when its file opened, for the first view that
+  // asks, if the text still has the length it had then.
+  const openingPlace = () => {
+    const left = session.openingPlace
+    session.openingPlace = null
+    if (!left || left.units !== snapshot.utf16Length) return null
+    const at = (anchor: number, head: number): SourceSelection => ({
+      ranges: [{ anchor, head, association: 1 }],
+      mainIndex: 0,
+    })
+    try {
+      const caret = editorSelection(snapshot, at(left.anchor, left.head)),
+        line = editorSelection(snapshot, at(left.top, left.top))
+      return caret && line
+        ? { selection: caret, top: line.main.head, margin: left.margin }
+        : null
+    } catch {
+      // Positions inside a line break the replica splits differently are not restored.
+      return null
+    }
+  }
   const lineBreak = preferredLineBreak(snapshot)
   let group = '',
     lastEvent = '',
@@ -717,6 +739,36 @@ export function createSourceSession(
       }
     },
     /**
+     * Where this view is, in source positions, for the note to open there
+     * next time; null while it holds echoes it has not shown.
+     */
+    notePlace(
+      view: Pick<EditorView, 'state'>,
+      top: number,
+      margin: number,
+    ): NotePlace | null {
+      if (failed || pending) return null
+      try {
+        const caret = rawSelection(
+          snapshot,
+          EditorSelection.create([view.state.selection.main]),
+        ).ranges[0]
+        const line = rawSelection(snapshot, EditorSelection.single(top))
+          .ranges[0]
+        if (!caret || !line) return null
+        return {
+          anchor: caret.anchor,
+          head: caret.head,
+          top: line.anchor,
+          margin,
+          units: snapshot.utf16Length,
+        }
+      } catch {
+        // A view out of step with the replica, as while it rebuilds, has no place to keep.
+        return null
+      }
+    },
+    /**
      * Keep the view's selection and the line at its top for this pane's next
      * view, which `place` returns. The session maps both through the edits
      * made meanwhile, like any view's selection.
@@ -747,7 +799,11 @@ export function createSourceSession(
       }
       session.keptMargins.set(viewId, margin)
     },
-    /** The place this pane kept, in this replica's positions; taking it forgets it. */
+    /**
+     * The place this pane kept, in this replica's positions; taking it forgets
+     * it. A pane that kept none takes where the note was left when it opened,
+     * once.
+     */
     place() {
       const selection = session.selection(`${viewId}\0selection`),
         top = session.selection(`${viewId}\0top`),
@@ -755,7 +811,7 @@ export function createSourceSession(
       session.releaseView(`${viewId}\0selection`)
       session.releaseView(`${viewId}\0top`)
       session.keptMargins.delete(viewId)
-      if (margin === undefined) return null
+      if (margin === undefined) return openingPlace()
       try {
         const kept = editorSelection(snapshot, selection),
           line = editorSelection(snapshot, top)

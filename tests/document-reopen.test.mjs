@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {
+  appendFile,
   mkdir,
   mkdtemp,
   readFile,
@@ -8,6 +9,7 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -1450,4 +1452,135 @@ test('clicking a split pane while the window waits to close does not change whic
   await app.evaluate(() => globalThis.closeRace.save())
   await closed
   assert.equal(await readFile(join(notes, 'other.md'), 'utf8'), otherDraft)
+})
+
+test('a saved note reopens where it was left, after its tab closed and after a restart, unless its file changed or that is turned off (#699)', {
+  timeout: 120000,
+}, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hibi-note-place-'))
+  const profile = join(root, 'profile')
+  const note = join(root, 'long.md')
+  await writeFile(
+    note,
+    `${Array.from({ length: 300 }, (_, line) => `Line ${line + 1} of the note.`).join('\n\n')}\n`,
+  )
+  let app
+  t.after(async () => {
+    await app?.close()
+    await rm(root, { recursive: true, force: true })
+  })
+  const launch = async () => {
+    app = await electron.launch({
+      args: [resolve('.'), `--user-data-dir=${profile}`],
+    })
+    const page = await app.firstWindow()
+    page.setDefaultTimeout(15000)
+    await waitForFormattedEditor(app, page)
+    return page
+  }
+  const open = async (page) => {
+    await app.evaluate(({ dialog }, path) => {
+      dialog.showOpenDialog = async () => ({
+        canceled: false,
+        filePaths: [path],
+      })
+    }, note)
+    await clickMenu(app, 'Open…')
+    await waitForAsync(
+      page,
+      async () => (await window.hibi.getDocument()).name === 'long.md',
+    )
+    await page.locator('.rich-pane .cm-content').waitFor()
+  }
+  // The first line at the top of the pane and the caret's line. The caret is
+  // read from CodeMirror, as no app API reports it.
+  const place = (page) =>
+    page.evaluate(() => {
+      const pane = document.querySelector('.rich-pane')
+      const top = pane.getBoundingClientRect().top
+      const first = [...pane.querySelectorAll('.cm-line')].find(
+        (line) => line.textContent && line.getBoundingClientRect().top >= top,
+      )
+      const { state } = pane.querySelector('.cm-content').cmTile.root.view
+      return {
+        top: first?.textContent,
+        caret: state.doc.lineAt(state.selection.main.head).text,
+      }
+    })
+  const placed = (page, expected) =>
+    page.waitForFunction((expected) => {
+      const pane = document.querySelector('.rich-pane')
+      const top = pane.getBoundingClientRect().top
+      const first = [...pane.querySelectorAll('.cm-line')].find(
+        (line) => line.textContent && line.getBoundingClientRect().top >= top,
+      )
+      const { state } = pane.querySelector('.cm-content').cmTile.root.view
+      // A note opened afresh puts its caret where Hibi always does, so only
+      // a restored place names one.
+      const caret = state.doc.lineAt(state.selection.main.head).text
+      return (
+        first?.textContent === expected.top &&
+        (expected.caret === undefined || caret === expected.caret)
+      )
+    }, expected)
+  // Reads down to `scrollTop` and clicks a line in the middle of the pane,
+  // until main has kept that place. A quit writes it.
+  const leave = async (page, scrollTop) => {
+    await page.evaluate((y) => {
+      document.querySelector('.rich-pane').scrollTop = y
+    }, scrollTop)
+    const line = await page.evaluate(() => {
+      const pane = document.querySelector('.rich-pane')
+      const middle = pane.getBoundingClientRect().top + pane.clientHeight / 2
+      return [...pane.querySelectorAll('.cm-line')].find(
+        (element) =>
+          element.textContent && element.getBoundingClientRect().top > middle,
+      )?.textContent
+    })
+    const kept = await replied(app, 'note-place:remember')
+    await page.getByText(line, { exact: true }).click()
+    await kept()
+    const left = await place(page)
+    assert.equal(left.caret, line)
+    return left
+  }
+  const reopen = async (page) => {
+    await clickMenu(app, 'Close tab')
+    await waitForAsync(
+      page,
+      async () => (await window.hibi.getDocument()).name !== 'long.md',
+    )
+    await open(page)
+  }
+  const atTop = { top: 'Line 1 of the note.' }
+
+  let page = await launch()
+  await open(page)
+  const left = await leave(page, 4000)
+  assert.notEqual(left.top, atTop.top)
+  await reopen(page)
+  await placed(page, left)
+
+  await app.close()
+  page = await launch()
+  await open(page)
+  await placed(page, left)
+
+  // A file changed outside Hibi since opens at its start.
+  await clickMenu(app, 'Close tab')
+  await appendFile(note, '\nA line added elsewhere.\n')
+  await open(page)
+  await placed(page, atTop)
+
+  // Turned off, notes open at their start.
+  const again = await leave(page, 3000)
+  assert.notEqual(again.top, atTop.top)
+  await clickMenu(app, 'Settings')
+  await page.getByRole('tab', { name: /^editor$/i, exact: true }).click()
+  await page
+    .getByLabel('Reopen notes where you left off', { exact: true })
+    .uncheck()
+  await page.getByRole('button', { name: /^back to app$/i }).click()
+  await reopen(page)
+  await placed(page, atTop)
 })

@@ -52,6 +52,7 @@ import {
   writeText,
 } from './files'
 import { historyProtectionError, recordVersions, sourceHash } from './history'
+import { notePlace, offeredNotePlace, offerNotePlace } from './note-places'
 import type { UnsavedNote } from './recovery-journal'
 import {
   flushUndoHistory,
@@ -842,6 +843,8 @@ export function getDocument(): DocumentState {
     contentVersion: current.version,
     canAutosave: path !== null,
   }
+  const opening = offeredNotePlace(activeTab)
+  if (opening) state.openingPlace = opening
   documentSources.set(state, {
     store,
     current,
@@ -1609,6 +1612,8 @@ export async function loadDocument(
   // tab with this file returned above, so no save of it is running. A copy that
   // cannot be removed now is tried again the next time the note opens.
   await removeUnfinishedCopies(chosen).catch(() => {})
+  // Read before the tab changes, so nothing waits between the change and its state.
+  const openingPlace = await notePlace(chosen, content.snapshot().utf16Length)
   if (remember && chosen !== path && !isEmptyTab()) rememberLocation()
   if (!(await startTab(window, true))) return null
   path = chosen
@@ -1619,5 +1624,6 @@ export async function loadDocument(
   saved = source.snapshot()
   advanceRevision()
   refreshDirtyIndicator(window)
+  offerNotePlace(activeTab, openingPlace)
   return getDocument()
 }

@@ -398,19 +398,19 @@ export async function runCI({ dev = false } = {}) {
   const pause = (ms) => new Promise((done) => setTimeout(done, ms))
   // PowerShell alone can take seconds to start.
   const lookLimit = process.platform === 'win32' ? 20 : 5
-  const within = (promise, what) => {
+  const within = (promise, what, seconds = lookLimit) => {
     let timer
     return Promise.race([
       promise,
       new Promise((_, fail) => {
         timer = setTimeout(
-          () => fail(new Error(`${what} took over ${lookLimit} s`)),
-          lookLimit * 1000,
+          () => fail(new Error(`${what} took over ${seconds} s`)),
+          seconds * 1000,
         )
       }),
     ]).finally(() => clearTimeout(timer))
   }
-  const capture = (command, args) =>
+  const capture = (command, args, seconds = lookLimit) =>
     within(
       new Promise((settle, fail) => {
         const child = spawn(command, args, {
@@ -420,7 +420,7 @@ export async function runCI({ dev = false } = {}) {
         child.stdout.on('data', (chunk) => {
           output += chunk
         })
-        const timer = setTimeout(() => child.kill('SIGKILL'), lookLimit * 1000)
+        const timer = setTimeout(() => child.kill('SIGKILL'), seconds * 1000)
         child.once('error', (error) => {
           clearTimeout(timer)
           fail(error)
@@ -432,6 +432,7 @@ export async function runCI({ dev = false } = {}) {
         })
       }),
       command,
+      seconds,
     )
   // Windows can't show another process's environment. There a file owns the
   // processes its runner started and theirs, learned by parent id from a look
@@ -445,15 +446,24 @@ export async function runCI({ dev = false } = {}) {
   // starting it, is missed and runs on with no parent. That stop is already a
   // could-not-verify-cleanup red; with looks working, the next look learns it.
   // A native helper holding each runner in a job object would close all four.
+  // PowerShell's first start on a fresh runner can take over 20 s while it
+  // builds its module cache (actions/runner-images#8380): until a look comes
+  // back, looks get longer, so that start isn't charged to the first files.
+  let warm = false
   const windowsLook = () =>
-    capture('powershell.exe', [
-      '-NoProfile',
-      '-NonInteractive',
-      '-Command',
-      // A process with no start time, as the idle one can be, is left out.
-      'Get-CimInstance Win32_Process | Where-Object { $_.CreationDate } | ForEach-Object { "$($_.ProcessId)`t$($_.ParentProcessId)`t$([DateTimeOffset]::new($_.CreationDate).ToUnixTimeMilliseconds())`t$($_.Name)" }',
-    ]).then((output) =>
-      output
+    capture(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        // A process with no start time, as the idle one can be, is left out.
+        'Get-CimInstance Win32_Process | Where-Object { $_.CreationDate } | ForEach-Object { "$($_.ProcessId)`t$($_.ParentProcessId)`t$([DateTimeOffset]::new($_.CreationDate).ToUnixTimeMilliseconds())`t$($_.Name)" }',
+      ],
+      warm ? lookLimit : 120,
+    ).then((output) => {
+      warm = true
+      return output
         .split(/\r?\n/)
         .filter(Boolean)
         .map((line) => {
@@ -470,8 +480,8 @@ export async function runCI({ dev = false } = {}) {
             )
           return row
         })
-        .filter((row) => row.pid !== process.pid),
-    )
+        .filter((row) => row.pid !== process.pid)
+    })
   const lineages = new Map()
   // One process, or a process that took a used one's id: start times tell.
   const same = (row, known) =>

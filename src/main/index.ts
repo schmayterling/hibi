@@ -314,7 +314,11 @@ import {
   workspaceRelativePath,
   workspaceRoot,
 } from './workspace'
-import { workspaceAction, workspaceClipboardPaths } from './workspace-actions'
+import {
+  revealWorkspaceEntry,
+  workspaceAction,
+  workspaceClipboardPaths,
+} from './workspace-actions'
 import {
   createWorkspaceBinary,
   createWorkspaceText,
@@ -1061,7 +1065,7 @@ function createWindow(): void {
     title: 'Hibi',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
     ...(process.platform === 'darwin'
-      ? { trafficLightPosition: { x: 12, y: 11 } }
+      ? { trafficLightPosition: { x: 12, y: 11 }, titleBarOverlay: true }
       : {
           titleBarOverlay: windowControlsHidden() ? false : titleBarColors(),
           autoHideMenuBar: true,
@@ -2770,6 +2774,13 @@ if (!app.requestSingleInstanceLock()) {
           runFileOperation(event, (window) =>
             workspaceAction(window, input, includeEntries !== false),
           ),
+      )
+      handle(
+        WORKSPACE_CHANNELS.reveal,
+        (event, path: unknown, target: unknown) => {
+          trustedWindow(event)
+          return revealWorkspaceEntry(path, target)
+        },
       )
       handle(WORKSPACE_CHANNELS.open, (event, includeEntries: unknown) =>
         runWorkspaceOpen(

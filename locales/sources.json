@@ -509,6 +509,9 @@
   "18eaaf82f8ed": [
     "src/addons/bbcode/hibi-addon.json"
   ],
+  "4def04abab27": [
+    "src/addons/bbcode/render.ts"
+  ],
   "1f1e5971d696": [
     "src/addons/bbcode/index.ts"
   ],
@@ -601,6 +604,9 @@
   ],
   "42575392ebf8": [
     "src/renderer/src/markdown-syntax.ts"
+  ],
+  "df61b5714496": [
+    "src/renderer/src/Introduction.tsx"
   ],
   "f9a00edd1208": [
     "src/addons/dictionary/SideView.tsx"
@@ -2707,6 +2713,9 @@
   "358fbe3b898f": [
     "src/addons/graph/Canvas.tsx"
   ],
+  "4afeed1a87c0": [
+    "src/addons/mermaid/PreviewDiagram.tsx"
+  ],
   "9d3cab2b5efe": [
     "src/renderer/src/SettingsScreen.tsx"
   ],
@@ -4490,6 +4499,9 @@
   "b54029154628": [
     "src/site/bootstrap.tsx"
   ],
+  "b29f86c9c00f": [
+    "src/renderer/src/workspace-menu.ts"
+  ],
   "50f9f5351a9f": [
     "src/renderer/src/RecoverySettings.tsx"
   ],
@@ -5579,6 +5591,15 @@
   "e47e29a3dcf7": [
     "src/addons/discord-presence/Settings.tsx"
   ],
+  "b390c3cc030e": [
+    "src/renderer/src/workspace-menu.ts"
+  ],
+  "c2a9c77acf9b": [
+    "src/renderer/src/workspace-menu.ts"
+  ],
+  "da478765741e": [
+    "src/renderer/src/workspace-menu.ts"
+  ],
   "d939dc73e46c": [
     "src/renderer/src/ToolbarSettings.tsx"
   ],
@@ -5818,6 +5839,7 @@
     "src/renderer/src/SettingsScreen.tsx"
   ],
   "aa9997bb1d8c": [
+    "src/renderer/src/TabSplitDrop.tsx",
     "src/renderer/src/main.tsx"
   ],
   "de838855e4a6": [
@@ -6595,6 +6617,9 @@
     "src/addons/documentation/site-worker.ts",
     "src/main/workspace.ts"
   ],
+  "5b6568ea2b46": [
+    "src/main/workspace-actions.ts"
+  ],
   "bcfba9ceabd5": [
     "src/main/workspace-actions.ts"
   ],
@@ -6664,6 +6689,9 @@
   ],
   "39ee7c38435d": [
     "src/addons/dictionary/SideView.tsx"
+  ],
+  "9f5de79e4a92": [
+    "src/main/document.ts"
   ],
   "a9a4506c02e2": [
     "src/renderer/src/SettingsScreen.tsx"
@@ -7763,7 +7791,7 @@
     "src/addons/markdown/hibi-addon.json"
   ],
   "6e038946c2ae": [
-    "src/addons/mermaid/index.tsx"
+    "src/addons/mermaid/PreviewDiagram.tsx"
   ],
   "2cfece6a285e": [
     "src/addons/typst/hibi-addon.json"
@@ -7798,9 +7826,6 @@
   "8a0497a74dfc": [
     "src/addons/discord-presence/rpc.ts"
   ],
-  "b3afd9209200": [
-    "src/main/document.ts"
-  ],
   "05093a331f0b": [
     "src/main/local-diagnostics/runtime.ts"
   ],
@@ -7820,10 +7845,12 @@
     "src/renderer/src/SettingsScreen.tsx"
   ],
   "0e47f09a748f": [
-    "src/addons/graph/Canvas.tsx"
+    "src/addons/graph/Canvas.tsx",
+    "src/addons/mermaid/PreviewDiagram.tsx"
   ],
   "bc7b631a689b": [
-    "src/addons/graph/Canvas.tsx"
+    "src/addons/graph/Canvas.tsx",
+    "src/addons/mermaid/PreviewDiagram.tsx"
   ],
   "8962e21e6e33": [
     "src/addons/text-extras/index.ts"

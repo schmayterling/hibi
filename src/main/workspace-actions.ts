@@ -83,6 +83,15 @@ export function workspaceClipboardPaths(
     })
     .join('\n')
 }
+
+/** Shows one workspace entry in the system file manager, resolving its path in main. */
+export async function revealWorkspaceEntry(path: unknown, target: unknown) {
+  if (!isCurrentWorkspaceTarget(target))
+    throw new Error('The workspace changed, so the item was not shown.')
+  const base = workspaceRoot()
+  if (!base) throw new Error('Open a workspace first.')
+  shell.showItemInFolder(await resolveWorkspaceEntry(base, path))
+}
 async function unique(parent: string, name: string) {
   const extension = extname(name),
     stem = extension ? name.slice(0, -extension.length) : name

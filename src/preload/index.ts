@@ -703,6 +703,8 @@ if (process.isMainFrame) {
       ipcRenderer.invoke(WORKSPACE_CHANNELS.index, verifyAll),
     workspaceAction: (action, includeEntries = true) =>
       ipcRenderer.invoke(WORKSPACE_CHANNELS.action, action, includeEntries),
+    revealWorkspaceEntry: (path, target) =>
+      ipcRenderer.invoke(WORKSPACE_CHANNELS.reveal, path, target),
     openWorkspace: (includeEntries = true) =>
       ipcRenderer.invoke(WORKSPACE_CHANNELS.open, includeEntries),
     refreshWorkspace: (includeEntries = true) =>

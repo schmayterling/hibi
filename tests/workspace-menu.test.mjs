@@ -79,3 +79,88 @@ test('group actions skip selected descendants and stop at cancellation or errors
     },
   )
 })
+
+const menuOptions = {
+  dialogs: {},
+  onAction: async () => null,
+  create: async () => {},
+  rename: () => {},
+}
+const menuTarget = { workspaceId: 'workspace', workspaceGeneration: 3 }
+
+test('a file offers to open to the right only while a note can sit beside it', async () => {
+  const opened = []
+  const openToRight = async (path) => opened.push(path)
+  const file = { path: 'docs/a.md', name: 'a.md', kind: 'file' }
+  const items = workspaceMenuItems(file, { ...menuOptions, openToRight })
+  assert.equal(items[0].label, 'Open to the right')
+  await items[0].onSelect()
+  assert.deepEqual(opened, ['docs/a.md'])
+
+  const ids = (entry, options) =>
+    workspaceMenuItems(entry, options).map((item) => item.id)
+  assert.equal(ids(file, menuOptions).includes('open-to-right'), false)
+  assert.equal(
+    ids(
+      { path: 'docs', name: 'docs', kind: 'folder' },
+      { ...menuOptions, openToRight },
+    ).includes('open-to-right'),
+    false,
+  )
+})
+
+for (const [platform, label] of [
+  ['darwin', 'Show in Finder'],
+  ['win32', 'Show in File Explorer'],
+  ['linux', 'Show in folder'],
+])
+  test(`${label} asks the main process for the entry on ${platform}`, async () => {
+    const calls = []
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hibi: {
+          revealWorkspaceEntry: async (path, target) =>
+            calls.push([path, target]),
+        },
+      },
+    })
+    const items = workspaceMenuItems(
+      { path: 'docs/a.md', name: 'a.md', kind: 'file' },
+      { ...menuOptions, reveal: { target: menuTarget, platform } },
+    )
+    const reveal = items.find((item) => item.id === 'reveal')
+    assert.equal(reveal.label, label)
+    await reveal.onSelect()
+    assert.deepEqual(calls, [['docs/a.md', menuTarget]])
+  })
+
+test('a folder offers the reveal, and a file that is not saved yet does not', async () => {
+  const calls = []
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      hibi: {
+        revealWorkspaceEntry: async (path, target) =>
+          calls.push([path, target]),
+      },
+    },
+  })
+  const options = {
+    ...menuOptions,
+    reveal: { target: menuTarget, platform: 'darwin' },
+  }
+  const folder = workspaceMenuItems(
+    { path: 'docs/drafts', name: 'drafts', kind: 'folder' },
+    options,
+  )
+  await folder.find((item) => item.id === 'reveal').onSelect()
+  assert.deepEqual(calls, [['docs/drafts', menuTarget]])
+
+  const unsaved = workspaceMenuItems(
+    { path: 'docs/new.md', name: 'new.md', kind: 'file', pending: true },
+    options,
+  ).map((item) => item.id)
+  assert.equal(unsaved.includes('reveal'), false)
+  assert.equal(unsaved.includes('copy-absolute-path'), true)
+})

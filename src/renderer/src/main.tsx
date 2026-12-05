@@ -119,6 +119,7 @@ import { StatusBar, type StatusBarVisibility } from './StatusBar'
 import { settingsCategories } from './settings-categories'
 import { settingsPages } from './settings-pages'
 import { sourceView } from './source-view'
+import { TabSplitDrop } from './TabSplitDrop'
 import { Titlebar } from './Titlebar'
 import { toolbar } from './toolbar'
 import { viewNotifications } from './view-notifications'
@@ -1973,12 +1974,31 @@ function App() {
     }
   }
 
-  async function splitDocumentTab(id: string) {
+  async function openFileToRight(path: string, target?: WorkspaceTarget) {
+    const shown = currentDocument.current
+    const split = splitTabsRef.current
+    if (!(await openFile(path, undefined, target))) return false
+    const opened = currentDocument.current
+    // An empty untitled tab takes the file itself, so the file shows where that tab was.
+    if (!opened || (opened.tabId === shown?.tabId && opened.id !== shown.id))
+      return true
+    await splitDocumentTab(
+      opened.tabId,
+      split?.left ?? shown?.tabId,
+      split?.leftMode,
+    )
+    return true
+  }
+
+  async function splitDocumentTab(
+    id: string,
+    left = currentDocument.current?.tabId,
+    leftMode = mode,
+  ) {
     if (busyRef.current) return
-    const left = currentDocument.current?.tabId
-    if (!left || !currentDocument.current?.tabs.some((tab) => tab.id === id))
-      return
-    if (left !== id) {
+    const open = new Set(currentDocument.current?.tabs.map((tab) => tab.id))
+    if (!left || !open.has(left) || !open.has(id)) return
+    if (currentDocument.current?.tabId !== id) {
       startBusy()
       try {
         await focusRetainedTab(id)
@@ -1994,7 +2014,7 @@ function App() {
         left,
         right: id,
         active: 'right',
-        leftMode: mode,
+        leftMode,
         rightMode: mode,
       })
       focusSplitSide.current = 'right'
@@ -3388,6 +3408,10 @@ function App() {
         isCurrent={() => workspaceView.isCurrent(workspace)}
         onOpen={() => addonHost.app.runAction('open-workspace')}
         onFile={(path, target) => openFile(path, undefined, target)}
+        {...(document?.tabsEnabled && document.tabs.length
+          ? { onFileToRight: openFileToRight }
+          : {})}
+        platform={info?.platform ?? 'darwin'}
         tabs={document?.tabsEnabled !== false}
         onRefresh={() => void refreshFiles()}
         commands={addonHost.commands}
@@ -3605,6 +3629,12 @@ function App() {
             renderPane,
           )}
         </div>
+        {!activeAddonTab && (
+          <TabSplitDrop
+            disabled={busy}
+            onSplit={(id) => void splitDocumentTab(id)}
+          />
+        )}
         <AddonTab hidden={settingsOpen} />
         <AddonPanel hidden={settingsOpen || zen || !!activeAddonTab} />
       </div>

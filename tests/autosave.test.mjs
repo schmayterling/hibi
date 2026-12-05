@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict'
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
@@ -7,6 +14,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import {
   electron,
   openInDocumentEditor,
+  waitForAppState,
   waitForDocumentEditor,
   waitForFormattedEditor,
 } from './electron.mjs'
@@ -517,6 +525,54 @@ test('a note nobody set autosave for saves itself, and never over another progra
   )
   await replaceRichText(page, rich, 'a draft')
   await pill.getByText('Autosave · save first').waitFor()
+})
+
+test('a new workspace note autosaves once its first save creates the file', {
+  timeout: 60000,
+}, async (t) => {
+  const profile = await mkdtemp(join(tmpdir(), 'hibi-autosave-workspace-'))
+  const root = join(profile, 'notes')
+  await mkdir(root)
+  const app = await electron.launch({
+    autosave: true,
+    args: [resolve('.'), `--user-data-dir=${profile}`],
+  })
+  t.after(async () => {
+    await app.evaluate(({ dialog }) => {
+      dialog.showMessageBox = async () => ({ response: 1 })
+    })
+    await app.close()
+    await rm(profile, { recursive: true, force: true })
+  })
+  await app.evaluate(({ dialog }, root) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [root] })
+  }, root)
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(8000)
+  await waitForFormattedEditor(app, page)
+  const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+  await pressShortcut(app, `${mod}+Shift+o`)
+  await waitForAppState(page, async () => !!(await window.hibi.getWorkspace()))
+  await page.getByRole('button', { name: /new workspace file/i }).click()
+  const rename = page.getByRole('textbox', { name: /rename item/i })
+  await rename.fill('plan.md')
+  await rename.press('Enter')
+  await rename.waitFor({ state: 'hidden' })
+  await waitForDocumentEditor(app, page)
+  const rich = page.getByRole('textbox', { name: /document editor/i })
+  const pill = page.locator('[data-status-id="autosave"]')
+  const file = join(root, 'plan.md')
+  await replaceRichText(page, rich, 'first words')
+  await pill.getByText('Autosave · save first').waitFor()
+  await assert.rejects(readFile(file, 'utf8'), { code: 'ENOENT' })
+
+  await pressShortcut(app, `${mod}+s`)
+  await waitForAsync(page, async () => !(await window.hibi.getDocument()).dirty)
+  assert.equal(await readFile(file, 'utf8'), 'first words')
+  await replaceRichText(page, rich, 'later words')
+  await waitForAsync(page, async () => !(await window.hibi.getDocument()).dirty)
+  assert.equal(await readFile(file, 'utf8'), 'later words')
+  await pill.getByText('Autosave · saved').waitFor()
 })
 
 test('a paused note still says autosave is paused after another tab was shown', {

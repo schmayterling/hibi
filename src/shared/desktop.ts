@@ -618,6 +618,11 @@ export type DesktopApi = {
     action: import('./workspace').WorkspaceAction,
     includeEntries?: boolean,
   ) => Promise<import('./workspace').WorkspaceActionResult | null>
+  /** Shows a workspace file or folder in the system file manager; main resolves the path. */
+  revealWorkspaceEntry: (
+    path: string,
+    target: import('./foundation-contracts').WorkspaceTarget,
+  ) => Promise<void>
   openWorkspace: (includeEntries?: boolean) => Promise<WorkspaceState | null>
   refreshWorkspace: (includeEntries?: boolean) => Promise<WorkspaceState | null>
   /** `target` rejects the request if another workspace session replaced it. */

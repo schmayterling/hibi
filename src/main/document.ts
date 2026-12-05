@@ -1398,7 +1398,8 @@ export async function confirmDiscard(window: BrowserWindow): Promise<boolean> {
     dialog.showMessageBox(window, {
       type: 'warning',
       message: `Save changes to ${getDocument().name}?`,
-      detail: 'Your changes will be lost if you do not save them.',
+      detail:
+        'These changes have not been saved yet. If you do not save them, they will be lost.',
       buttons: ['Save', 'Don’t save', 'Cancel'],
       defaultId: 0,
       cancelId: 2,

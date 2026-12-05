@@ -509,6 +509,9 @@
   "18eaaf82f8ed": [
     "src/addons/bbcode/hibi-addon.json"
   ],
+  "4def04abab27": [
+    "src/addons/bbcode/render.ts"
+  ],
   "1f1e5971d696": [
     "src/addons/bbcode/index.ts"
   ],

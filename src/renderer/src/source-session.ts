@@ -428,11 +428,12 @@ export function createSourceSession(
   const captureHistory = (state: EditorState) =>
     state.facet(sourceHistoryEffects).flatMap((capture) => capture(state))
   // Where the note was left when its file opened, for the first view that
-  // asks, if the text still has the length it had then.
-  const openingPlace = () => {
+  // asks, if the text still has the length it had then. A view that does not
+  // reopen notes there still takes it, so a later view does not either.
+  const openingPlace = (reopen: boolean) => {
     const left = session.openingPlace
     session.openingPlace = null
-    if (!left || left.units !== snapshot.utf16Length) return null
+    if (!reopen || !left || left.units !== snapshot.utf16Length) return null
     const at = (anchor: number, head: number): SourceSelection => ({
       ranges: [{ anchor, head, association: 1 }],
       mainIndex: 0,
@@ -802,16 +803,16 @@ export function createSourceSession(
     /**
      * The place this pane kept, in this replica's positions; taking it forgets
      * it. A pane that kept none takes where the note was left when it opened,
-     * once.
+     * once, and gets it back only if `reopen` is set.
      */
-    place() {
+    place(reopen: boolean) {
       const selection = session.selection(`${viewId}\0selection`),
         top = session.selection(`${viewId}\0top`),
         margin = session.keptMargins.get(viewId)
       session.releaseView(`${viewId}\0selection`)
       session.releaseView(`${viewId}\0top`)
       session.keptMargins.delete(viewId)
-      if (margin === undefined) return openingPlace()
+      if (margin === undefined) return openingPlace(reopen)
       try {
         const kept = editorSelection(snapshot, selection),
           line = editorSelection(snapshot, top)

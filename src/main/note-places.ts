@@ -49,7 +49,8 @@ const write = () => {
 /**
  * Places offered to the editor of a file just opened, by the store its text
  * was loaded into, until its tab reports one of its own. A tab that gets other
- * text, or closes, gets another store and leaves its offer behind.
+ * text gets another store, and a tab that closes releases its store; either way
+ * the offer is left behind.
  */
 const offered = new WeakMap<SourceStore, NotePlace>()
 export function offerNotePlace(

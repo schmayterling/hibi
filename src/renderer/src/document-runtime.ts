@@ -23,7 +23,6 @@ import {
   releaseDocuments,
   sourceDocument,
 } from './document-transfer.ts'
-import { editorPreferences } from './editor-preferences.ts'
 
 type RuntimeOptions = {
   /** Combined retained history across open tabs; payload bytes are estimated. */
@@ -558,8 +557,7 @@ export class DocumentRuntime {
         this.#sessions.set(document.tabId, session)
         const opening =
           'openingPlace' in document ? document.openingPlace : undefined
-        if (opening && editorPreferences.reopenPlace.get())
-          session.openingPlace = opening
+        if (opening) session.openingPlace = opening
         const target = Object.freeze({
           documentId: crypto.randomUUID() as DocumentId,
           documentGeneration: ++this.#generation,

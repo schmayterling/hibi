@@ -1565,7 +1565,10 @@ test('a saved note reopens where it was left, after its tab closed and after a r
     const deadline = Date.now() + 15000
     let line
     do {
-      line = await caretLine().catch(() => undefined)
+      // The file appears with the first places main writes.
+      line = await caretLine().catch((error) => {
+        if (error.code !== 'ENOENT') throw error
+      })
       if (line === text) break
       await delay(30)
     } while (Date.now() < deadline)

@@ -131,9 +131,10 @@ const stopLocalDiagnostics = installRendererDiagnostics(window.hibiDiagnostics)
 import.meta.hot?.dispose(stopLocalDiagnostics)
 // Registered here, not where the runtime loads: harness pages load it without the preload.
 // Before tabs close or Hibi quits, main asks for what the editor has not sent:
-// undo histories and where notes were left.
+// undo histories and where notes were left. Both finish, even if one fails,
+// before main hears they were sent.
 window.hibi.onUndoHistoryFlush(async () => {
-  await Promise.all([flushUndoHistory(), sendNotePlaces()])
+  await Promise.allSettled([flushUndoHistory(), sendNotePlaces()])
 })
 // Only the app writes default-view, so its absence marks a profile's first launch.
 // The introduction stays pending until a launch without files can show it.

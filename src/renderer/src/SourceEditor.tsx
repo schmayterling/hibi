@@ -125,6 +125,7 @@ import {
   hasEditorInteractionProviders,
   onEditorInteractionProvidersChanged,
 } from './editor-interaction-presence'
+import { editorPreferences } from './editor-preferences'
 import { editorViewRegistry } from './editor-view-api'
 import type { FindMove, FindStatus } from './FindBar'
 import { flavorSyntax } from './flavor-syntax'
@@ -1272,7 +1273,7 @@ export function SourceEditor({
       ]
     }
     // A note that shrank since its view left still gets the place it kept.
-    const place = bridge.place()
+    const place = bridge.place(editorPreferences.reopenPlace.get())
     const selection = place?.selection ?? bridge.selection()
     const restore = place && keptPlaceScroll(place.top, place.margin)
     // Until it gets there, a restored view's place is the one it kept.

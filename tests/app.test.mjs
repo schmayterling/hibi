@@ -216,6 +216,7 @@ test('desktop launch, isolation, offline reload, and recovery', {
         'getWorkspaceSnapshot',
         'getWorkspaceIndex',
         'workspaceAction',
+        'revealWorkspaceEntry',
         'openWorkspace',
         'refreshWorkspace',
         'openWorkspaceFile',

@@ -2710,6 +2710,9 @@
   "358fbe3b898f": [
     "src/addons/graph/Canvas.tsx"
   ],
+  "4afeed1a87c0": [
+    "src/addons/mermaid/PreviewDiagram.tsx"
+  ],
   "9d3cab2b5efe": [
     "src/renderer/src/SettingsScreen.tsx"
   ],
@@ -7760,7 +7763,7 @@
     "src/addons/markdown/hibi-addon.json"
   ],
   "6e038946c2ae": [
-    "src/addons/mermaid/index.tsx"
+    "src/addons/mermaid/PreviewDiagram.tsx"
   ],
   "2cfece6a285e": [
     "src/addons/typst/hibi-addon.json"
@@ -7817,10 +7820,12 @@
     "src/renderer/src/SettingsScreen.tsx"
   ],
   "0e47f09a748f": [
-    "src/addons/graph/Canvas.tsx"
+    "src/addons/graph/Canvas.tsx",
+    "src/addons/mermaid/PreviewDiagram.tsx"
   ],
   "bc7b631a689b": [
-    "src/addons/graph/Canvas.tsx"
+    "src/addons/graph/Canvas.tsx",
+    "src/addons/mermaid/PreviewDiagram.tsx"
   ],
   "8962e21e6e33": [
     "src/addons/text-extras/index.ts"

@@ -141,6 +141,140 @@ test('Mermaid and BBCode edit, preview, and export without executing content', {
     '240px',
   )
   assert.ok((await diagram.boundingBox()).height <= 240)
+  // The diagram zooms from its fitted size to eight times it (#898).
+  const zoomIn = page.getByRole('button', { name: 'Zoom in', exact: true })
+  const zoomOut = page.getByRole('button', { name: 'Zoom out', exact: true })
+  const fit = page.getByRole('button', { name: 'Fit to pane', exact: true })
+  const fitted = await diagram.boundingBox()
+  assert.deepEqual(
+    [await zoomOut.isDisabled(), await fit.isDisabled()],
+    [true, true],
+  )
+  // One press zooms as far as one notch of the wheel does in the image viewer.
+  await zoomIn.click()
+  const notch = Math.exp(0.2)
+  const pressed = await diagram.boundingBox()
+  assert.ok(Math.abs(pressed.height / fitted.height - notch) < 0.01)
+  assert.ok(Math.abs(pressed.width / fitted.width - notch) < 0.01)
+  await diagram.evaluate((svg) => {
+    window.zoomedDiagram = svg
+  })
+  const figure = page.locator('.format-content .mermaid-diagram')
+  // The drawing's part on screen, below the toolbar.
+  const visible = async () => {
+    const box = await diagram.boundingBox()
+    const pane = await page.locator('.rich-pane').boundingBox()
+    const toolbar = await page.locator('.preview-toolbar').boundingBox()
+    const top = Math.max(box.y, toolbar.y + toolbar.height)
+    const left = Math.max(box.x, pane.x)
+    return {
+      box,
+      top,
+      left,
+      height: Math.min(box.y + box.height, pane.y + pane.height) - top,
+      width: Math.min(box.x + box.width, pane.x + pane.width) - left,
+    }
+  }
+  // Ctrl with the wheel zooms by the wheel's distance and keeps the point
+  // under the pointer where scrolling can. Wheel events report whole pixels.
+  const wheelAt = async (across, down, deltaY) => {
+    const shown = await visible()
+    const before = shown.box
+    const point = {
+      x: Math.round(shown.left + across * shown.width),
+      y: Math.round(shown.top + down * shown.height),
+    }
+    await page.mouse.move(point.x, point.y)
+    await page.keyboard.down('Control')
+    await page.mouse.wheel(0, deltaY)
+    await page.keyboard.up('Control')
+    await page.waitForFunction(
+      ([height]) =>
+        document
+          .querySelector('.format-content .mermaid-diagram > svg')
+          .getBoundingClientRect().height >
+        height + 1,
+      [before.height],
+    )
+    const after = await diagram.boundingBox()
+    const x = (point.x - before.x) / before.width
+    const y = (point.y - before.y) / before.height
+    return {
+      after,
+      moved: {
+        x: after.x + x * after.width - point.x,
+        y: after.y + y * after.height - point.y,
+      },
+    }
+  }
+  // From the middle the drawing grows past both sides of the pane, where
+  // scrolling sideways ends, so only the point's height is kept.
+  const first = await wheelAt(0.5, 0.5, -800)
+  const wheeled = first.after
+  assert.ok(Math.abs(wheeled.height / pressed.height - Math.exp(1.6)) < 0.02)
+  assert.ok(Math.abs(first.moved.y) < 1)
+  // The pane scrolls from here on, so a scroll bar, where the system draws
+  // one, already takes its width.
+  const figureWidth = await figure.evaluate((element) => element.clientWidth)
+  // Past eight times the wheel stops there. Wider and taller than the pane,
+  // the drawing keeps its shape and scrolls; a point off its middle stays put.
+  const second = await wheelAt(0.25, 0.25, -1000)
+  const largest = second.after
+  assert.ok(Math.abs(second.moved.x) < 1)
+  assert.ok(Math.abs(second.moved.y) < 1)
+  assert.ok(Math.abs(largest.height / fitted.height - 8) < 0.05)
+  assert.ok(Math.abs(largest.width / fitted.width - 8) < 0.05)
+  assert.equal(await zoomIn.isDisabled(), true)
+  assert.ok(
+    await page
+      .locator('.mermaid-zoom')
+      .evaluate((wrapper) => wrapper.scrollWidth > wrapper.clientWidth),
+  )
+  // Zooming draws nothing again and leaves the width Pele lays out for alone.
+  // Pele measures the figure's box, its observer the figure's content.
+  assert.equal(
+    await diagram.evaluate((svg) => svg === window.zoomedDiagram),
+    true,
+  )
+  const [measured, observed] = await figure.evaluate(
+    (element) =>
+      new Promise((resolve) => {
+        const observer = new ResizeObserver(([entry]) => {
+          observer.disconnect()
+          resolve([
+            element.getBoundingClientRect().width,
+            entry.contentRect.width,
+          ])
+        })
+        observer.observe(element)
+      }),
+  )
+  assert.deepEqual(
+    [Math.round(measured), Math.round(observed)],
+    [figureWidth, figureWidth],
+  )
+  // Zoom out shrinks by one notch and keeps the middle of what shows.
+  const shown = await visible()
+  const middle = (shown.top + shown.height / 2 - shown.box.y) / shown.box.height
+  await zoomOut.click()
+  const smaller = await diagram.boundingBox()
+  assert.ok(Math.abs(largest.height / smaller.height - notch) < 0.01)
+  assert.ok(
+    Math.abs(
+      smaller.y + middle * smaller.height - (shown.top + shown.height / 2),
+    ) < 1,
+  )
+  // Fit to pane returns to the fitted size and hands focus to Zoom in.
+  await fit.click()
+  const refitted = await diagram.boundingBox()
+  assert.deepEqual(
+    [Math.round(refitted.width), Math.round(refitted.height)],
+    [Math.round(fitted.width), Math.round(fitted.height)],
+  )
+  assert.equal(
+    await zoomIn.evaluate((button) => document.activeElement === button),
+    true,
+  )
   assert.equal(
     await page.getByRole('button', { name: /^normal$/i }).isDisabled(),
     true,

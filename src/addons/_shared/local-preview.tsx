@@ -50,7 +50,7 @@ export function localPreview(
   context: AddonContext,
   render: (source: string, documentId?: string) => Promise<RenderedMarkdown>,
   css?: () => string,
-  Content?: ComponentType<{ source: string }>,
+  Content?: ComponentType<{ source: string; toolbar: HTMLElement | null }>,
 ) {
   return function Preview({ value, document, toolbar }: DocumentPreviewProps) {
     const [result, setResult] = useState<RenderedMarkdown | null>(null)
@@ -128,7 +128,7 @@ export function localPreview(
         {Content ? (
           enabled && (
             <div className="format-content">
-              <Content source={source} />
+              <Content source={source} toolbar={toolbar ?? null} />
             </div>
           )
         ) : (

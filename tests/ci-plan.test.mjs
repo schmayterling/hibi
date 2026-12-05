@@ -1617,6 +1617,15 @@ if (process.env.LOOK_GARBLED) {
   console.log('x\ty\tz\tw')
   process.exit(0)
 }
+// A cold runner: every look that starts in the first COLD_MS after the first
+// look began ends no sooner than that.
+if (process.env.COLD_MS) {
+  try {
+    fs.writeFileSync(process.env.ROOT + '/cold', String(start), { flag: 'wx' })
+  } catch {}
+  const warm = Number(fs.readFileSync(process.env.ROOT + '/cold', 'utf8')) + Number(process.env.COLD_MS)
+  if (Date.now() < warm) execFileSync('sleep', [String((warm - Date.now()) / 1000)])
+}
 let rewrite = {}
 try {
   rewrite = JSON.parse(fs.readFileSync(process.env.ROOT + '/rewrite.json', 'utf8'))
@@ -1672,7 +1681,7 @@ kill(root)
 const onWindows = async (
   t,
   files,
-  { lookFails = false, garbled = false, lookDelay, during } = {},
+  { lookFails = false, garbled = false, lookDelay, coldMs, during } = {},
 ) => {
   const root = mkdtempSync(join(tmpdir(), 'hibi-ci-windows-'))
   const repo = join(root, 'repo')
@@ -1758,6 +1767,7 @@ const onWindows = async (
         LOOK_FAILS: lookFails ? '1' : '',
         LOOK_GARBLED: garbled ? '1' : '',
         LOOK_DELAY: lookDelay ? String(lookDelay) : '',
+        COLD_MS: coldMs ? String(coldMs) : '',
         CI_BASE: '',
         CI_CLEAN: '',
         CI_FULL: 'true',
@@ -2015,6 +2025,19 @@ test("on Windows, a look's rows are as old as its start, however long it takes",
     saw.some((at) => at < 0) && saw.some((at) => at > 0),
     `looks that saw the worker, from the file's end: ${saw.join(', ')} ms`,
   )
+})
+
+// PowerShell's first start on a fresh runner can take over 20 s while it
+// builds its module cache (actions/runner-images#8380).
+test("on Windows, a first look past the look limit isn't charged to the first files' cleanup", {
+  skip: off,
+}, async (t) => {
+  const run = await onWindows(
+    t,
+    { 'tests/quick.test.mjs': noting("note('ran', process.pid)") },
+    { coldMs: 25000 },
+  )
+  assert.equal(run.status, 0, run.reds)
 })
 
 test('on Windows, a look that fails still stops a file past its time', {

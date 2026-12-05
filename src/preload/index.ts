@@ -42,6 +42,7 @@ import { HOTKEY_CHANNELS } from '../shared/hotkeys'
 import { IMPORT_CHANNELS } from '../shared/imports'
 import { DIAGNOSTIC_CHANNEL } from '../shared/local-diagnostics'
 import { MEDIA_CHANNELS } from '../shared/media'
+import { NOTE_PLACE_CHANNELS } from '../shared/note-place'
 import { RECOVERY_CHANNELS } from '../shared/recovery'
 import { SELECTED_TEXT_CHANNELS } from '../shared/selected-text'
 import { SIDELOAD_CHANNELS } from '../shared/sideload'
@@ -501,6 +502,8 @@ if (process.isMainFrame) {
     listVersions: () => ipcRenderer.invoke(HISTORY_CHANNELS.list),
     previewVersion: (id) => ipcRenderer.invoke(HISTORY_CHANNELS.preview, id),
     restoreVersion: (id) => ipcRenderer.invoke(HISTORY_CHANNELS.restore, id),
+    rememberNotePlace: (tabId, place) =>
+      ipcRenderer.invoke(NOTE_PLACE_CHANNELS.remember, tabId, place),
     storeUndoHistory: (tabId, history) =>
       ipcRenderer.invoke(UNDO_HISTORY_CHANNELS.store, tabId, history),
     readUndoHistory: (tabId, version) =>

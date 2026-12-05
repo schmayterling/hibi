@@ -125,6 +125,7 @@ import {
   hasEditorInteractionProviders,
   onEditorInteractionProvidersChanged,
 } from './editor-interaction-presence'
+import { editorPreferences } from './editor-preferences'
 import { editorViewRegistry } from './editor-view-api'
 import type { FindMove, FindStatus } from './FindBar'
 import { flavorSyntax } from './flavor-syntax'
@@ -150,6 +151,7 @@ import { LikelyAddonError } from './likely-addons'
 import { formattedTabIndents, livePreview } from './live-preview'
 import { mountedDocumentEdits } from './mounted-document-edits'
 import { mappedPositionAt } from './native-dom-selection'
+import { reportNotePlace, sendNotePlace } from './note-places'
 import { placedByView, scrolledItself } from './reading-position'
 import {
   observeSourceAnnotations,
@@ -1271,14 +1273,25 @@ export function SourceEditor({
       ]
     }
     // A note that shrank since its view left still gets the place it kept.
-    const place = bridge.place()
+    const place = bridge.place(editorPreferences.reopenPlace.get())
     const selection = place?.selection ?? bridge.selection()
     const restore = place && keptPlaceScroll(place.top, place.margin)
     // Until it gets there, a restored view's place is the one it kept.
     shownPlace.current = place && { top: place.top, margin: place.margin }
+    // Where this view is, for the note to open there next time.
+    // It is read from the view only when it is sent, not on every change.
+    const reportPlace = (editor: EditorView) => {
+      if (!shown.current) return
+      reportNotePlace(document.tabId, () => {
+        const at = shownPlace.current
+        return at && bridge.notePlace(editor, at.top, at.margin)
+      })
+    }
     const record = (editor: EditorView) => {
-      if (shown.current && editor.inView && !restore?.pending())
+      if (shown.current && editor.inView && !restore?.pending()) {
         shownPlace.current = placeOf(editor)
+        reportPlace(editor)
+      }
     }
     type PendingCompletion = {
       request: CompletionRequest
@@ -2304,6 +2317,7 @@ export function SourceEditor({
                 shownPlace.current.top,
                 1,
               )
+            if (update.selectionSet) reportPlace(update.view)
             if (
               !update.transactions.length &&
               (update.geometryChanged || update.viewportChanged)
@@ -3011,6 +3025,8 @@ export function SourceEditor({
       .load(formatted ? '16px "Geist"' : '13px "Geist Mono"')
       .then(finishFont, finishFont)
     return () => {
+      // A place waiting for its pause is read while this view can still give it.
+      void sendNotePlace(document.tabId)
       restoreFocus.current ??= captureEditorFocus(editor.contentDOM)
       cancelAnimationFrame(compositionFrame)
       editor.dom.removeEventListener('keydown', passComposingKey, true)

@@ -605,6 +605,9 @@
   "42575392ebf8": [
     "src/renderer/src/markdown-syntax.ts"
   ],
+  "df61b5714496": [
+    "src/renderer/src/Introduction.tsx"
+  ],
   "f9a00edd1208": [
     "src/addons/dictionary/SideView.tsx"
   ],
@@ -6681,6 +6684,9 @@
   "39ee7c38435d": [
     "src/addons/dictionary/SideView.tsx"
   ],
+  "9f5de79e4a92": [
+    "src/main/document.ts"
+  ],
   "a9a4506c02e2": [
     "src/renderer/src/SettingsScreen.tsx"
   ],
@@ -7813,9 +7819,6 @@
   ],
   "8a0497a74dfc": [
     "src/addons/discord-presence/rpc.ts"
-  ],
-  "b3afd9209200": [
-    "src/main/document.ts"
   ],
   "05093a331f0b": [
     "src/main/local-diagnostics/runtime.ts"

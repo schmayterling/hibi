@@ -146,6 +146,7 @@ test('desktop launch, isolation, offline reload, and recovery', {
         'restoreVersion',
         'storeUndoHistory',
         'readUndoHistory',
+        'rememberNotePlace',
         'onUndoHistoryFlush',
         'getAutosavePreferences',
         'setAutosavePreferences',

@@ -73,6 +73,7 @@ import {
 } from '../shared/hotkeys'
 import { IMPORT_CHANNELS } from '../shared/imports'
 import { MEDIA_CHANNELS } from '../shared/media'
+import { NOTE_PLACE_CHANNELS } from '../shared/note-place'
 import { RECOVERY_CHANNELS } from '../shared/recovery'
 import { SELECTED_TEXT_CHANNELS } from '../shared/selected-text'
 import { SIDELOAD_CHANNELS } from '../shared/sideload'
@@ -219,6 +220,7 @@ import {
   readDocumentMedia,
   serveDocumentMedia,
 } from './media'
+import { notePlacesWritten, rememberNotePlace } from './note-places'
 import { exportPdf, readPdfImage } from './pdf-export'
 import {
   getKnownWorkspaces,
@@ -1239,6 +1241,7 @@ function createWindow(): void {
         // Saves made in the prompts reach the notes' undo histories first.
         if (journalReady && !rendererGone) await flushUndoHistory(window)
         await undoHistoryWritten()
+        await notePlacesWritten()
         const installed = finishUpdateInstall()
         if (installed === false) {
           quitting = false
@@ -2446,6 +2449,16 @@ if (!app.requestSingleInstanceLock()) {
           return document
             ? storeUndoHistory(document.path, document.saved, history)
             : undefined
+        },
+      )
+      handle(
+        NOTE_PLACE_CHANNELS.remember,
+        (event, tabId: unknown, place: unknown) => {
+          trustedWindow(event)
+          const document = getSavedDocument(tabId)
+          if (!document || typeof tabId !== 'string') return
+          const store = getDocumentSourceFor(tabId)
+          return rememberNotePlace(store, document.path, place)
         },
       )
       handle(UNDO_HISTORY_CHANNELS.flushed, (event, token: unknown) => {

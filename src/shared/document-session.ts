@@ -1,4 +1,5 @@
 import type { VersionsKept } from './desktop.ts'
+import type { NotePlace } from './note-place.ts'
 import {
   type PreparedSourceOperation,
   type SourceBufferOptions,
@@ -129,6 +130,8 @@ export class DocumentSession {
   readonly #viewSelections = new Map<string, SourceSelection | null>()
   /** How far above a source pane's kept top line its scroll position was, by view id. */
   readonly keptMargins = new Map<string, number>()
+  /** Where the note was left when its file opened, for the first view to take. */
+  openingPlace: NotePlace | null = null
 
   constructor(
     source: string | SourceStore,

@@ -22,6 +22,11 @@ export const editorPreferences = {
     () => localStorage.getItem('spell-check') !== 'false',
     String,
   ),
+  reopenPlace: stored(
+    'reopen-place',
+    () => localStorage.getItem('reopen-place') !== 'false',
+    String,
+  ),
   markers: stored(
     'markdown-markers',
     () => localStorage.getItem('markdown-markers') !== 'false',

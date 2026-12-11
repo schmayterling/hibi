@@ -74,6 +74,8 @@ export type DocumentState = {
   contentVersion: number
   /** True only after this document has a real local save destination. */
   canAutosave: boolean
+  /** Set on the state that opens a file: where the note was left, if Hibi kept it. */
+  openingPlace?: import('./note-place').NotePlace | undefined
 }
 /** A tab the save prompt saved: its saved source version and new file identity. */
 export type DocumentSaved = Pick<
@@ -337,6 +339,11 @@ export type DesktopApi = {
   listVersions: () => Promise<import('./history').DocumentVersion[]>
   previewVersion: (id: string) => Promise<string>
   restoreVersion: (id: string) => Promise<DocumentState | null>
+  /** Keeps where a saved note's tab is, so the note opens there next time. */
+  rememberNotePlace: (
+    tabId: string,
+    place: import('./note-place').NotePlace,
+  ) => Promise<void>
   /** Keeps a named tab's undo history up to its last save, if that save is still its file's. */
   storeUndoHistory: (
     tabId: string,

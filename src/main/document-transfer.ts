@@ -71,6 +71,7 @@ export function createDocumentTransfers() {
         revision: state.revision,
         contentVersion: state.contentVersion,
         canAutosave: state.canAutosave,
+        ...(state.openingPlace ? { openingPlace: state.openingPlace } : {}),
       }
       if (immutable)
         return {

@@ -4398,6 +4398,9 @@
   "7693e6fba57c": [
     "src/addons/graph/Panel.tsx"
   ],
+  "eb2763638c78": [
+    "src/renderer/src/SettingsScreen.tsx"
+  ],
   "84040f5486e6": [
     "src/renderer/src/addon-storage.ts"
   ],
@@ -5100,6 +5103,9 @@
   "62c003429465": [
     "src/addons/_shared/format-renderer.tsx",
     "src/addons/_shared/local-preview.tsx"
+  ],
+  "3a65c0c0592e": [
+    "src/renderer/src/SettingsScreen.tsx"
   ],
   "bcd1518b89a0": [
     "src/renderer/src/UndoHistorySettings.tsx"

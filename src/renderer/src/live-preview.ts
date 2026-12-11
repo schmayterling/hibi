@@ -2102,7 +2102,7 @@ export function livePreview(
        * editor may draw a block's box again, which starts unscrolled.
        */
       readonly scrolls = new Map<number, number>()
-      /** The block each drawn box showed when its scroll was last set. */
+      /** The block each drawn box showed when it last took that block's scroll. */
       boxes = new WeakMap<Element, number | null>()
       /**
        * Where a saved scroll's block starts after an edit, unless the edit
@@ -2211,8 +2211,11 @@ export function livePreview(
           )) {
             const at = this.blockAt(view.posAtDOM(box))
             if (this.boxes.get(box) === at) continue
-            this.boxes.set(box, at)
-            box.scrollLeft = this.scrolls.get(at ?? -1) ?? 0
+            const left = this.scrolls.get(at ?? -1) ?? 0
+            box.scrollLeft = left
+            // A box drawn narrower than its scroll, as while its block is
+            // reparsed, may be kept once it is wide again: try it next time.
+            if (Math.abs(box.scrollLeft - left) < 1) this.boxes.set(box, at)
           }
       }
       update(update: ViewUpdate) {

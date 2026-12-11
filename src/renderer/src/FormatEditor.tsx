@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import type { ViewId } from '../../shared/foundation-contracts'
-import { isMediaFile } from '../../shared/media'
+import { isMediaFile, pastedMedia } from '../../shared/media'
 import { documentProjections } from './document-projections'
 import { documentRuntime } from './document-runtime'
 import { EditorCursor } from './EditorCursor'
@@ -138,6 +138,13 @@ export function FormatEditor({
             x: event.clientX,
             y: event.clientY,
           })
+        }}
+        onPasteCapture={(event) => {
+          const files = pastedMedia(event.clipboardData)
+          if (!files.length) return
+          event.preventDefault()
+          event.stopPropagation()
+          void attachFiles(files, 'source')
         }}
         onKeyDownCapture={(event) => emitEditorKeyEvent(event.nativeEvent)}
         onKeyUpCapture={(event) => emitEditorKeyEvent(event.nativeEvent)}

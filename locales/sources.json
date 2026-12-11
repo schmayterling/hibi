@@ -4652,11 +4652,17 @@
   "a60049212757": [
     "src/renderer/src/RecoverySettings.tsx"
   ],
+  "304c9a8ca099": [
+    "src/main/media.ts"
+  ],
   "da06be9ad96a": [
     "src/renderer/src/main.tsx"
   ],
   "591ae64cac49": [
     "src/renderer/src/AddonSettings.tsx"
+  ],
+  "f9d76c74c2ef": [
+    "src/main/media.ts"
   ],
   "62fa5a5b0d3c": [
     "src/renderer/src/DependencySettings.tsx"
@@ -8001,6 +8007,9 @@
   ],
   "29ebc7448227": [
     "src/addons/math/PackageSettings.tsx"
+  ],
+  "423495f1319e": [
+    "src/main/media.ts"
   ],
   "4abf37d06b2f": [
     "src/renderer/src/addon-overrides.ts"

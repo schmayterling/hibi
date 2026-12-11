@@ -53,6 +53,18 @@ export function isMediaFile(file: Pick<File, 'name' | 'type'>) {
   )
 }
 
+/**
+ * The images or videos a paste attaches, or none to paste as usual. A copy
+ * that also carries HTML, as cells from a spreadsheet, pastes as that HTML.
+ */
+export function pastedMedia(
+  data: { types: readonly string[]; files: ArrayLike<File> } | null,
+) {
+  if (!data || data.types.includes('text/html')) return []
+  const files = Array.from(data.files)
+  return files.every(isMediaFile) ? files : []
+}
+
 function attachmentText(text: string) {
   return text.replace(/[&\r\n]/g, (character) =>
     character === '&' ? '&amp;' : `&#${character.charCodeAt(0)};`,

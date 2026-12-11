@@ -22,7 +22,7 @@ import { sourceChange } from '../../shared/document-journal'
 import type { DocumentView } from '../../shared/document-types'
 import type { ViewId } from '../../shared/foundation-contracts'
 import { headingAnchors } from '../../shared/heading-anchor'
-import { isMediaFile } from '../../shared/media'
+import { isMediaFile, pastedMedia } from '../../shared/media'
 import { normalizedSource } from '../../shared/source-projection'
 import { documentRuntime } from './document-runtime'
 import { largeOpening, largeSource } from './document-shell'
@@ -659,6 +659,16 @@ export function MarkdownEditor({
             ? 'source'
             : 'rich'
           void attachFiles(files, pane, { x: event.clientX, y: event.clientY })
+        }}
+        onPasteCapture={(event) => {
+          const files = pastedMedia(event.clipboardData)
+          if (!files.length) return
+          event.preventDefault()
+          event.stopPropagation()
+          const pane = (event.target as HTMLElement).closest('.source-pane')
+            ? 'source'
+            : 'rich'
+          void attachFiles(files, pane)
         }}
         onKeyDownCapture={(event) => emitEditorKeyEvent(event.nativeEvent)}
         onKeyUpCapture={(event) => emitEditorKeyEvent(event.nativeEvent)}

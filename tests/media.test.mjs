@@ -141,6 +141,45 @@ test('file picker and drops attach media safely, stream videos, and move/open wo
   await waitForAsync(page, async () =>
     (await window.hibi.getDocument()).markdown.includes('animation-3.gif'),
   )
+  // A screenshot on the clipboard has no file behind it: its bytes are saved.
+  const gifBytes = [...(await readFile(gif))]
+  async function paste(html) {
+    await source.evaluate(
+      (target, { bytes, html }) => {
+        const data = new DataTransfer()
+        if (html) data.setData('text/html', html)
+        data.items.add(
+          new File([new Uint8Array(bytes)], 'image.png', { type: 'image/png' }),
+        )
+        target.dispatchEvent(
+          new ClipboardEvent('paste', {
+            clipboardData: data,
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      },
+      { bytes: gifBytes, html },
+    )
+  }
+  await paste()
+  await waitForAsync(page, async () =>
+    (await window.hibi.getDocument()).markdown.includes(
+      '](assets/pasted-image.gif)',
+    ),
+  )
+  assert.deepEqual(
+    await readFile(join(workspace, 'assets/pasted-image.gif')),
+    await readFile(gif),
+  )
+  // A copy that also carries HTML, as spreadsheet cells do, stays a paste.
+  await paste('<table><tr><td>cell</td></tr></table>')
+  await page.waitForFunction(
+    () => document.querySelector('.app').getAttribute('aria-busy') === 'false',
+  )
+  assert.ok(
+    !(await readdir(join(workspace, 'assets'))).includes('pasted-image-2.gif'),
+  )
   await pressShortcut(app, `${mod}+s`)
   await waitForAsync(page, async () => !(await window.hibi.getDocument()).dirty)
   try {

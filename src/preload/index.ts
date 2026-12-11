@@ -422,14 +422,19 @@ if (process.isMainFrame) {
         ipcRenderer.removeListener(DOCUMENT_CHANNELS.requestRemote, listener)
       }
     },
-    attachMedia: (files, revision) =>
-      ipcRenderer.invoke(
-        MEDIA_CHANNELS.attach,
-        files === null
-          ? null
-          : files.map((file) => webUtils.getPathForFile(file)),
-        revision,
-      ),
+    attachMedia: async (files, revision) => {
+      // A pasted screenshot has no file on disk, so its bytes go instead.
+      const sources =
+        files &&
+        (await Promise.all(
+          files.map(async (file) => {
+            const path = webUtils.getPathForFile(file)
+            if (path) return path
+            return { bytes: new Uint8Array(await file.arrayBuffer()) }
+          }),
+        ))
+      return ipcRenderer.invoke(MEDIA_CHANNELS.attach, sources, revision)
+    },
     readDocumentMedia: (source, revision) =>
       ipcRenderer.invoke(MEDIA_CHANNELS.read, source, revision),
     resolveDocumentMedia: (source, revision, request) =>

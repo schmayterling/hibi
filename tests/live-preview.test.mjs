@@ -2382,20 +2382,39 @@ test('code keeps sideways scrolling through a pending reparse and an offscreen e
     'After the code.\n\n'.repeat(100)
   const box = '.hibi-lp-codescroll'
   // A redraw may take the box away for a moment, so each check finds it anew.
-  const scrolledTo = (text, left) =>
-    harness.waitForFunction(
-      ({ selector, text, left }) => {
+  const scrolledTo = async (text, left) => {
+    try {
+      await harness.waitForFunction(
+        ({ selector, text, left }) => {
+          const block = document.querySelector(selector)
+          return (
+            !window.livePreview.settling() &&
+            block?.textContent.includes(text) &&
+            block.scrollWidth > block.clientWidth &&
+            Math.abs(block.scrollLeft - left) <= 1
+          )
+        },
+        { selector: box, text, left },
+        { timeout: 8000 },
+      )
+    } catch (error) {
+      // Name the condition that never held.
+      const shown = await harness.evaluate((selector) => {
         const block = document.querySelector(selector)
-        return (
-          !window.livePreview.settling() &&
-          block?.textContent.includes(text) &&
-          block.scrollWidth > block.clientWidth &&
-          Math.abs(block.scrollLeft - left) <= 1
-        )
-      },
-      { selector: box, text, left },
-      { timeout: 8000 },
-    )
+        return {
+          settling: window.livePreview.settling(),
+          text: block ? block.textContent.slice(0, 40) : null,
+          scrollLeft: block?.scrollLeft,
+          scrollWidth: block?.scrollWidth,
+          clientWidth: block?.clientWidth,
+        }
+      }, box)
+      throw new Error(
+        `${error.message} Wanted ${JSON.stringify({ text, left })}, shown ${JSON.stringify(shown)}.`,
+        { cause: error },
+      )
+    }
+  }
   await harness.evaluate(async (doc) => {
     document.querySelector('.rich-pane').scrollTop = 0
     await window.livePreview.mount(

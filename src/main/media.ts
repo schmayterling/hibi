@@ -1,11 +1,4 @@
-import {
-  type FileHandle,
-  lstat,
-  mkdir,
-  open,
-  realpath,
-  unlink,
-} from 'node:fs/promises'
+import { lstat, mkdir, open, realpath, unlink } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { type BrowserWindow, dialog } from 'electron'
@@ -19,7 +12,7 @@ import {
 import { DocumentMediaServer, openMedia } from './document-media'
 import { isDocumentName } from './document-types'
 import { runFileDialog } from './file-operation-dialog'
-import { isLocalMediaPath, resolveDocumentMediaPath } from './images'
+import { imageMime, isLocalMediaPath, resolveDocumentMediaPath } from './images'
 import { loadWorkspace, workspaceRoot } from './workspace'
 
 const extensions = [
@@ -67,6 +60,47 @@ async function openAttachmentMedia(path: string) {
   }
 }
 
+/** A pasted image has no file behind it, so its bytes come over IPC whole. */
+const PASTED_IMAGE_LIMIT = 64 * 1024 * 1024
+
+/** An image pasted without a file on disk, as a screenshot, with its type read from its bytes. */
+function pastedImage(value: unknown) {
+  if (!value || typeof value !== 'object' || !('bytes' in value))
+    throw new Error('Drag a file here from your file manager.')
+  const { bytes } = value
+  if (!(bytes instanceof Uint8Array) || !bytes.length)
+    throw new Error('Paste a PNG, JPEG, GIF, WebP, AVIF, or SVG image.')
+  if (bytes.length > PASTED_IMAGE_LIMIT)
+    throw new Error('Paste an image no larger than 64 MiB.')
+  const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length)
+  const mime = imageMime(data.subarray(0, 4096))
+  if (!mime)
+    throw new Error('Paste a PNG, JPEG, GIF, WebP, AVIF, or SVG image.')
+  return { data, mime }
+}
+
+const attachmentSource = (value: unknown) =>
+  typeof value === 'string' ? filePath(value) : pastedImage(value)
+
+function assetSuffix(mime: string) {
+  if (mime === 'image/svg+xml') return '.svg'
+  if (mime === 'video/ogg') return '.ogv'
+  return `.${mime.split('/')[1]}`
+}
+
+/** Creates a new file in `directory`, numbering the name past any taken one. */
+async function createAsset(directory: string, stem: string, suffix: string) {
+  let name = stem + suffix
+  for (let index = 2; ; index++) {
+    try {
+      return { name, target: await open(join(directory, name), 'wx') }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      name = `${stem}-${index}${suffix}`
+    }
+  }
+}
+
 export async function openDroppedFile(
   window: BrowserWindow,
   value: unknown,
@@ -106,9 +140,11 @@ export async function attachMedia(
   }
   if (!Array.isArray(values) || !values.length || values.length > 32)
     throw new Error('Choose up to 32 images or videos at a time.')
-  const paths = values.map(filePath)
+  const sources = values.map(attachmentSource)
   // Validate the whole selection before prompting to save or creating attachments.
-  for (const path of paths) await (await openAttachmentMedia(path)).file.close()
+  for (const source of sources)
+    if (typeof source === 'string')
+      await (await openAttachmentMedia(source)).file.close()
   if (!getDocumentPath() || getDocument().ephemeral) {
     if (!(await saveDocument(window))) return null
   }
@@ -127,30 +163,37 @@ export async function attachMedia(
   const created: string[] = []
   try {
     const attachments = []
-    for (const path of paths) {
+    for (const source of sources) {
+      if (typeof source !== 'string') {
+        const { name, target } = await createAsset(
+          directory,
+          'pasted-image',
+          assetSuffix(source.mime),
+        )
+        created.push(join(directory, name))
+        try {
+          await target.writeFile(source.data)
+        } finally {
+          await target.close()
+        }
+        attachments.push({
+          url: `assets/${encodeURIComponent(name)}`,
+          alt: 'pasted-image',
+        })
+        continue
+      }
+      const path = source
       const { file, stat, mime } = await openAttachmentMedia(path)
       try {
-        const suffix =
-          mime === 'image/svg+xml'
-            ? '.svg'
-            : mime === 'video/ogg'
-              ? '.ogv'
-              : `.${mime.split('/')[1]}`
         const stem =
           basename(path, extname(path))
             .replace(/[<>:"/\\|?*\p{Cc}]/gu, '-')
             .slice(0, 80) || 'attachment'
-        let name = stem + suffix
-        let target: FileHandle
-        for (let index = 2; ; index++) {
-          try {
-            target = await open(join(directory, name), 'wx')
-            break
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-            name = `${stem}-${index}${suffix}`
-          }
-        }
+        const { name, target } = await createAsset(
+          directory,
+          stem,
+          assetSuffix(mime),
+        )
         created.push(join(directory, name))
         try {
           const output = target.createWriteStream()

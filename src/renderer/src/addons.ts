@@ -1522,6 +1522,10 @@ export function useAddons(
                 next.delete(failedSwitch.requested)
                 return next
               })
+            const requestedName =
+              catalog.find(
+                (addon) => addon.manifest.id === failedSwitch.requested,
+              )?.manifest.name ?? failedSwitch.requested
             if (failedSwitch.previous) {
               transaction = {
                 requested: failedSwitch.previous,
@@ -1537,7 +1541,7 @@ export function useAddons(
                 return
               setStates(restored)
               toastService.api.show({
-                message: `Could not switch to ${catalog.find((addon) => addon.manifest.id === failedSwitch.requested)?.manifest.name ?? failedSwitch.requested}. The previous modal addon was restored.`,
+                message: `Could not switch to ${requestedName}. The previous modal addon was restored.`,
                 description: `Report this problem at ${ADDON_ISSUE_URL}.`,
                 variant: 'error',
                 duration: 0,
@@ -1550,7 +1554,7 @@ export function useAddons(
             } else {
               modalSwitch.current = null
               toastService.api.show({
-                message: `Could not switch to ${catalog.find((addon) => addon.manifest.id === failedSwitch.requested)?.manifest.name ?? failedSwitch.requested}. Regular editing mode was restored.`,
+                message: `Could not switch to ${requestedName}. Regular editing mode was restored.`,
                 description: `Report this problem at ${ADDON_ISSUE_URL}.`,
                 variant: 'error',
                 duration: 0,

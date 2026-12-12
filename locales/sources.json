@@ -2007,7 +2007,7 @@
   "610a1ccb7572": [
     "src/shared/document-journal.ts"
   ],
-  "662f930d8e8c": [
+  "f2898aa722ab": [
     "src/shared/document-journal.ts"
   ],
   "612d6d66d8c4": [
@@ -2016,7 +2016,7 @@
   "8e52c7044ad7": [
     "src/preload/index.ts"
   ],
-  "e4debee874c3": [
+  "05d1053fc423": [
     "src/shared/document-journal.ts"
   ],
   "4ba14479a49a": [
@@ -2158,16 +2158,16 @@
   "4f0a4d2cb076": [
     "src/addons/bbcode/hibi-addon.json"
   ],
-  "79afa479a588": [
+  "f738be260f3f": [
     "src/addons/mdx/hibi-addon.json"
   ],
-  "b37add271ae2": [
+  "2d9f97a75c1f": [
     "src/addons/mdsvex/hibi-addon.json"
   ],
-  "2427b8df5e86": [
+  "1e983cd89e36": [
     "src/addons/quarto/hibi-addon.json"
   ],
-  "020bd15463d3": [
+  "5d960e963fcb": [
     "src/addons/rmarkdown/hibi-addon.json"
   ],
   "14c7bbeb603c": [
@@ -3892,7 +3892,7 @@
   "07fea37695a6": [
     "src/ui/ColorschemeSettings.tsx"
   ],
-  "ad472f1d4d49": [
+  "553df30394df": [
     "src/addons/diagnostics/Settings.tsx"
   ],
   "d48500aea832": [
@@ -5688,7 +5688,7 @@
   "fb87b8dba88b": [
     "src/addons/slash-commands/hibi-addon.json"
   ],
-  "1519597c4e0b": [
+  "40f92b45769a": [
     "src/addons/diagnostics/Settings.tsx"
   ],
   "d4b1fc3b83ed": [
@@ -8002,7 +8002,7 @@
     "src/addons/graph/Panel.tsx",
     "src/renderer/src/ToolbarSettings.tsx"
   ],
-  "03b0f1b66a14": [
+  "b2e24e99d6c0": [
     "src/addons/mcp-server/types.ts"
   ],
   "026c3a7db7ce": [
@@ -8205,7 +8205,7 @@
   "46dbf485989a": [
     "src/addons/graph/Canvas.tsx"
   ],
-  "9bf22c3ffed2": [
+  "f97391360763": [
     "src/addons/word-count/index.ts"
   ],
   "a17134d5421b": [

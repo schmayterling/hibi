@@ -1,7 +1,7 @@
 {
   "id": "mdsvex",
   "name": "MDsveX",
-  "description": "Edit and preview MDsveX; run embedded code when you choose.",
+  "description": "Edit and preview MDsveX, and run embedded code when you choose.",
   "apiVersion": 3,
   "kind": "extension",
   "version": "1.0.1",

@@ -41,7 +41,7 @@ export default defineAddon({
       ({ words, characters }) => {
         status.update({
           label: `${words.toLocaleString()} ${words === 1 ? 'word' : 'words'} · ${characters.toLocaleString()} ${characters === 1 ? 'character' : 'characters'}`,
-          tooltip: `${countsRichText ? 'The count excludes Markdown syntax and properties' : 'The count includes formatting syntax'}. Spaces and line breaks count as characters; each emoji counts as one.`,
+          tooltip: `${countsRichText ? 'The count excludes Markdown syntax and properties' : 'The count includes formatting syntax'}. Spaces and line breaks count as characters, and each emoji counts as one.`,
         })
       },
     )

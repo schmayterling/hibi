@@ -1,7 +1,7 @@
 {
   "id": "quarto",
   "name": "Quarto Markdown",
-  "description": "Edit and preview Quarto, and run embedded code when you choose.",
+  "description": "Edit and preview Quarto; run embedded code when you choose.",
   "apiVersion": 3,
   "kind": "extension",
   "version": "1.0.3",

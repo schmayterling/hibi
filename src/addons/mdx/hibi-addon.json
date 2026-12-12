@@ -1,7 +1,7 @@
 {
   "id": "mdx",
   "name": "MDX",
-  "description": "Edit and preview MDX, and run embedded code when you choose.",
+  "description": "Edit and preview MDX; run embedded code when you choose.",
   "apiVersion": 3,
   "kind": "extension",
   "version": "1.0.1",

@@ -1,7 +1,7 @@
 {
   "id": "rmarkdown",
   "name": "R Markdown",
-  "description": "Edit and preview R Markdown, and run embedded code when you choose.",
+  "description": "Edit and preview R Markdown; run embedded code when you choose.",
   "apiVersion": 3,
   "kind": "extension",
   "version": "1.0.3",

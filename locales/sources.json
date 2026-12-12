@@ -287,7 +287,7 @@
     "src/renderer/src/Introduction.tsx"
   ],
   "6265d8064bce": [
-    "src/renderer/src/AddonGarden.tsx"
+    "src/renderer/src/AddonSettings.tsx"
   ],
   "7e778f24c85b": [
     "src/renderer/src/DependencySettings.tsx"
@@ -2897,9 +2897,6 @@
     "src/renderer/src/RecoveryScreen.tsx",
     "src/renderer/src/SettingsScreen.tsx",
     "src/renderer/src/Titlebar.tsx"
-  ],
-  "3e1b6a32663d": [
-    "src/renderer/src/AddonSettings.tsx"
   ],
   "a0b88bf9965c": [
     "src/addons/quick-note/CaptureWindow.tsx"
@@ -7464,10 +7461,12 @@
     "src/renderer/src/RecoveryScreen.tsx"
   ],
   "9daf8e05c684": [
-    "src/renderer/src/AddonInstallChooser.tsx",
-    "src/renderer/src/AddonSettings.tsx"
+    "src/renderer/src/AddonInstallChooser.tsx"
   ],
   "6a977a979919": [
+    "src/renderer/src/AddonSettings.tsx"
+  ],
+  "1b2d56c73117": [
     "src/renderer/src/AddonSettings.tsx"
   ],
   "033f86f90810": [
@@ -7621,6 +7620,9 @@
   ],
   "dd167905de0d": [
     "src/renderer/src/HibiSettings.tsx"
+  ],
+  "09fe0b214ac3": [
+    "src/renderer/src/AddonGarden.tsx"
   ],
   "dcc839a4015c": [
     "src/main/index.ts"

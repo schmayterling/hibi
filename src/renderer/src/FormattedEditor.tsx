@@ -263,8 +263,9 @@ export function MarkdownEditor({
   // The source bookmark stays independent of the hosting view identity.
   const sourceViewId = `${viewId}:source` as ViewId
   const documentTarget = documentRuntime.captureDocument(documentState.tabId)
-  const findTarget =
-    mode === 'normal' ? 'rich' : mode === 'markdown' ? 'source' : focusedPane
+  let findTarget = focusedPane
+  if (mode === 'normal') findTarget = 'rich'
+  else if (mode === 'markdown') findTarget = 'source'
   useEffect(() => {
     editorViewRegistry.setActive(viewId as ViewId, findTarget)
   }, [viewId, findTarget])

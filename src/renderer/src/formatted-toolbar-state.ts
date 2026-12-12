@@ -873,20 +873,16 @@ export function unlinkChanges(
     // autolink's address, where one without a scheme is an email.
     const tail = state.sliceDoc(text.to, node.to)
     const url = state.sliceDoc(text.from, text.to)
-    const href = (
-      /^[a-z][a-z\d+.-]{1,31}:/i.test(url)
-        ? url
-        : /^www\./i.test(url)
-          ? `http://${url}`
-          : `mailto:${url}`
-    ).replace(/[\\`*_~[\]&$^=|!]/g, (char) =>
-      char === '&' ? '&amp;' : escapes ? `\\${char}` : reference(char),
-    )
-    const after = autolink
-      ? `](${/[\s()]/.test(href) ? `<${href}>` : href})`
-      : tail.startsWith('](') || /^\]\[[^\]]/.test(tail)
-        ? tail
-        : `][${state.sliceDoc(text.from, text.to)}]`
+    let destination = `mailto:${url}`
+    if (/^[a-z][a-z\d+.-]{1,31}:/i.test(url)) destination = url
+    else if (/^www\./i.test(url)) destination = `http://${url}`
+    const href = destination.replace(/[\\`*_~[\]&$^=|!]/g, (char) => {
+      if (char === '&') return '&amp;'
+      return escapes ? `\\${char}` : reference(char)
+    })
+    let after = `][${url}]`
+    if (autolink) after = `](${/[\s()]/.test(href) ? `<${href}>` : href})`
+    else if (tail.startsWith('](') || /^\]\[[^\]]/.test(tail)) after = tail
     const kept = start.at > text.from
     replace(node.from, text.from, kept ? '[' : '')
     escapeText(text.from, start.at, true)

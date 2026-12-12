@@ -933,7 +933,7 @@ export function Sidebar({
             aria-valuemax={resize.maxWidth}
             aria-valuenow={resize.width}
             tabIndex={0}
-            data-tooltip="Drag to resize; double-click to reset"
+            data-tooltip="Drag to resize. Double-click to reset."
             onDoubleClick={resize.onReset}
             onPointerDown={(event) => {
               if (event.button !== 0 || !event.isPrimary) return

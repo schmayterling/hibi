@@ -1086,8 +1086,10 @@ class TableView {
     // The caret goes in the content, not the padding around it.
     const { start, end } = padding(text)
     const clamp = (pos: number) => Math.max(start, Math.min(pos, end))
-    const anchor =
-      at === 'start' || at === 'all' ? start : at === 'end' ? end : clamp(at)
+    let anchor: number
+    if (at === 'start' || at === 'all') anchor = start
+    else if (at === 'end') anchor = end
+    else anchor = clamp(at)
     paragraph.replaceChildren()
     const editor = new CellEditor(
       this.host(),

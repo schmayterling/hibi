@@ -121,7 +121,7 @@ export function UpdateSettings() {
         <SettingRow
           id="check-updates"
           label="Check for updates"
-          description="Check for new updates on the configured channel."
+          description="Check the selected channel for updates."
         >
           <Button
             id="check-updates"

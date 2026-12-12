@@ -137,11 +137,10 @@ export function WorkspaceSidebar({
   const scope = `${workspace?.id}:${workspace?.workspaceGeneration}:${workspace?.activePath}`
   const [picked, setPicked] = useState({ scope: '', ids: [] as string[] })
   const activePath = workspace?.activePath
-  const selection = useMemo(
-    () =>
-      picked.scope === scope ? picked.ids : activePath ? [activePath] : [],
-    [picked, scope, activePath],
-  )
+  const selection = useMemo(() => {
+    if (picked.scope === scope) return picked.ids
+    return activePath ? [activePath] : []
+  }, [picked, scope, activePath])
   useLayoutEffect(() => {
     explorerDecorations.setWorkspace(workspace)
   }, [workspace])

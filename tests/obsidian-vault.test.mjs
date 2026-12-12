@@ -111,7 +111,7 @@ test('Obsidian vault opens in place with wiki links, SVG embeds and backup promp
   })
   await warning.waitFor()
   await warning.getByText(/community plugins/i).waitFor()
-  await warning.getByText(/Enable a relevant Hibi addon/i).waitFor()
+  await warning.getByText(/matching Hibi addon/i).waitFor()
   await warning.getByRole('button', { name: 'Review addons' }).waitFor()
   await warning.getByRole('button', { name: 'Review addons' }).click()
   await settingsStayOpen()

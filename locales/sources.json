@@ -360,9 +360,6 @@
   "4067f7aefbb6": [
     "src/renderer/src/SourceEditor.tsx"
   ],
-  "6e1bc14eb426": [
-    "src/renderer/src/addons.ts"
-  ],
   "4fa498ec92db": [
     "src/renderer/src/addon-exchange.ts"
   ],
@@ -697,9 +694,6 @@
   "a3ffa4ccbdbb": [
     "src/renderer/src/AutosaveSettings.tsx"
   ],
-  "4dd68fc697c5": [
-    "src/renderer/src/UpdateSettings.tsx"
-  ],
   "235ba364867c": [
     "src/renderer/src/AddonSettings.tsx"
   ],
@@ -723,6 +717,9 @@
   ],
   "a03ab618feb8": [
     "src/renderer/src/SettingsScreen.tsx"
+  ],
+  "cd541d03ca4f": [
+    "src/renderer/src/UpdateSettings.tsx"
   ],
   "7997f72fa982": [
     "src/main/workspace-metadata.ts"
@@ -1136,7 +1133,7 @@
   "8be57fbed5f6": [
     "src/renderer/src/PaletteFrame.tsx"
   ],
-  "a3e654d430b1": [
+  "61362082d4bb": [
     "src/renderer/src/addon-views.ts",
     "src/renderer/src/addons.ts"
   ],
@@ -1423,6 +1420,9 @@
   "7d13045e08a9": [
     "src/addons/mcp-server/Settings.tsx"
   ],
+  "43e091fd6ae2": [
+    "src/renderer/src/ImageViewer.tsx"
+  ],
   "3dd174afbe86": [
     "src/main/addon-directory.ts",
     "src/main/sideload.ts"
@@ -1671,6 +1671,15 @@
   ],
   "cb580f6fe5b1": [
     "src/renderer/src/AddonSettings.tsx"
+  ],
+  "0851df452495": [
+    "src/renderer/src/addons.ts"
+  ],
+  "297f5d8c1945": [
+    "src/renderer/src/addons.ts"
+  ],
+  "9fd75b34310f": [
+    "src/renderer/src/addons.ts"
   ],
   "655907890730": [
     "src/addons/frontmatter/Properties.tsx"
@@ -4150,7 +4159,7 @@
   "7cfcab74d09c": [
     "src/addons/tags/Panel.tsx"
   ],
-  "a9cbcf68a682": [
+  "2b3b1490122e": [
     "src/renderer/src/ModalEditingSettings.tsx"
   ],
   "9bcbbaba55f2": [
@@ -7141,7 +7150,7 @@
   "86ea554aa48a": [
     "src/main/updates.ts"
   ],
-  "d1390befc2e8": [
+  "770c21f86386": [
     "src/renderer/src/main.tsx"
   ],
   "cf536ea00613": [
@@ -7372,15 +7381,6 @@
   "d575b5ac673f": [
     "src/addons/ui-preview/hibi-addon.json",
     "src/addons/ui-preview/index.tsx"
-  ],
-  "764ccc9c6651": [
-    "src/renderer/src/ImageViewer.tsx"
-  ],
-  "eecd4c4fc8ee": [
-    "src/renderer/src/addons.ts"
-  ],
-  "bfad72df7714": [
-    "src/renderer/src/addons.ts"
   ],
   "14d33bd014e6": [
     "src/renderer/src/HotkeyRow.tsx"

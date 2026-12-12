@@ -1242,10 +1242,9 @@ function App() {
       content: () =>
         workspace.obsidian?.externalAddons ? (
           <p>
-            This vault uses community plugins. Hibi does not run Obsidian
-            plugins. Enable a relevant Hibi addon for plugin-specific content
-            when available; that content may still need its original plugin in
-            Obsidian.
+            This vault uses community plugins, which Hibi does not run. Notes
+            with plugin content may need a matching Hibi addon, and some of that
+            content shows only in Obsidian.
           </p>
         ) : null,
       footer: ({ close }) => (

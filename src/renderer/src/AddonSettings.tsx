@@ -145,7 +145,7 @@ export function AddonSettings({
 }) {
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<Category | null>(null)
-  const [tab, setTab] = useState<'installed' | 'garden'>('installed')
+  const [tab, setTab] = useState<AddonSource>('installed')
   const [busy, setBusy] = useState(false)
   // Hibi garden may have an API 3 version of an outdated install.
   const { directory, retry } = useAddonDirectory(
@@ -289,43 +289,7 @@ export function AddonSettings({
   return (
     <>
       <h1>Addon Manager</h1>
-      <div className="addon-tabs" role="tablist" aria-label="Addon sources">
-        {(
-          [
-            ['installed', 'Installed'],
-            ['garden', 'Hibi garden'],
-          ] as const
-        ).map(([value, label]) => (
-          <Button
-            key={value}
-            id={`addon-tab-${value}`}
-            role="tab"
-            variant="ghost"
-            aria-selected={tab === value}
-            aria-controls="addon-tab-panel"
-            tabIndex={tab === value ? 0 : -1}
-            onClick={() => setTab(value)}
-            onKeyDown={(event) => {
-              if (
-                !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)
-              )
-                return
-              event.preventDefault()
-              const next = value === 'installed' ? 'garden' : 'installed'
-              const target =
-                event.key === 'Home'
-                  ? 'installed'
-                  : event.key === 'End'
-                    ? 'garden'
-                    : next
-              setTab(target)
-              document.getElementById(`addon-tab-${target}`)?.focus()
-            }}
-          >
-            {label}
-          </Button>
-        ))}
-      </div>
+      <AddonSourceTabs tab={tab} onChange={setTab} />
       <ControlRow className="addon-catalog-actions">
         {garden && (
           <Button
@@ -555,6 +519,54 @@ export function AddonSettings({
       </div>
       <AddonSecuritySettings />
     </>
+  )
+}
+
+type AddonSource = 'installed' | 'garden'
+
+function AddonSourceTabs({
+  tab,
+  onChange,
+}: {
+  tab: AddonSource
+  onChange: (tab: AddonSource) => void
+}) {
+  return (
+    <div className="addon-tabs" role="tablist" aria-label="Addon sources">
+      {(
+        [
+          ['installed', 'Installed'],
+          ['garden', 'Hibi garden'],
+        ] as const
+      ).map(([value, label]) => (
+        <Button
+          key={value}
+          id={`addon-tab-${value}`}
+          role="tab"
+          variant="ghost"
+          aria-selected={tab === value}
+          aria-controls="addon-tab-panel"
+          tabIndex={tab === value ? 0 : -1}
+          onClick={() => onChange(value)}
+          onKeyDown={(event) => {
+            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key))
+              return
+            event.preventDefault()
+            const next = value === 'installed' ? 'garden' : 'installed'
+            const target =
+              event.key === 'Home'
+                ? 'installed'
+                : event.key === 'End'
+                  ? 'garden'
+                  : next
+            onChange(target)
+            document.getElementById(`addon-tab-${target}`)?.focus()
+          }}
+        >
+          {label}
+        </Button>
+      ))}
+    </div>
   )
 }
 

@@ -75,7 +75,7 @@ export function AppIconSettings({ platform }: { platform: string }) {
             platform === 'darwin'
               ? 'Shown in the Dock while Hibi is open. When Hibi is closed, macOS shows its light icon, because changing the installed app would break its signature.'
               : platform === 'linux'
-                ? "Shown in the taskbar and window switcher while Hibi is open. When Hibi is closed, your system shows its light icon. Follow system isn't available on Linux, where Hibi can't read the system appearance while it uses its own; choose Follow app appearance with Hibi's appearance set to System."
+                ? "Shown in the taskbar and window switcher while Hibi is open. When Hibi is closed, your system shows its light icon. Follow system isn't available on Linux because Hibi can't read the system appearance while it uses its own. Choose Follow app appearance and set Hibi's appearance to System instead."
                 : 'Shown in the taskbar and window switcher while Hibi is open. When Hibi is closed, your system shows its light icon.'
           }
         >

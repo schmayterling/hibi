@@ -367,8 +367,8 @@ export function Introduction({
       body: (
         <>
           <p>
-            Addons add features without slowing down the editor. These run on
-            your computer; you can find more in the Addon Manager.
+            Addons add features without slowing down the editor. They run on
+            your computer, and you can find more in the Addon Manager.
           </p>
           <div className="settings-group">
             {featured.map((manifest) => (

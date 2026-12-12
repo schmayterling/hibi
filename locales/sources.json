@@ -283,7 +283,7 @@
     "src/renderer/src/Introduction.tsx",
     "src/renderer/src/settings-pages.ts"
   ],
-  "005b5710be48": [
+  "75e21e5571d0": [
     "src/renderer/src/Introduction.tsx"
   ],
   "6265d8064bce": [
@@ -2115,7 +2115,7 @@
   "f5d8a4fcbe0e": [
     "src/addons/block-drag/hibi-addon.json"
   ],
-  "b300aa88984f": [
+  "0daa634c39fb": [
     "src/ui/Sidebar.tsx"
   ],
   "f61205d72b10": [
@@ -5669,7 +5669,7 @@
   "1d669246db8c": [
     "src/renderer/src/AppIconSettings.tsx"
   ],
-  "cfed8fce1cce": [
+  "affbe70b4282": [
     "src/renderer/src/AppIconSettings.tsx"
   ],
   "efca80330d7b": [

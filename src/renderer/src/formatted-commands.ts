@@ -861,7 +861,7 @@ export function lineInput(
   if (gone.length && edge.length) return null
   const skip =
     edge.at(-1)?.node.to ?? Math.max(to, ...gone.map(({ node }) => node.to))
-  const replaceEnd = all ? doc.length : end ? end.to : to
+  const replaceEnd = all ? doc.length : (end?.to ?? to)
   // The text after the caret stays in place: only whether there is any is read.
   const after = skip < replaceEnd
   // As the browser types, later lines take the formatting of the text after

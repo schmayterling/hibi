@@ -157,7 +157,7 @@ export async function loadExportOptions(
     return {
       initial: fallback,
       warning:
-        'Earlier export options could not be read. Defaults are shown; the original copy remains untouched.',
+        'Earlier export options could not be read. Defaults are shown, and the original copy is left unchanged.',
       canSave: true,
     }
   }

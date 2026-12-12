@@ -1,5 +1,12 @@
-import { FileText, Search } from 'lucide-react'
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { FileText, Search, TriangleAlert } from 'lucide-react'
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import type { Addon, AddonManifest, AddonState } from '../../addons/api'
 import { addonDefaultEnabled } from '../../shared/addon-defaults'
 import type { AddonDirectoryEntry } from '../../shared/addon-directory'
@@ -49,39 +56,58 @@ export function useAddonReadme() {
     })
 }
 
-export function AddonMetadata({ manifest }: { manifest: AddonManifest }) {
+/** A state that changes what an addon can do, such as being unsigned or revoked. */
+export function AddonNotice({
+  tone,
+  children,
+}: {
+  tone: 'warning' | 'danger'
+  children: ReactNode
+}) {
   return (
-    <span className="addon-metadata">
-      <span>{sentenceCase(addonRegistry.origin(manifest.id))}</span>
-      <span>{sentenceCase(manifest.kind ?? 'Extension')}</span>
-      <span>v{manifest.version}</span>
-      {addonRegistry.trust(manifest.id) === 'unsigned' && (
-        <span data-tooltip="Hibi cannot confirm who made this addon.">
-          Unsigned
-        </span>
-      )}
-      {!!manifest.network?.origins.length && (
-        <span>
-          {`Connects to: ${manifest.network.origins.map((origin) => new URL(origin).host).join(', ')}`}
-        </span>
-      )}
-      {manifest.authors?.map((author) => (
-        <span
-          key={author.discordId ?? author.github ?? author.displayName}
-          data-tooltip={
-            author.discordId
-              ? `Discord: ${author.discordId}`
-              : author.github
-                ? `GitHub: ${author.github}`
-                : undefined
-          }
-          data-discord-id={author.discordId}
-        >
-          {author.displayName}
-          {author.role ? ` · ${author.role}` : ''}
-        </span>
-      ))}
+    <span className="addon-notice" data-tone={tone}>
+      <TriangleAlert aria-hidden="true" size={14} />
+      <span>{children}</span>
     </span>
+  )
+}
+
+export function AddonMetadata({ manifest }: { manifest: AddonManifest }) {
+  const unsigned = addonRegistry.trust(manifest.id) === 'unsigned'
+  return (
+    <>
+      <span className="addon-metadata">
+        <span>{sentenceCase(addonRegistry.origin(manifest.id))}</span>
+        <span>{sentenceCase(manifest.kind ?? 'Extension')}</span>
+        <span>v{manifest.version}</span>
+        {!!manifest.network?.origins.length && (
+          <span>
+            {`Connects to: ${manifest.network.origins.map((origin) => new URL(origin).host).join(', ')}`}
+          </span>
+        )}
+        {manifest.authors?.map((author) => (
+          <span
+            key={author.discordId ?? author.github ?? author.displayName}
+            data-tooltip={
+              author.discordId
+                ? `Discord: ${author.discordId}`
+                : author.github
+                  ? `GitHub: ${author.github}`
+                  : undefined
+            }
+            data-discord-id={author.discordId}
+          >
+            {author.displayName}
+            {author.role ? ` · ${author.role}` : ''}
+          </span>
+        ))}
+      </span>
+      {unsigned && (
+        <AddonNotice tone="warning">
+          Unsigned. Hibi cannot confirm who made this addon.
+        </AddonNotice>
+      )}
+    </>
   )
 }
 
@@ -153,9 +179,9 @@ export function AddonSettings({
   )
   const handled = useRef<number | null>(null)
   const restoreFocus = useRef<string | null>(null)
-  const categoryRow = useRef<HTMLDivElement>(null)
+  const toolbar = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    const panel = categoryRow.current?.closest('[role="tabpanel"]')
+    const panel = toolbar.current?.closest('[role="tabpanel"]')
     const reveal = () => setCategory(null)
     panel?.addEventListener('hibi:reveal-setting', reveal)
     return () => panel?.removeEventListener('hibi:reveal-setting', reveal)
@@ -267,6 +293,13 @@ export function AddonSettings({
       setBusy(false)
     }
   }
+  function resetEnabled() {
+    void run(async () => {
+      for (const { manifest } of addons)
+        if (enabled(manifest.id) !== defaultEnabled(manifest))
+          await setEnabled(manifest.id, defaultEnabled(manifest))
+    })
+  }
   async function fromUrl() {
     const value = await dialogs.prompt({
       title: 'Install from URL',
@@ -289,34 +322,20 @@ export function AddonSettings({
   return (
     <>
       <h1>Addon Manager</h1>
-      <AddonSourceTabs tab={tab} onChange={setTab} />
-      <ControlRow className="addon-catalog-actions">
-        {garden && (
+      <div className="addon-manager-bar" ref={toolbar}>
+        <AddonSourceTabs tab={tab} onChange={setTab} />
+        <ControlRow className="addon-catalog-actions">
+          <Button disabled={busy} onClick={() => void fromUrl()}>
+            Install from URL
+          </Button>
           <Button
             disabled={busy}
-            onClick={() => void run(() => window.hibi.openAddonGarden())}
+            onClick={() => void run(() => window.hibi.openAddonsFolder())}
           >
-            View on website
+            Open addons folder
           </Button>
-        )}
-        {garden && (
-          <Button
-            disabled={busy || directory.status === 'loading'}
-            onClick={retry}
-          >
-            Refresh
-          </Button>
-        )}
-        <Button disabled={busy} onClick={() => void fromUrl()}>
-          Install from URL
-        </Button>
-        <Button
-          disabled={busy}
-          onClick={() => void run(() => window.hibi.openAddonsFolder())}
-        >
-          Open addons folder
-        </Button>
-      </ControlRow>
+        </ControlRow>
+      </div>
       <SettingsFilter
         id="addon-filter"
         label="Filter addons"
@@ -325,47 +344,70 @@ export function AddonSettings({
         onChange={setQuery}
         disabled={busy}
         resetDisabled={!changed}
-        onReset={() =>
-          void run(async () => {
-            for (const { manifest } of addons)
-              if (enabled(manifest.id) !== defaultEnabled(manifest))
-                await setEnabled(manifest.id, defaultEnabled(manifest))
-          })
-        }
+        // Reset all restores which installed addons are enabled, so the garden has nothing to reset.
+        {...(!garden && { onReset: resetEnabled })}
       />
-      <ControlRow
-        ref={categoryRow}
-        className="addon-categories"
-        role="group"
-        aria-label="Addon categories"
-      >
-        {[null, ...present].map((option) => (
-          <Button
-            key={option ?? 'all'}
-            aria-pressed={active === option}
-            onClick={() => setCategory(option)}
-          >
-            {option ?? 'All'}
-          </Button>
-        ))}
-      </ControlRow>
+      {present.length > 1 && (
+        <ControlRow
+          className="addon-categories"
+          role="group"
+          aria-label="Addon categories"
+        >
+          {[null, ...present].map((option) => (
+            <Button
+              key={option ?? 'all'}
+              variant="ghost"
+              aria-pressed={active === option}
+              onClick={() => setCategory(option)}
+            >
+              {option ?? 'All'}
+            </Button>
+          ))}
+        </ControlRow>
+      )}
       <div
         id="addon-tab-panel"
         role="tabpanel"
         aria-labelledby={`addon-tab-${tab}`}
       >
         {garden ? (
-          <AddonGarden
-            directory={directory}
-            retry={retry}
-            shown={shownEntry}
-            status={relation}
-            busy={busy}
-            uninstall={(entry) => void run(() => remove(entry.id))}
-            install={(entry) =>
-              void run(() => install({ directoryId: entry.id }))
-            }
-          />
+          <>
+            <div className="addon-garden-bar">
+              <p>
+                Addons in Hibi garden are made by their authors. Hibi checks
+                each package and asks before installing it.
+              </p>
+              <ControlRow>
+                <Button
+                  disabled={busy || directory.status === 'loading'}
+                  onClick={retry}
+                >
+                  Refresh
+                </Button>
+                <Button
+                  disabled={busy}
+                  onClick={() => void run(() => window.hibi.openAddonGarden())}
+                >
+                  View on website
+                </Button>
+              </ControlRow>
+            </div>
+            <AddonGarden
+              directory={directory}
+              retry={retry}
+              shown={shownEntry}
+              status={relation}
+              installedVersion={(entry) =>
+                addons.find(({ manifest }) => manifest.id === entry.id)
+                  ?.manifest.version
+              }
+              busy={busy}
+              uninstall={(entry) => void run(() => remove(entry.id))}
+              install={(entry) =>
+                void run(() => install({ directoryId: entry.id }))
+              }
+            />
+          </>
         ) : (
           <div className="settings-group addon-list" hidden={!matching.length}>
             {outdated.map((addon) => (
@@ -376,13 +418,15 @@ export function AddonSettings({
                 hidden={!shownOutdated(addon)}
                 description={
                   <>
-                    Made for an earlier version of Hibi, so it does not run. It
-                    needs an update for addon API 3.
                     <span className="addon-metadata">
                       <span>Installed</span>
                       <span>{sentenceCase(addon.kind)}</span>
                       {addon.version && <span>v{addon.version}</span>}
                     </span>
+                    <AddonNotice tone="warning">
+                      Made for an earlier version of Hibi, so it does not run.
+                      It needs an update for addon API 3.
+                    </AddonNotice>
                   </>
                 }
               >
@@ -439,17 +483,17 @@ export function AddonSettings({
                           (addon) => addon.manifest.id === id,
                         )?.manifest
                         return (
-                          <span className="addon-metadata" key={id}>
+                          <AddonNotice tone="warning" key={id}>
                             {enabled(id)
                               ? `Could not start ${dependency?.name ?? id}`
                               : `Requires ${dependency?.name ?? id}`}
-                          </span>
+                          </AddonNotice>
                         )
                       })}
                       {revoked && (
-                        <span className="addon-revoked">
+                        <AddonNotice tone="danger">
                           {`Hibi disabled this addon because it was revoked: ${revoked.reason}`}
-                        </span>
+                        </AddonNotice>
                       )}
                     </>
                   }

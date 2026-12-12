@@ -62,6 +62,7 @@ export function AddonGarden({
   retry,
   shown,
   status,
+  installedVersion,
   busy,
   install,
   uninstall,
@@ -74,6 +75,7 @@ export function AddonGarden({
   status: (
     entry: AddonDirectoryEntry,
   ) => 'builtin' | 'installed' | 'update' | 'new'
+  installedVersion: (entry: AddonDirectoryEntry) => string | undefined
   busy: boolean
   install: (entry: AddonDirectoryEntry) => void
   uninstall: (entry: AddonDirectoryEntry) => void
@@ -112,10 +114,6 @@ export function AddonGarden({
   }
   return (
     <>
-      <p className="addon-garden-note">
-        Addons in Hibi garden are made by their authors. Hibi checks each
-        package and asks before installing it.
-      </p>
       {directory.status !== 'ready' && (
         <div className="addon-garden-status" role="status">
           <span>
@@ -150,6 +148,11 @@ export function AddonGarden({
                       </span>
                     ))}
                   </span>
+                  {relation === 'update' && (
+                    <span className="addon-garden-installed">
+                      {`Version ${installedVersion(entry)} is installed. Replace it with version ${entry.version} from Hibi garden.`}
+                    </span>
+                  )}
                 </>
               }
             >

@@ -1056,54 +1056,6 @@ button.ui-button.update-download-button:disabled {
   font-size: var(--text-xs);
   color: var(--muted);
 }
-.plugin-summary .addon-metadata {
-  margin-top: 0;
-}
-.addon-actions {
-  display: flex;
-  flex-shrink: 0;
-  max-width: 100%;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-.addon-tabs,
-.addon-catalog-actions,
-.addon-categories {
-  margin-bottom: var(--space-4);
-}
-.addon-tabs {
-  display: flex;
-  gap: var(--space-1);
-}
-.addon-tabs button.ui-button[aria-selected="true"] {
-  background: var(--selection);
-  color: var(--selection-ink);
-}
-.addon-garden-note,
-.addon-garden-status {
-  margin-bottom: var(--space-3);
-  font-size: var(--text-sm);
-  color: var(--muted);
-}
-.addon-garden-status {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-.addon-garden-retry {
-  justify-content: center;
-}
-.addon-garden-included {
-  font-size: var(--text-sm);
-  color: var(--muted);
-}
-.addon-revoked {
-  display: block;
-  margin-top: var(--space-2);
-  color: var(--status-danger);
-}
 .addon-metadata > span {
   display: inline-flex;
   align-items: center;
@@ -1113,6 +1065,112 @@ button.ui-button.update-download-button:disabled {
   border-radius: var(--radius-control);
   background: var(--surface);
   line-height: 1.5;
+}
+/* A list repeats the same details on every row, so plain text keeps warnings and names readable. */
+:where(.addon-list) .addon-metadata {
+  display: block;
+  line-height: 1.5;
+}
+:where(.addon-list) .addon-metadata > span {
+  display: inline;
+  padding: 0;
+  border: none;
+  background: none;
+}
+:where(.addon-list) .addon-metadata > span + span::before {
+  content: "·";
+  margin-inline: var(--space-1);
+}
+.plugin-summary .addon-metadata {
+  margin-top: 0;
+}
+.addon-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+.addon-notice[data-tone="warning"] {
+  color: var(--status-warning);
+}
+.addon-notice[data-tone="danger"] {
+  color: var(--status-danger);
+}
+.addon-notice > svg {
+  flex: none;
+  margin-top: 2px;
+}
+.addon-actions {
+  display: flex;
+  flex-shrink: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.addon-manager-bar,
+.addon-garden-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.addon-manager-bar {
+  margin-bottom: var(--space-4);
+}
+.addon-garden-bar {
+  margin-bottom: var(--space-3);
+}
+.addon-garden-bar > p {
+  flex: 1 1 280px;
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--muted);
+}
+/* One bordered box, so the two sources read as a switch rather than as two more buttons. */
+.addon-tabs {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+.addon-tabs button.ui-button {
+  min-height: calc(var(--control-height) - 2px);
+  padding-block: 0;
+}
+.addon-tabs button.ui-button[aria-selected="true"],
+.addon-tabs button.ui-button[aria-selected="true"]:hover:not(:disabled) {
+  background: var(--selection);
+  color: var(--selection-ink);
+}
+.addon-categories {
+  gap: var(--space-1);
+  margin-bottom: var(--space-3);
+}
+.addon-garden-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.addon-garden-retry {
+  justify-content: center;
+}
+.addon-garden-included,
+.addon-garden-installed {
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.addon-garden-installed {
+  display: block;
+  margin-top: var(--space-2);
 }
 .settings-versions {
   display: flex;

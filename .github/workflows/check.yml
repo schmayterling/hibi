@@ -36,6 +36,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # [probe] temporary: sample the macOS runner's busiest processes while the checks run.
+      - name: Start process sampler
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          nohup bash -c 'while true; do echo "== $(date -u +%H:%M:%S)"; ps -Ao pcpu,rss,etime,comm -r | head -12; vm_stat | head -6; sleep 300; done' > "$RUNNER_TEMP/sampler.log" 2>&1 &
       - uses: ./.github/actions/ci
         id: ci
         with:
@@ -43,6 +49,10 @@ jobs:
           base: ${{ github.event.pull_request.base.sha || '' }}
           full: ${{ github.event_name != 'pull_request' }}
           shard: ${{ matrix.shard }}
+      - name: Print process sampler
+        if: always() && runner.os == 'macOS'
+        shell: bash
+        run: cat "$RUNNER_TEMP/sampler.log" || true
       - run: npx electron-builder --dir --config.mac.identity=-
         shell: bash
         if: steps.ci.outputs.build == 'true' && startsWith(matrix.shard, '0/')

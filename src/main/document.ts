@@ -1182,9 +1182,9 @@ export async function saveDocument(
   updateDocumentEdited(window)
   const recorded =
     protectedHistory && (await recordSaveHistory(window, destination, content))
-  return Object.assign(getDocument(), {
-    versionsKept: !recorded ? 'none' : replacedSaved ? 'both' : 'written',
-  } satisfies Pick<DocumentState, 'versionsKept'>)
+  let versionsKept: DocumentState['versionsKept'] = 'none'
+  if (recorded) versionsKept = replacedSaved ? 'both' : 'written'
+  return Object.assign(getDocument(), { versionsKept })
 }
 
 export async function autosaveDocument(

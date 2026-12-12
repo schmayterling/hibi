@@ -17,7 +17,7 @@ const palettes: ColorschemeInput[] = [
     author: 'may',
     license: {
       name: 'Hibi',
-      text: 'Original hibi palette. Included with hibi; no third-party palette is used.',
+      text: 'Original hibi palette. Included with hibi. No third-party palette is used.',
     },
   },
   {
@@ -35,7 +35,7 @@ const palettes: ColorschemeInput[] = [
     author: 'may',
     license: {
       name: 'Hibi',
-      text: 'Original hibi palette. Included with hibi; no third-party palette is used.',
+      text: 'Original hibi palette. Included with hibi. No third-party palette is used.',
     },
   },
   {

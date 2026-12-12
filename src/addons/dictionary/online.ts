@@ -178,8 +178,9 @@ export function wiktionaryProvider(getText: GetText): DictionaryProvider {
     async lookup(term, lang, signal, cachedOnly) {
       // German noun capitalization can distinguish an entry from its lowercase form.
       const lower = term.toLowerCase()
-      const titles =
-        lower === term ? [term] : lang === 'de' ? [term, lower] : [lower, term]
+      let titles = [lower, term]
+      if (lower === term) titles = [term]
+      else if (lang === 'de') titles = [term, lower]
       for (const title of titles) {
         stopIfAborted(signal)
         const sections = await page(title, cachedOnly)

@@ -24,7 +24,9 @@ const isSpace = (code: number) =>
 function kind(point: number | undefined) {
   if (point === undefined) return 0
   const char = String.fromCodePoint(point)
-  return space.test(char) ? 0 : punctuation.test(char) ? 1 : 2
+  if (space.test(char)) return 0
+  if (punctuation.test(char)) return 1
+  return 2
 }
 
 /** The code point that ends before index `at` of `text`. */

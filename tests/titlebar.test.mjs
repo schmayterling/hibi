@@ -38,15 +38,19 @@ test('macOS sidebar controls clear the native window buttons at different zoom l
     )
     for (const open of [false, true]) {
       assert.equal(await toggle.getAttribute('aria-expanded'), String(open))
-      const { left, nativeInset } = await sidebar
+      const { left, nativeInset, layoutUnit } = await sidebar
         .getByRole('button')
         .first()
         .evaluate((button) => ({
           left: button.getBoundingClientRect().left,
           nativeInset: navigator.windowControlsOverlay?.getTitlebarAreaRect().x,
+          // Chromium lays out in 64ths of a device pixel, so an inset that is
+          // not a whole number of device pixels, as 97 px at zoom 0.8 on a
+          // 1x display, can come back up to one of those units short.
+          layoutUnit: 1 / (64 * devicePixelRatio),
         }))
       assert.ok(
-        nativeInset > 0 && left >= nativeInset,
+        nativeInset > 0 && left >= nativeInset - layoutUnit,
         `zoom ${zoom}, sidebar ${open ? 'open' : 'closed'}: first action starts at ${left}, native controls reserve ${nativeInset}`,
       )
       await toggle.click()

@@ -31,7 +31,7 @@ function createFragment(build?: (fragment: DocumentFragment) => void) {
   return fragment
 }
 
-function updateWindow(target:Window) {
+function updateWindow(target: Window) {
   const current = [...active].at(-1)
   if (!current) {
     for (const [name, descriptor] of previous) {

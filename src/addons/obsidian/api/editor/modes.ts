@@ -18,7 +18,8 @@ export function createLegacyModes() {
   return {
     helpers,
     registerHelper(type: string, name: string, value: unknown) {
-      const group = (helpers[type] ??= Object.create(null))
+      const group = helpers[type] ?? Object.create(null)
+      helpers[type] = group
       group[name] = value
     },
     defineMode(name: string, factory: Factory) {

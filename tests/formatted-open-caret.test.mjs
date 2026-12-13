@@ -458,7 +458,8 @@ test(`a note opens with the caret at the end of its last text`, {
             button.click()
             button.disabled = disabled
           })
-      await page.waitForTimeout(300)
+      // A no-op already matches the expected text. Flush the delivered action first.
+      await page.evaluate(() => window.hibi.flushDocumentChanges())
       const quote = action === 'quote' || action === `${mod}+Shift+b`
       const changed = quote
         ? `plain\n\n${kept
@@ -641,7 +642,10 @@ test('a note opens at its top while diagrams above its caret draw', {
     const { pathToFileURL } = process.getBuiltinModule('node:url')
     globalThis.chunkGates = Object.fromEntries(
       held.map((path) => {
-        const gate = { entered: false }
+        const gate = {}
+        gate.requested = new Promise((resolve) => {
+          gate.enter = resolve
+        })
         gate.ready = new Promise((resolve) => {
           gate.release = resolve
         })
@@ -653,7 +657,7 @@ test('a note opens at its top while diagrams above its caret draw', {
       const { pathname } = new URL(request.url)
       const gate = globalThis.chunkGates[pathname]
       if (gate) {
-        gate.entered = true
+        gate.enter()
         await gate.ready
       }
       return net.fetch(
@@ -706,14 +710,20 @@ test('a note opens at its top while diagrams above its caret draw', {
         ?.root.view.state.selection.main.head === end,
     end,
   )
-  for (let read = 0; ; read++) {
-    const entered = await app.evaluate(() =>
-      Object.values(globalThis.chunkGates).every((gate) => gate.entered),
-    )
-    if (entered) break
-    assert.ok(read < 100, 'the Mermaid language and renderer are requested')
-    await page.waitForTimeout(100)
-  }
+  await waitForAsync(
+    app,
+    async () => {
+      await Promise.all(
+        Object.values(globalThis.chunkGates).map((gate) => gate.requested),
+      )
+      return true
+    },
+    undefined,
+    {
+      timeout: 10000,
+      label: 'the Mermaid language and renderer are requested',
+    },
+  )
   const shown = await place()
   const target = Math.floor(shown.content) - 8
   await app.evaluate(({ BrowserWindow }, by) => {
@@ -745,8 +755,11 @@ test('a note opens at its top while diagrams above its caret draw', {
       (_electron, path) => globalThis.chunkGates[path].release(),
       path,
     )
+  const languageLoaded = page.waitForEvent('requestfinished', {
+    predicate: (request) => new URL(request.url()).pathname === held[0],
+  })
   await release(held[0])
-  await page.waitForTimeout(500)
+  await languageLoaded
   await release(held[1])
   await page.waitForFunction(
     () =>
@@ -754,13 +767,21 @@ test('a note opens at its top while diagrams above its caret draw', {
         '.rich-pane .hibi-formatted .mermaid-diagram svg',
       ).length === 2,
   )
-  let drawn = await place()
-  for (let read = 0; read < 20; read++) {
-    await page.waitForTimeout(100)
-    const now = await place()
-    if (JSON.stringify(now) === JSON.stringify(drawn) && read >= 5) break
-    drawn = now
-  }
+  await waitForAsync(
+    page,
+    async () => {
+      const { view } = document.querySelector('.rich-pane .cm-content').cmTile
+        .root
+      const height = view.contentHeight
+      await new Promise((done) =>
+        view.requestMeasure({ read() {}, write: done }),
+      )
+      return view.inView && view.contentHeight === height
+    },
+    undefined,
+    { timeout: 2000, label: 'the editor has measured the drawn diagrams' },
+  )
+  const drawn = await place()
   t.diagnostic(JSON.stringify({ drawn }))
   // The drawn note is taller than the pane, so it could have scrolled.
   assert.ok(drawn.height > drawn.client + 100, JSON.stringify(drawn))
@@ -829,12 +850,10 @@ test('codemirror: a note opened again keeps its caret in a table cell', {
   await open('other', 'other\n')
   await open('table', table)
   // Bring the row on screen and edit its cell.
-  await page.evaluate(async (at) => {
+  await page.evaluate((at) => {
     const pane = document.querySelector('.rich-pane')
     const view = pane.querySelector('.cm-content').cmTile.root.view
     pane.scrollTop = view.lineBlockAt(at).top
-    for (let frame = 0; frame < 5; frame++)
-      await new Promise(requestAnimationFrame)
   }, at)
   await page.locator('.rich-pane td', { hasText: /^v40$/ }).click()
   await page.waitForFunction(

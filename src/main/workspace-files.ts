@@ -537,7 +537,7 @@ export async function updateWorkspaceText(
   const root = workspaceRoot()
   if (!root || !isCurrentWorkspaceTarget(target)) return stale()
   if (!ownerActive()) return disposed()
-  if (process.platform === 'win32')
+  if (process.platform === 'win32' && !preserveMode)
     return {
       ok: false,
       code: 'unsupported',

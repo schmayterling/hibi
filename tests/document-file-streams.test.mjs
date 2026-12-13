@@ -96,6 +96,16 @@ test('stable UTF-8 file comparison checks exact text and EOF without rebuilding 
   )
 })
 
+test('atomic saves accept long note names and leave no staging files', async (t) => {
+  const { api, root } = await fixture(t)
+  const name = 'a'.repeat(252) + '.md'
+  const path = join(root, name)
+  await fs.writeFile(path, 'old')
+  await api.writeText(path, 'new')
+  assert.equal(await fs.readFile(path, 'utf8'), 'new')
+  assert.deepEqual(await fs.readdir(root), [name])
+})
+
 test("removing a note's unfinished save copies keeps every other file", async (t) => {
   const { api, root } = await fixture(t)
   const kept = [

@@ -1,9 +1,19 @@
+import { headingAnchor } from './heading-anchor.ts'
 import { defaultNoteSyntax, type NoteSyntax, noteLexer } from './note-syntax.ts'
 
 export function wikiHref(target: string) {
-  if (target.startsWith('#') && !target.startsWith('#^'))
-    return `#${encodeURIComponent(target.slice(1).trim().toLowerCase().replace(/\s+/g, '-'))}`
-  return `obsidian-wiki:${encodeURIComponent(target)}`
+  const separator = target.indexOf('#')
+  if (
+    separator < 0 ||
+    target.startsWith('#^', separator) ||
+    target.includes('#', separator + 1)
+  )
+    return `obsidian-wiki:${encodeURIComponent(target)}`
+
+  const file = target.slice(0, separator)
+  const heading = target.slice(separator + 1)
+  const href = file ? `obsidian-wiki:${encodeURIComponent(file)}` : ''
+  return `${href}#${encodeURIComponent(headingAnchor(heading))}`
 }
 
 export function localTargetPath(from: string, href: string): string | null {

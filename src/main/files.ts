@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { constants, type Stats } from 'node:fs'
 import {
   copyFile,
@@ -218,6 +218,15 @@ export async function* writeChunks(
   if (used) yield buffer.subarray(0, used)
 }
 
+function saveCopyPrefix(path: string): string {
+  const name = basename(path)
+  const prefix = `.${name}.`
+  const suffixBytes = 36 + '.tmp'.length
+  if (Buffer.byteLength(prefix) + suffixBytes <= 255) return prefix
+  const hash = createHash('sha256').update(name).digest('hex')
+  return `.hibi-${hash}-`
+}
+
 /**
  * Removes the copies that writes of this file filled and never renamed, as
  * when Hibi stopped mid-save. A running write's copy has the same form of name,
@@ -226,7 +235,7 @@ export async function* writeChunks(
  */
 export async function removeUnfinishedCopies(path: string): Promise<void> {
   const folder = dirname(path)
-  const prefix = `.${basename(path)}.`
+  const prefix = saveCopyPrefix(path)
   const copies = (await readdir(folder)).filter(
     (name) =>
       name.startsWith(prefix) &&
@@ -246,7 +255,7 @@ export async function writeText(
   onRefused?: () => void,
   expected?: Stats | null,
 ): Promise<void> {
-  const temp = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`)
+  const temp = join(dirname(path), `${saveCopyPrefix(path)}${randomUUID()}.tmp`)
   const existing =
     expected === undefined
       ? await stat(path).catch((error: NodeJS.ErrnoException) => {

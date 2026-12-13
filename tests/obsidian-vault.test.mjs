@@ -51,9 +51,10 @@ test('Obsidian vault opens in place with wiki links, SVG embeds and backup promp
   )
   const note = join(root, 'Start.md')
   const original =
-    '---\ntags: [project/work]\n---\n\n[[Other|Next note]]\n\n![[drawing.svg|100]]\n\n==important==\n\n> [!tip]- Custom title\n> Keep this callout.\n'
+    '---\ntags: [project/work]\n---\n\n[[Other|Next note]]\n\n![[drawing.svg|100]]\n\n==important==\n\n> [!tip]- Custom title\n> Keep this callout.\n\n[[Other#Far away!|Jump there]]\n'
   await writeFile(note, original)
-  await writeFile(join(root, 'Other.md'), '# Other\n\n[back](Start)\n')
+  const other = `# Other\n\n[back](Start)\n\n${'Paragraph.\n\n'.repeat(100)}## Far away!\n`
+  await writeFile(join(root, 'Other.md'), other)
   await writeFile(
     join(root, 'attachments', 'drawing.svg'),
     '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>',
@@ -166,6 +167,17 @@ test('Obsidian vault opens in place with wiki links, SVG embeds and backup promp
   assert.equal(
     await readFile(join(root, '.obsidian', 'community-plugins.json'), 'utf8'),
     '["dataview"]',
+  )
+
+  await rich
+    .getByText('Jump there', { exact: true })
+    .click({ modifiers: ['Shift'] })
+  await waitForAsync(
+    page,
+    (from) =>
+      document.querySelector('.rich-pane .cm-content')?.cmTile.root.view.state
+        .selection.main.head === from,
+    other.indexOf('Far away!'),
   )
 
   const plainRoot = join(folder, 'plain-vault')

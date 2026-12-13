@@ -758,7 +758,7 @@ test('native table picks retain multiline caret positions, scalar boundaries and
         { timeout: 30000 },
         async (t) => {
           const oracle = inputFixture('multiline', what)
-          const { app, page, rich } = await launchInputFixture(t, oracle.source)
+          const { app, page, rich } = await openInputFixture(oracle.source)
           await rich.focus()
           await selectNativeInputTable(t, page, rich, what, oracle)
           // The owner can focus again before the browser's selection echo arrives.
@@ -1567,7 +1567,6 @@ test('a native table pick keeps the shared input guards', {
 }, async (t) => {
   const documentView = `document.querySelector('.rich-pane [aria-label="Document editor"]').cmTile.root.view`
   let page
-  // Before the subtest's app closes.
   t.afterEach((t) => reportFailure(t, page, documentView))
   for (const guard of [
     'readonly',
@@ -1578,7 +1577,7 @@ test('a native table pick keeps the shared input guards', {
     for (const kind of ['beforeinput', 'keypress']) {
       await t.test(guard + ': ' + kind, async (t) => {
         const oracle = inputFixture('multiline', 'into a table')
-        const launched = await launchInputFixture(t, oracle.source)
+        const launched = await openInputFixture(oracle.source)
         page = launched.page
         const { rich } = launched
         await recordEvents(page, documentView)
@@ -2209,7 +2208,8 @@ async function inputWorkProbe(rich) {
     const mapping = Object.getPrototypeOf(
       Object.getPrototypeOf(view.state.changes([])),
     )
-    const map = mapping.mapPos
+    window.originalMapPos ??= mapping.mapPos
+    const map = window.originalMapPos
     mapping.mapPos = function (...args) {
       window.cmInputWork.maps++
       this.iterChangedRanges(() => window.cmInputWork.mapped++, true)
@@ -2256,6 +2256,7 @@ async function inputWorkProbe(rich) {
         data: event.data,
       }),
     )
+    window.cmInputObserver?.disconnect()
     window.cmInputObserver = new MutationObserver((records) => {
       for (const record of records)
         window.cmInputWork.added += record.addedNodes.length
@@ -3187,7 +3188,7 @@ for (const [label] of [...toolbarSelectionCases, ['whole document', null]]) {
       label === 'table cell' ? 35 : 28,
     )
     const expected = formattedToolbarState(label, oracle.expected)
-    const { page, rich } = await launchInputFixture(t, oracle.source)
+    const { page, rich } = await openInputFixture(oracle.source)
     const before = await acceptedInput(page)
     await rich.focus()
     await rich.evaluate(

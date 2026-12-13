@@ -1428,6 +1428,36 @@ test("on macOS, a process's arguments read only in the kernel's own layout, and 
   )
 })
 
+test('macOS reports unreadable records only when ownership cannot be ruled out', {
+  skip: process.platform === 'win32' && 'no python3 on the Windows runner',
+}, () => {
+  const { status, stdout, stderr } = spawnSync(
+    'python3',
+    [
+      '-I',
+      '-c',
+      String.raw`
+import os, runpy, sys
+report = runpy.run_path(sys.argv[1])['report']
+pid = os.getpid()
+bad = b'\x01\0\0\0/bin/x\0!x\0'
+report(pid, bad, 'tag', -1)
+print('same group')
+report(pid, bad, 'tag', os.getpgrp())
+print('possible tag')
+report(pid, bad + b'HIBI_CI_FILE=a:tag\0', 'tag', -1)
+`,
+      resolve('scripts/ci-owned.py'),
+    ],
+    { encoding: 'utf8' },
+  )
+  assert.equal(status, 0, stderr)
+  assert.match(
+    stdout,
+    /^same group\nunreadable\t(\d+)\npossible tag\nunreadable\t\1\n$/,
+  )
+})
+
 test('a cleanup that cannot be checked is a red, and the check still ends', {
   skip:
     process.platform !== 'darwin' &&

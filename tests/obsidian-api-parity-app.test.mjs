@@ -840,9 +840,8 @@ test('trusted API fixture has main-process networking, real moment and local pro
       )
       await app.close()
       app = await electron.launch({
-        args: [
-          resolve('.'),
-          '--user-data-dir=' + fixture.overlay,
+        args: [resolve('.'), '--user-data-dir=' + fixture.overlay],
+        positionalArgs: [
           'hibi://obsidian/parity-fixture?from=cold&flag&empty=',
           'obsidian://parity-fixture?from=foreign',
         ],

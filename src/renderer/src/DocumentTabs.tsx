@@ -33,7 +33,7 @@ export function DocumentTabs({
   onSelect: (id: string) => void
   onClose: (id: string) => void
   onCloseTabs: (ids: string[], preferredTab: string) => void
-  onMove: (id: string, before: string | null | 1 | -1) => void
+  onMove: (id: string, before: string | null | 1 | -1) => boolean
   menus: MenuApi
   addonTabs: ViewEntry[]
   activeAddonTab: string | null
@@ -267,13 +267,9 @@ export function DocumentTabs({
           const tab = ordered[index]
           if (!tab || tab.addon) return
           const left = event.key === 'ArrowLeft'
-          // While busy the order may change before the move runs, and focus
-          // may have gone elsewhere.
-          if (busy) onMove(tab.id, left ? -1 : 1)
-          else if (left ? index > 0 : index < document.tabs.length - 1) {
-            keyboardFocus.current = tab.id
-            onMove(tab.id, left ? -1 : 1)
-          }
+          // Queued moves may run after focus has gone elsewhere.
+          const started = onMove(tab.id, left ? -1 : 1)
+          if (started) keyboardFocus.current = tab.id
           return
         }
         const last = ordered.length - 1

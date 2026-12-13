@@ -497,7 +497,7 @@ export const electron = {
     return launching
   },
   async launchApp(
-    { diagnostics = true, autosave = false, ...options },
+    { diagnostics = true, autosave = false, positionalArgs = [], ...options },
     launch,
   ) {
     const application = await _electron.launch({
@@ -521,6 +521,7 @@ export const electron = {
         ...options.args,
         '--hibi-test',
         ...electronGpuArgs,
+        ...(positionalArgs.length ? ['--', ...positionalArgs] : []),
       ],
     })
     // Playwright disposes the process handle once the app has exited.

@@ -13,7 +13,7 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { installTheme } from '../src/addons/obsidian-themes/store.ts'
-import { electron } from './electron.mjs'
+import { electron, waitForAddonShortcut } from './electron.mjs'
 
 const fixtures = fileURLToPath(new URL('./obsidian/fixtures/', import.meta.url))
 
@@ -117,6 +117,7 @@ async function launch(profile, args = []) {
   await page.waitForFunction(
     () => window.hibi && document.querySelector('.app'),
   )
+  await waitForAddonShortcut(page, 'obsidian-themes.turn-off')
   return { app, close, page }
 }
 

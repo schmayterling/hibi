@@ -2312,28 +2312,31 @@ function App() {
   }
 
   // A key's move is worked out when it runs, so each press moves one place.
-  function moveTab(id: string, before: string | null | 1 | -1): void {
+  function moveTab(id: string, before: string | null | 1 | -1): boolean {
     if (busyRef.current) {
       wait(Symbol(), (go) => go && moveTab(id, before))
-      return
+      return false
     }
     const tabs = currentDocument.current?.tabs ?? []
     const index = tabs.findIndex((tab) => tab.id === id)
-    const beforeId =
-      before === -1
-        ? tabs[index - 1]?.id
-        : before === 1
-          ? (tabs[index + 2]?.id ?? null)
-          : before
-    if (
-      index >= 0 &&
-      beforeId !== undefined &&
-      (!beforeId || tabOpen(beforeId))
+    if (index < 0) return false
+    let beforeId: string | null
+    if (before === -1) {
+      const previous = tabs[index - 1]
+      if (!previous) return false
+      beforeId = previous.id
+    } else if (before === 1) {
+      if (index === tabs.length - 1) return false
+      beforeId = tabs[index + 2]?.id ?? null
+    } else {
+      if (before && !tabOpen(before)) return false
+      beforeId = before
+    }
+    void applyDocumentOperation(
+      () => window.hibi.moveDocumentTab(id, beforeId),
+      false,
     )
-      void applyDocumentOperation(
-        () => window.hibi.moveDocumentTab(id, beforeId),
-        false,
-      )
+    return true
   }
 
   // Follows the tab strip order: document tabs, then addon tabs.

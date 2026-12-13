@@ -2648,6 +2648,26 @@ test('tab moves by key during a save each run after it and the tab keeps focus',
   await idle()
   assert.deepEqual(await order(), [b.id, c.id, a.id])
   await page.locator(`[data-tab-id="${a.id}"]:focus`).waitFor()
+
+  // Deliver both moves before React can render the first one's busy state.
+  await page.keyboard.press('Alt+Shift+ArrowRight')
+  await page.locator(`[data-tab-id="${a.id}"]:focus`).evaluate((tab) => {
+    for (const key of ['ArrowLeft', 'ArrowRight']) {
+      tab.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key,
+          altKey: true,
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      )
+    }
+  })
+  await moves(7)
+  await idle()
+  assert.deepEqual(await order(), [b.id, c.id, a.id])
+  await page.locator(`[data-tab-id="${a.id}"]:focus`).waitFor()
 })
 
 test('a tab dragged during a save moves after it, unless the tab it went before closed', {

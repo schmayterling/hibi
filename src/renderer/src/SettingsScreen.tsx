@@ -38,6 +38,7 @@ import {
   type AddonInstallTarget,
   AddonMetadata,
   type AddonRequest,
+  AddonSecuritySettings,
   AddonSettings,
   useAddonReadme,
 } from './AddonSettings'
@@ -840,6 +841,13 @@ export function SettingsScreen({
               onRequestDone={onAddonRequestDone}
               openSettings={onCategory}
             />
+          </SettingsPanel>
+          <SettingsPanel
+            id="addon-security"
+            label="Addon Security"
+            category={category}
+          >
+            <AddonSecuritySettings />
           </SettingsPanel>
           <SettingsPanel
             id="dependencies"

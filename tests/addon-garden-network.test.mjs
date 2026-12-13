@@ -348,7 +348,11 @@ test('hibi garden installs real packages through the addon manager', {
     'unsigned opt-in installs the API 3 starter and still rejects API 2',
     async () => {
       await openAddonManager()
-      const allow = addons.getByRole('checkbox', {
+      await page
+        .getByRole('tab', { name: 'Addon Security', exact: true })
+        .click()
+      const security = page.locator('#settings-addon-security')
+      const allow = security.getByRole('checkbox', {
         name: 'Allow unsigned addons',
       })
       await allow.scrollIntoViewIfNeeded()
@@ -359,15 +363,15 @@ test('hibi garden installs real packages through the addon manager', {
         .click()
       // Report why the setting did not stick instead of only timing out.
       const settled = await Promise.race([
-        addons
+        security
           .locator('#allow-unsigned-addons:checked')
           .waitFor({ state: 'attached', timeout: 15000 })
           .then(() => 'checked'),
-        addons
+        security
           .getByRole('alert')
           .first()
           .waitFor({ timeout: 15000 })
-          .then(() => addons.getByRole('alert').first().innerText()),
+          .then(() => security.getByRole('alert').first().innerText()),
       ]).catch(async (error) => {
         await page.screenshot({ path: join(temp, 'allow-unsigned.png') })
         return `${error.message}; trust settings: ${JSON.stringify(
@@ -375,6 +379,7 @@ test('hibi garden installs real packages through the addon manager', {
         )}`
       })
       assert.equal(settled, 'checked')
+      await openAddonManager()
       await answer(1)
       const before = (await confirmations()).length
       await installFromUrl(ADDON_STARTER)

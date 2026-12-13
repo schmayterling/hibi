@@ -419,7 +419,11 @@ test('hibi garden tab, installs, and addon links', {
     'security toggles save through the real main process',
     async () => {
       // Other tests stub these handlers; this one keeps main's own validation.
-      const allow = addons.getByRole('checkbox', {
+      await page
+        .getByRole('tab', { name: 'Addon Security', exact: true })
+        .click()
+      const security = page.locator('#settings-addon-security')
+      const allow = security.getByRole('checkbox', {
         name: 'Allow unsigned addons',
       })
       await allow.click()
@@ -427,18 +431,18 @@ test('hibi garden tab, installs, and addon links', {
         .getByRole('dialog', { name: /^allow unsigned addons$/i })
         .getByRole('button', { name: /^allow unsigned addons$/i })
         .click()
-      await addons.locator('#allow-unsigned-addons:checked:enabled').waitFor()
-      await addons
+      await security.locator('#allow-unsigned-addons:checked:enabled').waitFor()
+      await security
         .getByRole('checkbox', { name: 'Check for revoked addons' })
         .click()
-      await addons
+      await security
         .locator('#check-revoked-addons:not(:checked):enabled')
         .waitFor()
       assert.deepEqual(
         await page.evaluate(() => window.hibi.getAddonTrustSettings()),
         { allowUnsigned: true, checkRevocations: false },
       )
-      assert.equal(await addons.getByRole('alert').count(), 0)
+      assert.equal(await security.getByRole('alert').count(), 0)
     },
   )
 

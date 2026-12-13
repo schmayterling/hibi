@@ -17,6 +17,7 @@ import {
   RulerDimensionLine,
   ScrollText,
   Settings,
+  Shield,
   Sigma,
   Tags,
   TextCursorInput,
@@ -50,6 +51,12 @@ export const settingsCategories = [
   },
   { id: 'hotkeys', label: 'Hotkeys', icon: Keyboard, category: 'interface' },
   { id: 'addons', label: 'Addon Manager', icon: Puzzle, category: 'addons' },
+  {
+    id: 'addon-security',
+    label: 'Addon Security',
+    icon: Shield,
+    category: 'addons',
+  },
   {
     id: 'dependencies',
     label: 'Dependencies',

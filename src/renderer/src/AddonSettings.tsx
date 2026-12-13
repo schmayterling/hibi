@@ -621,7 +621,6 @@ export function AddonSettings({
           ((garden && directory.entries.length > 0) ||
             (tab === 'installed' && !obsidianCount)) && <NoMatchingAddons />}
       </div>
-      <AddonSecuritySettings />
     </>
   )
 }
@@ -673,7 +672,7 @@ function AddonSourceTabs({
   )
 }
 
-function AddonSecuritySettings() {
+export function AddonSecuritySettings() {
   const dialogs = useDialogs()
   const [settings, setSettings] = useState<AddonTrustSettings | null>(null)
   const [saving, setSaving] = useState(false)
@@ -723,7 +722,7 @@ function AddonSecuritySettings() {
   }
   return (
     <>
-      <h2>Security</h2>
+      <h1>Addon Security</h1>
       <div className="settings-group">
         <SettingRow
           id="allow-unsigned-addons"

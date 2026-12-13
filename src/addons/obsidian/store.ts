@@ -183,6 +183,34 @@ export function readObsidianPackageBytes(
   }
 }
 
+async function matchesPackage(
+  folder: string,
+  source: ReturnType<typeof readObsidianPackageBytes>,
+) {
+  const files = new Map([
+    ['manifest.json', source.manifestBytes],
+    ['main.js', source.main],
+    ['styles.css', source.styles],
+  ])
+  let matches = true
+  for (const entry of await readdir(folder, { withFileTypes: true })) {
+    const expected = files.get(entry.name)
+    if (!entry.isFile() || expected === undefined)
+      throw new Error(
+        'Stored plugin packages must contain only regular plugin files.',
+      )
+    files.delete(entry.name)
+    const path = join(folder, entry.name)
+    if (
+      !expected ||
+      (await lstat(path)).size !== expected.length ||
+      !(await readPluginFile(path, expected.length)).equals(expected)
+    )
+      matches = false
+  }
+  return matches && !Array.from(files.values()).some(Boolean)
+}
+
 export async function obsidianVaultIdentity(vault: string): Promise<string> {
   return createHash('sha256')
     .update(await realpath(vault))
@@ -427,7 +455,6 @@ export class ObsidianStore {
       },
     )
     await beneath(this.root, packages)
-    const destination = join(packages, source.hash)
     const staging = join(packages, `.${randomUUID()}.tmp`)
     await mkdir(staging, { mode: 0o700 })
     try {
@@ -444,40 +471,54 @@ export class ObsidianStore {
           flag: 'wx',
           mode: 0o600,
         })
-      try {
-        await rename(staging, destination)
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code ?? ''
-        // Windows refuses a folder already at the destination with EPERM.
-        if (!['EEXIST', 'ENOTEMPTY', 'EPERM'].includes(code)) throw error
-        const existing = await readObsidianPackage(destination).catch(
-          (reason) => {
-            throw code === 'EPERM' ? error : reason
-          },
-        )
-        if (existing.hash !== source.hash)
-          throw new Error('The stored plugin hash does not match.')
+      const fresh = await readObsidianPackage(staging)
+      if (
+        fresh.hash !== source.hash ||
+        !isDeepStrictEqual(fresh.manifest, source.manifest)
+      )
+        throw new Error('The staged plugin hash or manifest does not match.')
+
+      const destination = join(packages, fresh.hash)
+      const existing = await directory(destination).catch((error: unknown) => {
+        if (!missing(error)) throw error
+        return null
+      })
+      const replace = existing && !(await matchesPackage(destination, fresh))
+      const state = join(this.root, 'state', id)
+      await makeDirectory(state)
+      const previous = await this.record(id).catch((error: unknown) => {
+        if (!missing(error)) throw error
+        return null
+      })
+      const record: InstalledPlugin = {
+        manifest: fresh.manifest,
+        hash: fresh.hash,
+        enabled: false,
+        hasStyles: fresh.styles !== null,
+        origin,
+        ...(community ? { source: parseCommunityPluginSource(community) } : {}),
       }
+      const path = join(state, 'package.json')
+      // Restoring even a missing directory would make an old grant valid again.
+      const sameHash = previous?.hash === fresh.hash
+      if (sameHash) await atomicJson(path, record, check)
+      if (!existing || replace) {
+        check()
+        const damaged = join(packages, `.${randomUUID()}.damaged`)
+        if (replace) await rename(destination, damaged)
+        try {
+          await rename(staging, destination)
+        } catch (error) {
+          if (replace) await rename(damaged, destination)
+          throw error
+        }
+        if (replace) await rm(damaged, { recursive: true })
+      }
+      if (!sameHash) await atomicJson(path, record, check)
+      return record
     } finally {
       await rm(staging, { recursive: true, force: true })
     }
-    const state = join(this.root, 'state', id)
-    await mkdir(state, { mode: 0o700 }).catch(
-      (error: NodeJS.ErrnoException) => {
-        if (error.code !== 'EEXIST') throw error
-      },
-    )
-    await beneath(this.root, state)
-    const record: InstalledPlugin = {
-      manifest: source.manifest,
-      hash: source.hash,
-      enabled: false,
-      hasStyles: source.styles !== null,
-      origin,
-      ...(community ? { source: parseCommunityPluginSource(community) } : {}),
-    }
-    await atomicJson(join(state, 'package.json'), record, check)
-    return record
   }
 
   migrateLegacy(root: string) {

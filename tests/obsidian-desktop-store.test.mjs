@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { readFile, writeFile } from 'node:fs/promises'
+import fsPromises, { readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import test from 'node:test'
 import { createServer } from 'vite'
@@ -311,6 +312,91 @@ test('tampered package assets cannot retain or obtain grants; ordinary disable s
       /full.*access/i,
     )
   }
+})
+
+test('reinstall repairs damaged copies before and after removal and keeps settings', async (t) => {
+  const f = await setup(t)
+  const source = f.source(true)
+  const folder = join(f.store.root, 'packages', 'host-smoke', source.hash)
+  await f.store.install(source)
+  await f.store.saveData('host-smoke', { size: 17 })
+  await f.store.setEnabled('host-smoke', true, undefined, true)
+  await writeFile(join(folder, 'main.js'), 'damaged')
+  const repaired = await f.store.install(source)
+  assert.equal(repaired.enabled, false)
+  ungranted(await f.raw())
+  assert.deepEqual((await f.store.readPackage(repaired)).main, source.main)
+  await f.store.remove('host-smoke')
+  await writeFile(join(folder, 'manifest.json'), '{')
+  const restored = await f.store.install(source)
+  assert.equal((await f.store.readPackage(restored)).hash, source.hash)
+  assert.deepEqual(await f.store.loadData('host-smoke'), { size: 17 })
+})
+
+test('a cancelled record write cannot reactivate a missing package', async (t) => {
+  const f = await setup(t)
+  const source = f.source(true)
+  await f.store.install(source)
+  await f.store.setEnabled('host-smoke', true, undefined, true)
+  await rm(join(f.store.root, 'packages', 'host-smoke', source.hash), {
+    recursive: true,
+  })
+  let checks = 0
+  await assert.rejects(
+    f.store.install(source, () => {
+      if (++checks === 3) throw new Error('Activation ended.')
+    }),
+    /Activation ended/,
+  )
+  const reopened = new f.ObsidianStore(f.store.root)
+  await assert.rejects(reopened.enabledPackage('host-smoke', source.hash))
+  ungranted((await reopened.list())[0])
+})
+
+test('install rejects changed source bytes and refuses linked package assets', async (t) => {
+  const f = await setup(t)
+  const source = f.source()
+  const changed = { ...source, main: Buffer.from('changed') }
+  await assert.rejects(f.store.install(changed), /hash/)
+  assert.deepEqual(await f.store.list(), [])
+  await f.store.install(source)
+  const main = join(
+    f.store.root,
+    'packages',
+    'host-smoke',
+    source.hash,
+    'main.js',
+  )
+  await rm(main)
+  await symlink(join(f.folder, 'main.js'), main)
+  await assert.rejects(f.store.install(source), /regular|symlink/)
+})
+
+test('failed repair restores the damaged copy without reviving consent', async (t) => {
+  const f = await setup(t)
+  const source = f.source(true)
+  await f.store.install(source)
+  await f.store.setEnabled('host-smoke', true, undefined, true)
+  const folder = join(f.store.root, 'packages', 'host-smoke', source.hash)
+  const main = join(folder, 'main.js')
+  await writeFile(main, 'damaged')
+  const rename = fsPromises.rename
+  let fail = true
+  fsPromises.rename = async (from, to) => {
+    if (fail && to === folder) {
+      fail = false
+      throw new Error('Publish failed.')
+    }
+    return rename(from, to)
+  }
+  syncBuiltinESMExports()
+  t.after(() => {
+    fsPromises.rename = rename
+    syncBuiltinESMExports()
+  })
+  await assert.rejects(f.store.install(source), /Publish failed/)
+  assert.equal(await readFile(main, 'utf8'), 'damaged')
+  ungranted(await f.raw())
 })
 
 test('activation check can cancel a grant before persistence', async (t) => {

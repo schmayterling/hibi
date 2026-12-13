@@ -1354,7 +1354,10 @@ test('a pane checks its file under the file-operation lock, so an autosave meanw
     ([id, revision]) => window.hibi.autosaveDocument(id, revision),
     [note, revision],
   )
-  const early = await Promise.race([autosave, delay(10000, 'still waiting')])
+  const early = await Promise.race([
+    autosave,
+    delay(10000, 'still waiting', { ref: false }),
+  ])
   await app.evaluate(() => globalThis.reopenGate.releaseRead())
   await focused()
   await idle()

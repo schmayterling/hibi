@@ -316,6 +316,7 @@ export function styleSettingsCss(
             classes.add(item.id)
           break
         case 'class-select': {
+          if (item.allowEmpty && value === '') break
           // An unlisted value falls back to the theme's default.
           const listed = (name: unknown) =>
             item.options.some((option) => option.value === name)

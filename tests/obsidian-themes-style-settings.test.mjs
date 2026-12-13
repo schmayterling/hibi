@@ -116,3 +116,28 @@ settings:
     'body.css-settings-manager { --k: hsl(0, 100%, 50%);}',
   )
 })
+
+test('None clears a default class only for optional theme selections', () => {
+  const { sections } = readStyleSettings(`/* @settings
+id: layout
+settings:
+  - id: width
+    type: class-select
+    allowEmpty: true
+    default: wide
+    options: [wide, narrow]
+  - id: density
+    type: class-select
+    allowEmpty: false
+    default: compact
+    options: [compact, cozy]
+*/`)
+  assert.deepEqual(styleSettingsCss(sections, {}).classes, ['wide', 'compact'])
+  const cleared = styleSettingsCss(sections, {
+    'layout@@width': '',
+    'layout@@density': '',
+  })
+  assert.deepEqual(cleared.classes, ['compact'])
+  const stale = styleSettingsCss(sections, { 'layout@@width': 'unknown' })
+  assert.deepEqual(stale.classes, ['wide', 'compact'])
+})

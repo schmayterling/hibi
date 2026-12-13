@@ -1533,7 +1533,7 @@ test('a saved note reopens where it was left, after its tab closed and after a r
   // line is the first whole one at the top does not depend on line heights,
   // then clicks a line in the middle of the pane.
   const leave = async (page, text) => {
-    await page.waitForFunction(
+    const position = await page.waitForFunction(
       (text) => {
         const pane = document.querySelector('.rich-pane')
         const { view } = pane.querySelector('.cm-content').cmTile.root
@@ -1541,27 +1541,31 @@ test('a saved note reopens where it was left, after its tab closed and after a r
         // they are measured.
         const block = view.lineBlockAt(view.state.doc.toString().indexOf(text))
         const middle = view.documentTop + block.top + block.height / 2
-        const off = middle - pane.getBoundingClientRect().top
+        const { top } = pane.getBoundingClientRect()
+        const off = middle - top
         pane.scrollTop += off
-        return Math.abs(off) < 1
+        if (Math.abs(off) >= 1) return false
+
+        const lines = [...pane.querySelectorAll('.cm-line')].filter(
+          (line) => line.textContent,
+        )
+        const target = lines.find((line) => line.textContent === text)
+        if (!target) return false
+        const bounds = target.getBoundingClientRect()
+        if (bounds.top >= top || bounds.bottom <= top) return false
+
+        const center = top + pane.clientHeight / 2
+        return {
+          top: lines.find((line) => line.getBoundingClientRect().top >= top)
+            .textContent,
+          caret: lines.find((line) => line.getBoundingClientRect().top > center)
+            .textContent,
+        }
       },
       text,
       { polling: 'raf' },
     )
-    const left = await page.evaluate(() => {
-      const pane = document.querySelector('.rich-pane')
-      const { top } = pane.getBoundingClientRect()
-      const middle = top + pane.clientHeight / 2
-      const lines = [...pane.querySelectorAll('.cm-line')].filter(
-        (line) => line.textContent,
-      )
-      return {
-        top: lines.find((line) => line.getBoundingClientRect().top >= top)
-          .textContent,
-        caret: lines.find((line) => line.getBoundingClientRect().top > middle)
-          .textContent,
-      }
-    })
+    const left = await position.jsonValue()
     await page.getByText(left.caret, { exact: true }).click()
     return left
   }

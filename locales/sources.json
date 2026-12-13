@@ -4359,6 +4359,9 @@
   "cd452315c10b": [
     "src/main/addons.ts"
   ],
+  "8c2ca40f5313": [
+    "src/addons/obsidian/api/vault/index.ts"
+  ],
   "793e568c3c97": [
     "src/shared/document-journal.ts"
   ],
@@ -5091,6 +5094,9 @@
     "src/renderer/src/AddonSettings.tsx"
   ],
   "f9d76c74c2ef": [
+    "src/main/media.ts"
+  ],
+  "83d7f25d200b": [
     "src/main/media.ts"
   ],
   "62fa5a5b0d3c": [

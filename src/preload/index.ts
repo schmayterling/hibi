@@ -429,7 +429,10 @@ if (process.isMainFrame) {
           files.map(async (file) => {
             const path = webUtils.getPathForFile(file)
             if (path) return path
-            return { bytes: new Uint8Array(await file.arrayBuffer()) }
+            const bytes = new Uint8Array(await file.arrayBuffer())
+            // Chromium gives a clipboard bitmap the synthetic name image.png.
+            if (!file.name || file.name === 'image.png') return { bytes }
+            return { name: file.name, bytes }
           }),
         ))
       return ipcRenderer.invoke(MEDIA_CHANNELS.attach, sources, revision)

@@ -154,7 +154,12 @@ async function vaultWith(t, snippets) {
 const closers = new Map()
 async function launch(profile) {
   const app = await electron.launch({
-    args: [resolve('.'), `--user-data-dir=${profile}`],
+    // Keep PNG color profiles stable when the test window loses focus.
+    args: [
+      resolve('.'),
+      `--user-data-dir=${profile}`,
+      '--force-color-profile=srgb',
+    ],
   })
   closers.set(profile, () => app.close())
   const page = await app.firstWindow()

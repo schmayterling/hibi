@@ -31,6 +31,10 @@ const entries = [
   entry('garden-update', 'Garden update'),
   entry('vim', 'Vim'),
   entry('garden-later', 'Later addon'),
+  // The catalog itself must overflow the tall window before filtering.
+  ...Array.from({ length: 10 }, (_, index) =>
+    entry(`garden-extra-${index}`, `Extra addon ${index}`),
+  ),
 ]
 
 test('hibi garden tab, installs, and addon links', {

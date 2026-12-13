@@ -89,7 +89,10 @@ test('json file associations and tool dependencies retain their full shared valu
     creole: [tools.pandocDependency],
     djot: [tools.pandocDependency],
     git: [tools.gitDependency],
-    math: [tools.tectonicDependency],
+    math: [
+      tools.tectonicDependency,
+      { ...tools.pandocDependency, optional: true },
+    ],
     mediawiki: [tools.pandocDependency],
     org: [tools.pandocDependency],
     quarto: [tools.pandocDependency, tools.quartoDependency],

@@ -13,6 +13,18 @@ import { pressShortcut } from './keyboard.mjs'
 import { waitForAsync } from './poll.mjs'
 
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+async function withDeadline(operation, milliseconds, fallback) {
+  let timer
+  const deadline = new Promise((resolve) => {
+    timer = setTimeout(resolve, milliseconds, fallback)
+  })
+  try {
+    return await Promise.race([operation, deadline])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 const plain = '# Title\n\nsaved text\n\nend\n\n'
 // Each of these starts the work that kept a failed view redrawing itself.
 const withTable =
@@ -126,15 +138,15 @@ async function open(
   const child = app.process()
   t.after(async () => {
     // A page that stopped answering never lets the app close by itself.
-    await Promise.race([
+    await withDeadline(
       app
         .evaluate(({ dialog }) => {
           dialog.showMessageBox = async () => ({ response: 1 })
           dialog.showErrorBox = () => {}
         })
         .then(() => app.close()),
-      new Promise((done) => setTimeout(done, 15000)),
-    ])
+      15000,
+    )
     child.kill('SIGKILL')
     await rm(folder, { recursive: true, force: true })
   })
@@ -166,10 +178,11 @@ async function open(
 
 async function answers(context) {
   assert.equal(
-    await Promise.race([
+    await withDeadline(
       context.page.evaluate(() => 'answered'),
-      new Promise((done) => setTimeout(() => done('no answer'), 5000)),
-    ]),
+      5000,
+      'no answer',
+    ),
     'answered',
   )
 }
@@ -215,10 +228,7 @@ async function type(context, keys) {
     view.focus()
   }, context.pane)
   for (const key of keys) {
-    await Promise.race([
-      context.page.keyboard.insertText(key),
-      new Promise((done) => setTimeout(done, 5000)),
-    ])
+    await withDeadline(context.page.keyboard.insertText(key), 5000)
     await answers(context)
     await context.page.evaluate(
       () =>

@@ -1649,7 +1649,7 @@ test('typing above a long code line that edits pushed far below the screen leave
       // wrapped rows from the screen, about 900 px here.
       await window.livePreview.mount(
         doc,
-        { width: 2560, height: 600 },
+        { width: 2560, height: Math.min(600, window.innerHeight) },
         { editable: true },
       )
       const frames = async (count) => {

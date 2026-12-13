@@ -10,7 +10,16 @@ import { Platform } from './platform'
 import { Plugin, type PluginEnvironment } from './plugin'
 import * as settings from './settings'
 import { createUiApi } from './ui'
-import { debounce, normalizePath, parseYaml, stringifyYaml } from './utilities'
+import {
+  arrayBufferToBase64,
+  arrayBufferToHex,
+  base64ToArrayBuffer,
+  debounce,
+  hexToArrayBuffer,
+  normalizePath,
+  parseYaml,
+  stringifyYaml,
+} from './utilities'
 
 export function createCoreApi(
   host: PluginEnvironment,
@@ -47,6 +56,10 @@ export function createCoreApi(
     Platform,
     Keymap,
     Scope,
+    arrayBufferToBase64,
+    arrayBufferToHex,
+    base64ToArrayBuffer,
+    hexToArrayBuffer,
     normalizePath,
     parseYaml,
     stringifyYaml,

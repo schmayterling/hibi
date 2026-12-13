@@ -564,3 +564,24 @@ test('disabling a plugin cancels resources during pending onload and cannot revi
   assert.equal(host.plugins.size, 0)
   assert.equal(host.errors.size, 0)
 })
+
+test('plugin binary helpers preserve zero bytes and high bits in base64 and hex', async (t) => {
+  const load = await modules(t)
+  const { createCoreApi } = await load('api/core/index.ts')
+  const { Component } = await load('api/core/component.ts')
+  fakeDom(t)
+  const owner = new Component()
+  t.after(() => owner.unload())
+  const api = createCoreApi({ owner, hibi: {} }, {}, { id: 'binary' })
+  const bytes = Uint8Array.of(0, 15, 128, 255).buffer
+  assert.equal(api.arrayBufferToBase64(bytes), 'AA+A/w==')
+  assert.deepEqual(api.base64ToArrayBuffer('AA+A/w=='), bytes)
+  assert.equal(api.arrayBufferToHex(bytes), '000f80ff')
+  assert.deepEqual(api.hexToArrayBuffer('000F80ff'), bytes)
+  assert.throws(() => api.hexToArrayBuffer('1g'))
+  assert.throws(() => api.hexToArrayBuffer('abc'))
+  const large = new Uint8Array(256 * 1024)
+  large[large.length - 1] = 255
+  const encoded = api.arrayBufferToBase64(large.buffer)
+  assert.deepEqual(api.base64ToArrayBuffer(encoded), large.buffer)
+})

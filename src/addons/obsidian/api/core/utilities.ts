@@ -40,3 +40,39 @@ export function debounce<T extends unknown[], V>(
 export const parseYaml = (source: string): unknown =>
   parse(source, { maxAliasCount: 100 })
 export const stringifyYaml = (value: unknown): string => stringify(value)
+
+export function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer)
+  const chunkSize = 32768
+  let binary = ''
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    const chunk = bytes.subarray(offset, offset + chunkSize)
+    binary += String.fromCharCode(...chunk)
+  }
+  return btoa(binary)
+}
+
+export function base64ToArrayBuffer(base64: string): ArrayBuffer {
+  const binary = atob(base64)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+  return bytes.buffer
+}
+
+export function arrayBufferToHex(data: ArrayBuffer): string {
+  let hex = ''
+  for (const byte of new Uint8Array(data))
+    hex += byte.toString(16).padStart(2, '0')
+  return hex
+}
+
+export function hexToArrayBuffer(hex: string): ArrayBuffer {
+  if (hex.length % 2 || /[^0-9a-f]/i.test(hex))
+    throw new SyntaxError('Invalid hexadecimal data.')
+  const bytes = new Uint8Array(hex.length / 2)
+  for (let i = 0; i < bytes.length; i++) {
+    const offset = i * 2
+    bytes[i] = Number.parseInt(hex.slice(offset, offset + 2), 16)
+  }
+  return bytes.buffer
+}

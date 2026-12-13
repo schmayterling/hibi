@@ -163,6 +163,45 @@ test('desktop-only packages stay installable; mismatched release IDs refuse befo
   }
 })
 
+test('a beta with a different id resolves the directory plugin via its stable tagged manifest', async (t) => {
+  const { CommunityService } = await modules(t)
+  const vault = await fixtureVault(t)
+  const transport = await communityFixture(t)
+  transport.version = '2.0.0-beta.1'
+  const requests = []
+  let wrongId = false
+  const service = new CommunityService(
+    join(vault.overlay, 'directory'),
+    async (input, init) => {
+      const url = String(input)
+      requests.push(url)
+      if (url.endsWith('/manifest.json') && !url.includes('/latest/')) {
+        const manifest = await (await transport.fetch(input, init)).json()
+        if (url.includes('/2.0.0-beta.1/'))
+          return Response.json({ ...manifest, id: 'host-beta' })
+        if (wrongId && url.includes('/1.0.0/'))
+          return Response.json({ ...manifest, id: 'other' })
+        return Response.json({ ...manifest, version: '1.0.0' })
+      }
+      return transport.fetch(input, init)
+    },
+  )
+  const entry = (await service.directory()).entries.find(
+    (item) => item.id === 'host-smoke',
+  )
+  const signal = new AbortController().signal
+  assert.equal((await service.details(entry, signal)).release, '1.0.0')
+  const result = await service.plugin(entry, signal)
+  assert.equal(result.source.release, '1.0.0')
+  assert.equal(result.packageData.manifest.id, entry.id)
+  assert.ok(requests.some((url) => url.endsWith('/1.0.0/main.js')))
+  assert.ok(!requests.some((url) => url.endsWith('/2.0.0-beta.1/main.js')))
+  wrongId = true
+  requests.length = 0
+  await assert.rejects(service.plugin(entry, signal), /does not match/)
+  assert.ok(!requests.some((url) => url.endsWith('/main.js')))
+})
+
 test('community downloads refuse oversized or non-UTF8 code, unsafe CSS, HTTP and redirect escapes; API fallback works', async (t) => {
   const { CommunityService, fetchCommunityFile } = await modules(t)
   const vault = await fixtureVault(t)

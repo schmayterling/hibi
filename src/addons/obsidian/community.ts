@@ -310,6 +310,45 @@ export class CommunityService {
     return { tag: value.tag_name, assets }
   }
 
+  private async resolvePluginManifest(
+    entry: CommunityEntry,
+    tag: string,
+    bytes: Buffer,
+    signal: AbortSignal,
+  ) {
+    const manifest = parseObsidianManifest(JSON.parse(decode(bytes)))
+    if (manifest.id === entry.id) return { tag, bytes, manifest }
+    // A repository can publish a beta under a separate plugin id. Only the
+    // repository's advertised stable version can select a different tag.
+    if (/^v?\d+\.\d+\.\d+-/.test(tag)) {
+      const read = async (url: string) => {
+        const file = await fetchCommunityFile(
+          url,
+          pluginLimits['manifest.json'],
+          signal,
+          this.fetch,
+        )
+        return {
+          bytes: file.bytes,
+          manifest: parseObsidianManifest(JSON.parse(decode(file.bytes))),
+        }
+      }
+      const branch = entry.branch ? encodeURIComponent(entry.branch) : 'HEAD'
+      const advertised = await read(
+        `https://raw.githubusercontent.com/${entry.repo}/${branch}/manifest.json`,
+      )
+      const { id, version } = advertised.manifest
+      if (id === entry.id && !version.includes('-')) {
+        const stable = await read(
+          `https://github.com/${entry.repo}/releases/download/${version}/manifest.json`,
+        )
+        if (stable.manifest.id === id && stable.manifest.version === version)
+          return { tag: version, ...stable }
+      }
+    }
+    throw new Error('The release manifest does not match this directory entry.')
+  }
+
   async details(
     entry: CommunityEntry,
     signal: AbortSignal,
@@ -423,26 +462,19 @@ export class CommunityService {
           '/releases/download/' +
           encodeURIComponent(release.tag) +
           '/manifest.json'
-      const rawManifest = JSON.parse(
-        decode(
-          (
-            await fetchCommunityFile(
-              manifestUrl,
-              pluginLimits['manifest.json'],
-              signal,
-              this.fetch,
-            )
-          ).bytes,
-        ),
+      const file = await fetchCommunityFile(
+        manifestUrl,
+        pluginLimits['manifest.json'],
+        signal,
+        this.fetch,
       )
-      const manifest = parseObsidianManifest(rawManifest)
-      if (
-        manifest.id !== entry.id ||
-        typeof rawManifest.isDesktopOnly !== 'boolean'
+      const { tag, manifest } = await this.resolvePluginManifest(
+        entry,
+        release.tag,
+        file.bytes,
+        signal,
       )
-        throw new Error(
-          'The release manifest does not match this directory entry.',
-        )
+      result.release = tag
       result.version = manifest.version
       result.minAppVersion = manifest.minAppVersion
       result.desktopOnly = manifest.isDesktopOnly
@@ -492,14 +524,16 @@ export class CommunityService {
       ).bytes
     }
     // A latest link without a verifiable tag is refetched from the pinned release.
-    const manifest = manifestFile?.release
+    const latest = manifestFile?.release
       ? manifestFile.bytes
       : await asset('manifest.json')
-    const parsed = parseObsidianManifest(JSON.parse(decode(manifest)))
-    if (parsed.id !== entry.id)
-      throw new Error(
-        'The release manifest does not match this directory entry.',
-      )
+    const { tag, bytes: manifest } = await this.resolvePluginManifest(
+      entry,
+      release.tag,
+      latest,
+      signal,
+    )
+    if (tag !== release.tag) release = { tag, assets: {} }
     const main = await asset('main.js')
     let styles: Buffer | null = null
     try {

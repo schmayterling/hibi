@@ -168,6 +168,34 @@ test('yaml, normalized paths and cancelable debounce retain their public behavio
   assert.equal(count, 1)
 })
 
+test('plugin window and document aliases are scoped to the script', async (t) => {
+  const load = await modules(t)
+  const { wrapObsidianPlugin } = await load('package.ts')
+  let result
+  const window = {
+    document: {},
+    __hibiObsidianHost: {
+      take: () => ({
+        loaded(value) {
+          result = value
+        },
+        failed(error) {
+          throw error
+        },
+      }),
+    },
+  }
+  vm.runInNewContext(
+    wrapObsidianPlugin(
+      'module.exports = activeWindow === window && activeDocument === window.document && global === window',
+      'aliases',
+    ),
+    { window },
+  )
+  assert.equal(result, true)
+  assert.equal('activeWindow' in window, false)
+})
+
 test('CommonJS script wrapper reports refused fixture imports without executing Node code', async (t) => {
   const load = await modules(t)
   const { wrapObsidianPlugin } = await load('package.ts')

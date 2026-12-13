@@ -166,6 +166,9 @@ export function wrapObsidianPlugin(
 const bridge = window.__hibiObsidianHost.take(${JSON.stringify(identity)});
 if (!bridge) return;
 ${capability ? `bridge.activate(${JSON.stringify(capability)});` : ''}
+const activeWindow = window;
+const activeDocument = window.document;
+const global = window;
 const module = { exports: {} };
 try {
 (function (module, exports, require) {

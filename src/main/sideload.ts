@@ -509,6 +509,10 @@ export async function installPackage(
           validateGraph([candidate.data.manifest], builtins, installed)
         throw new Error(candidate.review.reasons.join('\n'))
       }
+    }
+    // Garden installs use the same window-bound review session as a batch.
+    if (!expected && session.candidates.length === 1) {
+      const candidate = session.candidates[0]!
       const data = candidate.data!
       const verdict = await runFileDialog(() =>
         dialog.showMessageBox(window, {

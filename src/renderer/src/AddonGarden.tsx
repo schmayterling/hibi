@@ -1,5 +1,5 @@
-import { CloudOff, Sprout } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { CloudOff, Search, Sprout } from 'lucide-react'
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import {
   type AddonDirectoryEntry,
   directoryInstallUrl,
@@ -13,6 +13,7 @@ import {
   PanelMessage,
   SettingRow,
 } from '../../ui/Controls'
+import { SettingsFilter } from '../../ui/SettingsFilter'
 
 type Directory = {
   status: 'idle' | 'loading' | 'ready' | 'error'
@@ -21,7 +22,173 @@ type Directory = {
   error?: string
 }
 
-/** Loads the directory the first time `active` is true; `retry` asks main to refresh it. */
+/** One row vocabulary for installed addons and both community directories. */
+export function AddonCatalogRow({
+  id,
+  name,
+  description,
+  metadata,
+  details,
+  hidden,
+  children,
+}: {
+  id: string
+  name: string
+  description?: ReactNode
+  metadata?: ReactNode
+  details?: { label: string; onOpen: () => void }
+  hidden?: boolean
+  children: ReactNode
+}) {
+  return (
+    <SettingRow
+      id={id}
+      label={name}
+      hidden={hidden ?? false}
+      {...(details ? { details } : {})}
+      description={
+        <>
+          {description}
+          {metadata && <span className="addon-metadata">{metadata}</span>}
+        </>
+      }
+    >
+      <div className="addon-actions">{children}</div>
+    </SettingRow>
+  )
+}
+
+/** Shared toolbar, search/reset row and category chips for every addon source. */
+export function AddonCatalogToolbar({
+  actions,
+  query,
+  onQuery,
+  categories,
+  category,
+  onCategory,
+  onReset,
+  resetDisabled,
+  disabled,
+}: {
+  actions: ReactNode
+  query: string
+  onQuery: (query: string) => void
+  categories: readonly string[]
+  category: string | null
+  onCategory: (category: string | null) => void
+  onReset: () => void
+  resetDisabled: boolean
+  disabled?: boolean
+}) {
+  return (
+    <>
+      <ControlRow className="addon-catalog-actions">{actions}</ControlRow>
+      <SettingsFilter
+        id="addon-filter"
+        label="Filter addons"
+        placeholder="Filter addons…"
+        value={query}
+        onChange={onQuery}
+        disabled={disabled ?? false}
+        resetDisabled={resetDisabled}
+        onReset={onReset}
+      />
+      <ControlRow
+        className="addon-categories"
+        role="group"
+        aria-label="Addon categories"
+      >
+        {[null, ...categories].map((option) => (
+          <Button
+            key={option ?? 'all'}
+            aria-pressed={category === option}
+            onClick={() => onCategory(option)}
+          >
+            {option ?? 'All'}
+          </Button>
+        ))}
+      </ControlRow>
+    </>
+  )
+}
+
+/** Directory loading, empty, stale-cache and offline states share the garden's layout. */
+export function AddonDirectoryStatus({
+  name,
+  loading,
+  error,
+  fetchedAt,
+  hasEntries,
+  retry,
+  children,
+}: {
+  name: string
+  loading: boolean
+  error?: string | undefined
+  fetchedAt?: string | null | undefined
+  hasEntries: boolean
+  retry: () => void
+  children: ReactNode
+}) {
+  if (!hasEntries)
+    return (
+      <Panel>
+        <PanelMessage
+          icon={
+            error ? (
+              <CloudOff size={32} strokeWidth={1.5} />
+            ) : (
+              <Sprout size={32} strokeWidth={1.5} />
+            )
+          }
+          title={
+            error
+              ? "Couldn't load " + name
+              : loading
+                ? 'Loading ' + name + '…'
+                : name + ' has no addons yet'
+          }
+          role={error ? 'alert' : 'status'}
+          loading={!error && loading}
+        >
+          {error}
+        </PanelMessage>
+        {error && (
+          <ControlRow className="addon-garden-retry">
+            <Button onClick={retry}>Try again</Button>
+          </ControlRow>
+        )}
+      </Panel>
+    )
+  return (
+    <>
+      {(loading || error) && (
+        <div className="addon-garden-status" role="status">
+          <span>
+            {loading
+              ? 'Refreshing ' + name + '…'
+              : `Showing addons from ${fetchedAt ? new Date(fetchedAt).toLocaleString() : 'an earlier visit'}. ${error ?? ''}`}
+          </span>
+          {error && <Button onClick={retry}>Try again</Button>}
+        </div>
+      )}
+      {children}
+    </>
+  )
+}
+
+export function NoMatchingAddons() {
+  return (
+    <Panel>
+      <PanelMessage
+        icon={<Search size={32} strokeWidth={1.5} />}
+        title="No matching addons"
+      />
+    </Panel>
+  )
+}
+
+/** Loads the directory the first time active is true; retry asks main to refresh it. */
 export function useAddonDirectory(active: boolean) {
   const [directory, setDirectory] = useState<Directory>({
     status: 'idle',

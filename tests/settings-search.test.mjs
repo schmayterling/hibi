@@ -24,6 +24,10 @@ test('settings search groups controls, discovers enabled plugins, and reveals fi
   const result = (name) => page.getByRole('treeitem', { name, exact: true })
   const focused = (id) =>
     page.waitForFunction((id) => document.activeElement?.id === id, id)
+  await search.fill('revoked addons')
+  await result('Addon Security').waitFor()
+  await result('Check for revoked addons').click()
+  await focused('check-revoked-addons')
   await search.fill('spelling')
   await result('Editor').waitFor()
   await result('Spell check').click()

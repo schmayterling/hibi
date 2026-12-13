@@ -1,4 +1,4 @@
-import { BadgeCheck, TriangleAlert } from 'lucide-react'
+import { BadgeCheck, Globe, TriangleAlert, UserRound } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type {
@@ -34,6 +34,79 @@ export async function reviewAddonInstall(
   }
   const footer = `addon-install-${session.id}-footer`
   try {
+    const candidate = session.candidates[0]
+    if (
+      session.candidates.length === 1 &&
+      candidate?.manifest &&
+      candidate.trust?.status === 'signed'
+    ) {
+      const { manifest, replaces } = candidate
+      const accepted = await dialogs.open<boolean>({
+        title: `Install ${manifest.name} ${manifest.version}?`,
+        preserveTitleCase: true,
+        description: manifest.description,
+        closeOnOutsideClick: false,
+        content: () => (
+          <div className="addon-install-review">
+            <p className="addon-install-signed">
+              <BadgeCheck aria-hidden="true" size={16} />
+              Signed by Hibi
+            </p>
+            <div className="addon-install-origin">
+              {!!manifest.authors?.length && (
+                <p>
+                  <UserRound aria-hidden="true" size={16} />
+                  <span>
+                    By{' '}
+                    {manifest.authors
+                      .map((author) => author.displayName)
+                      .join(', ')}
+                  </span>
+                </p>
+              )}
+              {session.host && (
+                <p>
+                  <Globe aria-hidden="true" size={16} />
+                  <span>Downloaded from {session.host}</span>
+                </p>
+              )}
+            </div>
+            {replaces && (
+              <p>
+                Replaces {replaces.version} ({replaces.source}).
+              </p>
+            )}
+            {manifest.network && (
+              <p>Connects to: {manifest.network.origins.join(', ')}</p>
+            )}
+            {manifest.kind === 'extension' && (
+              <p className="addon-notice" data-tone="warning">
+                Extensions can run code and read or edit documents in Hibi. Only
+                install addons you trust.
+              </p>
+            )}
+            <p>
+              {replaces?.keepsSetting
+                ? 'Its access is unchanged, so it keeps its current setting.'
+                : 'This addon will stay disabled until you enable it.'}
+            </p>
+          </div>
+        ),
+        footer: ({ close }) => (
+          <div className="dialog-actions">
+            <Button onClick={() => close(false)}>Cancel</Button>
+            <Button className="dialog-primary" onClick={() => close(true)}>
+              {replaces ? 'Replace addon' : 'Install'}
+            </Button>
+          </div>
+        ),
+      }).result
+      if (!accepted) return
+      const [result] = await install([candidate.key])
+      if (result?.status !== 'installed')
+        throw new Error(result?.error ?? 'Could not install the addon.')
+      return
+    }
     await dialogs.open({
       title: 'Install addons',
       size: 'wide',

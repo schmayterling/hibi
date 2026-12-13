@@ -135,7 +135,7 @@ test('unsigned installs require opt-in; signed installs record trust and tamperi
   await select(app, unsigned)
   await assert.rejects(
     page.evaluate(() => window.hibi.installAddon()),
-    /Allow unsigned addons.*Settings.*Addon Manager.*Security/s,
+    /Allow unsigned addons.*Settings.*Addon Security/s,
   )
   assert.deepEqual(
     await page.evaluate(() => window.hibi.getInstalledAddons()),

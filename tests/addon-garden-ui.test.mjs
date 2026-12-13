@@ -31,6 +31,10 @@ const entries = [
   entry('garden-update', 'Garden update'),
   entry('vim', 'Vim'),
   entry('garden-later', 'Later addon'),
+  // The catalog itself must overflow the tall window before filtering.
+  ...Array.from({ length: 10 }, (_, index) =>
+    entry(`garden-extra-${index}`, `Extra addon ${index}`),
+  ),
 ]
 
 test('hibi garden tab, installs, and addon links', {
@@ -73,11 +77,42 @@ test('hibi garden tab, installs, and addon links', {
         }
       })
       replace('addons:directory-install', async (_event, id, openSettings) => {
+        if (id === 'garden-hello') {
+          return {
+            id: 'review-session',
+            source: 'third-party',
+            host: 'github.com',
+            providers: [],
+            candidates: [
+              {
+                key: 'verified-package',
+                folder: 'hello',
+                manifest: entries.find((item) => item.id === id),
+                trust: { status: 'signed' },
+                status: 'installable',
+                reasons: [],
+              },
+            ],
+          }
+        }
         globalThis.installs.push([id, openSettings])
         // Hold each install briefly so a queued link must wait for it.
         await new Promise((done) => setTimeout(done, 300))
         return null
       })
+      replace(
+        'addons:install-selection',
+        (_event, session, keys, openSettings) => {
+          if (
+            session !== 'review-session' ||
+            keys.length !== 1 ||
+            keys[0] !== 'verified-package'
+          )
+            throw new Error('Incorrect review selection')
+          globalThis.installs.push(['garden-hello', openSettings])
+          return [{ key: keys[0], status: 'installed' }]
+        },
+      )
       replace('addons:garden-requests', () => globalThis.pendingLinks.splice(0))
       // After an install, the renderer re-reads installed packages from main.
       const installed = (id, name, version) => ({
@@ -153,6 +188,10 @@ test('hibi garden tab, installs, and addon links', {
       assert.equal(await later.count(), 0)
       await addons.getByRole('button', { name: /^refresh$/i }).click()
       await later.waitFor()
+      assert.equal(
+        await addons.getByText(/Addons in Hibi garden are made/).count(),
+        0,
+      )
       assert.deepEqual(await app.evaluate(() => globalThis.directoryCalls), [
         false,
         true,
@@ -331,6 +370,19 @@ test('hibi garden tab, installs, and addon links', {
     await row('garden-hello')
       .getByRole('button', { name: 'Install Garden hello' })
       .click()
+    const review = page.getByRole('dialog', {
+      name: 'Install Garden hello 2.0.0?',
+      exact: true,
+    })
+    await review.waitFor()
+    const details = await review.innerText()
+    assert.match(details, /Signed by Hibi/)
+    assert.match(details, /By Garden author/)
+    assert.match(details, /Downloaded from github.com/)
+    assert.match(details, /read or edit documents/)
+    assert.match(details, /stay disabled/)
+    assert.deepEqual(await app.evaluate(() => globalThis.installs), [])
+    await review.getByRole('button', { name: 'Install', exact: true }).click()
     // The finished install re-reads installed packages, which updates every row.
     await row('garden-hello').getByText('Installed', { exact: true }).waitFor()
     await row('garden-update')
@@ -419,7 +471,11 @@ test('hibi garden tab, installs, and addon links', {
     'security toggles save through the real main process',
     async () => {
       // Other tests stub these handlers; this one keeps main's own validation.
-      const allow = addons.getByRole('checkbox', {
+      await page
+        .getByRole('tab', { name: 'Addon Security', exact: true })
+        .click()
+      const security = page.locator('#settings-addon-security')
+      const allow = security.getByRole('checkbox', {
         name: 'Allow unsigned addons',
       })
       await allow.click()
@@ -427,18 +483,18 @@ test('hibi garden tab, installs, and addon links', {
         .getByRole('dialog', { name: /^allow unsigned addons$/i })
         .getByRole('button', { name: /^allow unsigned addons$/i })
         .click()
-      await addons.locator('#allow-unsigned-addons:checked:enabled').waitFor()
-      await addons
+      await security.locator('#allow-unsigned-addons:checked:enabled').waitFor()
+      await security
         .getByRole('checkbox', { name: 'Check for revoked addons' })
         .click()
-      await addons
+      await security
         .locator('#check-revoked-addons:not(:checked):enabled')
         .waitFor()
       assert.deepEqual(
         await page.evaluate(() => window.hibi.getAddonTrustSettings()),
         { allowUnsigned: true, checkRevocations: false },
       )
-      assert.equal(await addons.getByRole('alert').count(), 0)
+      assert.equal(await security.getByRole('alert').count(), 0)
     },
   )
 

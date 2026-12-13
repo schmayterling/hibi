@@ -1,5 +1,13 @@
 import { lstat, mkdir, open, realpath, unlink } from 'node:fs/promises'
-import { basename, dirname, extname, isAbsolute, join } from 'node:path'
+import {
+  basename,
+  dirname,
+  extname,
+  isAbsolute,
+  join,
+  relative,
+  sep,
+} from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { type BrowserWindow, dialog } from 'electron'
 import type { AttachmentResult, DocumentMedia } from '../shared/media'
@@ -14,6 +22,7 @@ import { isDocumentName } from './document-types'
 import { runFileDialog } from './file-operation-dialog'
 import { imageMime, isLocalMediaPath, resolveDocumentMediaPath } from './images'
 import { loadWorkspace, workspaceRoot } from './workspace'
+import { obsidianAttachmentDirectory } from './workspace-obsidian'
 
 const extensions = [
   'png',
@@ -72,15 +81,38 @@ function pastedImage(value: unknown) {
     throw new Error('Paste a PNG, JPEG, GIF, WebP, AVIF, or SVG image.')
   if (bytes.length > PASTED_IMAGE_LIMIT)
     throw new Error('Paste an image no larger than 64 MiB.')
+  let stem = 'pasted-image'
+  if ('name' in value) {
+    const { name } = value
+    if (
+      typeof name !== 'string' ||
+      !name ||
+      name.length > 255 ||
+      /[\\/\0\r\n]/.test(name) ||
+      name === '.' ||
+      name === '..' ||
+      bytes.length > 16 * 1024 * 1024
+    )
+      throw new Error('Paste an image smaller than 16 MiB.')
+    stem = assetStem(name)
+  }
   const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length)
   const mime = imageMime(data.subarray(0, 4096))
   if (!mime)
     throw new Error('Paste a PNG, JPEG, GIF, WebP, AVIF, or SVG image.')
-  return { data, mime }
+  return { data, mime, stem }
 }
 
 const attachmentSource = (value: unknown) =>
   typeof value === 'string' ? filePath(value) : pastedImage(value)
+
+function assetStem(path: string) {
+  return (
+    basename(path, extname(path))
+      .replace(/[<>:"/\\|?*\p{Cc}]/gu, '-')
+      .slice(0, 80) || 'attachment'
+  )
+}
 
 function assetSuffix(mime: string) {
   if (mime === 'image/svg+xml') return '.svg'
@@ -151,7 +183,10 @@ export async function attachMedia(
   if (revision !== getDocument().revision)
     throw new Error('The document changed. Try attaching the file again.')
   const note = getDocumentPath()!
-  const directory = join(dirname(note), 'assets')
+  const root = workspaceRoot()
+  const directory =
+    (root && (await obsidianAttachmentDirectory(root, note))) ||
+    join(dirname(note), 'assets')
   await mkdir(directory, { recursive: true })
   if (
     (await lstat(directory)).isSymbolicLink() ||
@@ -160,6 +195,21 @@ export async function attachMedia(
     throw new Error(
       'The assets folder must be beside this document and cannot be a symbolic link.',
     )
+  const attachment = async (name: string, alt: string) => {
+    const link =
+      root &&
+      (await (
+        await import('./workspace-obsidian-links')
+      ).createdObsidianLink(root, note, join(directory, name), alt, true))
+    return {
+      url: relative(dirname(note), join(directory, name))
+        .split(sep)
+        .map(encodeURIComponent)
+        .join('/'),
+      alt,
+      ...(link ? { markdown: link.markdown } : {}),
+    }
+  }
   const created: string[] = []
   try {
     const attachments = []
@@ -167,7 +217,7 @@ export async function attachMedia(
       if (typeof source !== 'string') {
         const { name, target } = await createAsset(
           directory,
-          'pasted-image',
+          source.stem,
           assetSuffix(source.mime),
         )
         created.push(join(directory, name))
@@ -176,19 +226,13 @@ export async function attachMedia(
         } finally {
           await target.close()
         }
-        attachments.push({
-          url: `assets/${encodeURIComponent(name)}`,
-          alt: 'pasted-image',
-        })
+        attachments.push(await attachment(name, source.stem))
         continue
       }
       const path = source
       const { file, stat, mime } = await openAttachmentMedia(path)
       try {
-        const stem =
-          basename(path, extname(path))
-            .replace(/[<>:"/\\|?*\p{Cc}]/gu, '-')
-            .slice(0, 80) || 'attachment'
+        const stem = assetStem(path)
         const { name, target } = await createAsset(
           directory,
           stem,
@@ -206,10 +250,8 @@ export async function attachMedia(
         } finally {
           await target.close()
         }
-        attachments.push({
-          url: `assets/${encodeURIComponent(name)}`,
-          alt: basename(path, extname(path)),
-        })
+        const alt = basename(path, extname(path))
+        attachments.push(await attachment(name, alt))
       } finally {
         await file.close()
       }

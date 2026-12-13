@@ -1,4 +1,4 @@
-import { FileText, Search, TriangleAlert } from 'lucide-react'
+import { FileText, TriangleAlert } from 'lucide-react'
 import {
   lazy,
   type ReactNode,
@@ -26,10 +26,18 @@ import {
 import { useDialogs } from '../../ui/DialogProvider'
 import { SettingsFilter } from '../../ui/SettingsFilter'
 import { useToasts } from '../../ui/Sonner'
-import { AddonGarden, useAddonDirectory } from './AddonGarden'
+import { AddonGarden, NoMatchingAddons, useAddonDirectory } from './AddonGarden'
 import { addonRegistry } from './addon-registry'
 
 const AddonReadme = lazy(() => import('./AddonReadme'))
+const ObsidianCommunity = lazy(
+  () => import('../../addons/obsidian/CommunityBrowser'),
+)
+const ObsidianInstalled = lazy(() =>
+  import('../../addons/obsidian/CommunityBrowser').then((module) => ({
+    default: module.InstalledObsidian,
+  })),
+)
 
 export function useAddonReadme() {
   const dialogs = useDialogs()
@@ -134,7 +142,7 @@ function matches(
 }
 
 const categories = ['Features', 'Formats', 'Themes', 'Importers'] as const
-type Category = (typeof categories)[number]
+type Category = (typeof categories)[number] | 'Obsidian'
 
 function addonCategory(
   manifest: Pick<AddonManifest, 'kind' | 'fileExtensions' | 'importer'>,
@@ -158,6 +166,7 @@ export function AddonSettings({
   remove,
   request,
   onRequestDone,
+  openSettings,
 }: {
   addons: readonly Addon[]
   states: readonly AddonState[]
@@ -168,11 +177,13 @@ export function AddonSettings({
   remove: (id: string) => Promise<void>
   request?: AddonRequest | null | undefined
   onRequestDone?: ((key: number) => void) | undefined
+  openSettings?: (id: string) => void
 }) {
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<Category | null>(null)
   const [tab, setTab] = useState<AddonSource>('installed')
   const [busy, setBusy] = useState(false)
+  const [obsidianCount, setObsidianCount] = useState(0)
   // Hibi garden may have an API 3 version of an outdated install.
   const { directory, retry } = useAddonDirectory(
     tab === 'garden' || outdated.length > 0,
@@ -223,16 +234,21 @@ export function AddonSettings({
       }) || a.manifest.id.localeCompare(b.manifest.id),
   )
   const garden = tab === 'garden'
-  const present = categories.filter((option) =>
+  const present: Category[] = categories.filter((option) =>
     garden
       ? directory.entries.some((entry) => addonCategory(entry) === option)
       : addons.some(({ manifest }) => addonCategory(manifest) === option) ||
         outdated.some((addon) => addonCategory(addon) === option),
   )
+  if (!garden) present.push('Obsidian')
   // Removing the last addon in a category falls back to the full list.
   const active = category && present.includes(category) ? category : null
   const shown = (manifest: AddonManifest) =>
-    (!active || addonCategory(manifest) === active) && matches(manifest, query)
+    (!active ||
+      (active === 'Obsidian'
+        ? manifest.id.startsWith('obsidian')
+        : addonCategory(manifest) === active)) &&
+    matches(manifest, query)
   const shownEntry = (entry: AddonDirectoryEntry) =>
     (!active || addonCategory(entry) === active) &&
     matches(entry, query, 'third-party')
@@ -339,18 +355,20 @@ export function AddonSettings({
           </Button>
         </ControlRow>
       </div>
-      <SettingsFilter
-        id="addon-filter"
-        label="Filter addons"
-        placeholder="Filter addons…"
-        value={query}
-        onChange={setQuery}
-        disabled={busy}
-        resetDisabled={!changed}
-        // Reset all restores which installed addons are enabled, so the garden has nothing to reset.
-        {...(!garden && { onReset: resetEnabled })}
-      />
-      {present.length > 1 && (
+      {tab !== 'community' && (
+        <SettingsFilter
+          id="addon-filter"
+          label="Filter addons"
+          placeholder="Filter addons…"
+          value={query}
+          onChange={setQuery}
+          disabled={busy}
+          resetDisabled={!changed}
+          // Reset all restores which installed addons are enabled, so the garden has nothing to reset.
+          {...(!garden && { onReset: resetEnabled })}
+        />
+      )}
+      {tab !== 'community' && present.length > 1 && (
         <ControlRow
           className="addon-categories"
           role="group"
@@ -373,13 +391,27 @@ export function AddonSettings({
         role="tabpanel"
         aria-labelledby={`addon-tab-${tab}`}
       >
-        {garden ? (
+        {tab === 'community' ? (
+          <Suspense
+            fallback={
+              <Panel>
+                <PanelMessage
+                  icon={<FileText size={28} />}
+                  title="Loading Obsidian community…"
+                  loading
+                />
+              </Panel>
+            }
+          >
+            <ObsidianCommunity
+              pluginsEnabled={enabled('obsidian')}
+              themesEnabled={enabled('obsidian-themes')}
+              enable={(id) => setEnabled(id, true)}
+            />
+          </Suspense>
+        ) : garden ? (
           <>
             <div className="addon-garden-bar">
-              <p>
-                Addons in Hibi garden are made by their authors. Hibi checks
-                each package and asks before installing it.
-              </p>
               <ControlRow>
                 <Button
                   disabled={busy || directory.status === 'loading'}
@@ -457,6 +489,8 @@ export function AddonSettings({
               const providers = blockedBy.map((id) => manifests.get(id))
               const retry = blockedBy.every(enabled)
               const revoked = addonRegistry.revoked(manifest.id)
+              const paused =
+                enabled(manifest.id) && addonRegistry.paused(manifest.id)
               return (
                 <SettingRow
                   key={manifest.id}
@@ -473,6 +507,12 @@ export function AddonSettings({
                     <>
                       {manifest.description}
                       <AddonMetadata manifest={manifest} />
+                      {paused && (
+                        <span className="addon-metadata">
+                          Paused while full computer access is on. Turn off full
+                          access to use this addon, or disable it.
+                        </span>
+                      )}
                       {blockedBy.map((id, index) => {
                         const dependency = providers[index]
                         return (
@@ -492,6 +532,21 @@ export function AddonSettings({
                   }
                 >
                   <div className="addon-actions">
+                    {paused && (
+                      <Button
+                        disabled={busy}
+                        onClick={() =>
+                          void run(async () => {
+                            const { revokeFullAccess } = await import(
+                              '../../addons/obsidian/desktop-client'
+                            )
+                            await revokeFullAccess()
+                          })
+                        }
+                      >
+                        Turn off full computer access
+                      </Button>
+                    )}
                     {!revoked &&
                       blockedBy.length > 0 &&
                       providers.every(Boolean) && (
@@ -545,21 +600,33 @@ export function AddonSettings({
             })}
           </div>
         )}
-        {!matching.length && (!garden || directory.entries.length > 0) && (
-          <Panel>
-            <PanelMessage
-              icon={<Search size={32} strokeWidth={1.5} />}
-              title="No matching addons"
+        {tab === 'installed' && (
+          <Suspense fallback={null}>
+            <ObsidianInstalled
+              pluginsEnabled={enabled('obsidian')}
+              themesEnabled={enabled('obsidian-themes')}
+              enable={(id) => setEnabled(id, true)}
+              query={query}
+              category={active}
+              onCount={setObsidianCount}
+              openSettings={openSettings}
             />
-          </Panel>
+          </Suspense>
         )}
+        {!matching.length &&
+          ((garden && directory.entries.length > 0) ||
+            (tab === 'installed' && !obsidianCount)) && <NoMatchingAddons />}
       </div>
-      <AddonSecuritySettings />
     </>
   )
 }
 
-type AddonSource = 'installed' | 'garden'
+const sources = [
+  ['installed', 'Installed'],
+  ['garden', 'Hibi garden'],
+  ['community', 'Obsidian community'],
+] as const
+type AddonSource = (typeof sources)[number][0]
 
 function AddonSourceTabs({
   tab,
@@ -570,12 +637,7 @@ function AddonSourceTabs({
 }) {
   return (
     <div className="addon-tabs" role="tablist" aria-label="Addon sources">
-      {(
-        [
-          ['installed', 'Installed'],
-          ['garden', 'Hibi garden'],
-        ] as const
-      ).map(([value, label]) => (
+      {sources.map(([value, label], index) => (
         <Button
           key={value}
           id={`addon-tab-${value}`}
@@ -589,13 +651,12 @@ function AddonSourceTabs({
             if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key))
               return
             event.preventDefault()
-            const next = value === 'installed' ? 'garden' : 'installed'
-            const target =
-              event.key === 'Home'
-                ? 'installed'
-                : event.key === 'End'
-                  ? 'garden'
-                  : next
+            const step = event.key === 'ArrowLeft' ? -1 : 1
+            let position = (index + step + sources.length) % sources.length
+            if (event.key === 'Home') position = 0
+            if (event.key === 'End') position = sources.length - 1
+            const target = sources[position]?.[0]
+            if (!target) return
             onChange(target)
             document.getElementById(`addon-tab-${target}`)?.focus()
           }}
@@ -607,7 +668,7 @@ function AddonSourceTabs({
   )
 }
 
-function AddonSecuritySettings() {
+export function AddonSecuritySettings() {
   const dialogs = useDialogs()
   const [settings, setSettings] = useState<AddonTrustSettings | null>(null)
   const [saving, setSaving] = useState(false)
@@ -657,7 +718,7 @@ function AddonSecuritySettings() {
   }
   return (
     <>
-      <h2>Security</h2>
+      <h1>Addon Security</h1>
       <div className="settings-group">
         <SettingRow
           id="allow-unsigned-addons"

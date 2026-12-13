@@ -130,10 +130,18 @@ test('addon trust settings, install review marks, and revoked rows', {
   await clickMenu(app, 'Settings')
   await page.getByRole('tab', { name: /^addon manager$/i }).click()
   const addons = page.locator('#settings-addons')
-  const unsigned = addons.getByRole('checkbox', {
+  assert.equal(
+    await addons
+      .locator('#allow-unsigned-addons, #check-revoked-addons')
+      .count(),
+    0,
+  )
+  await page.getByRole('tab', { name: 'Addon Security', exact: true }).click()
+  const security = page.locator('#settings-addon-security')
+  const unsigned = security.getByRole('checkbox', {
     name: 'Allow unsigned addons',
   })
-  const revocations = addons.getByRole('checkbox', {
+  const revocations = security.getByRole('checkbox', {
     name: 'Check for revoked addons',
   })
   const confirm = page.getByRole('dialog', { name: /^allow unsigned addons$/i })
@@ -141,11 +149,11 @@ test('addon trust settings, install review marks, and revoked rows', {
   await t.test(
     'security toggles confirm before allowing unsigned addons',
     async () => {
-      await addons.locator('#allow-unsigned-addons:enabled').waitFor()
+      await security.locator('#allow-unsigned-addons:enabled').waitFor()
       assert.equal(await unsigned.isChecked(), false)
       assert.equal(await revocations.isChecked(), true)
       assert.match(
-        await addons.locator('#check-revoked-addons-description').innerText(),
+        await security.locator('#check-revoked-addons-description').innerText(),
         /sends no information about your addons/,
       )
       await unsigned.click()
@@ -161,9 +169,9 @@ test('addon trust settings, install review marks, and revoked rows', {
       await confirm
         .getByRole('button', { name: /^allow unsigned addons$/i })
         .click()
-      await addons.locator('#allow-unsigned-addons:checked:enabled').waitFor()
+      await security.locator('#allow-unsigned-addons:checked:enabled').waitFor()
       await revocations.click()
-      await addons
+      await security
         .locator('#check-revoked-addons:not(:checked):enabled')
         .waitFor()
       assert.deepEqual(await app.evaluate(() => globalThis.trustChanges), [
@@ -175,7 +183,7 @@ test('addon trust settings, install review marks, and revoked rows', {
         globalThis.failTrustSave = true
       })
       await revocations.click()
-      await addons
+      await security
         .getByRole('alert')
         .filter({ hasText: 'Could not save addon security settings.' })
         .waitFor()
@@ -184,6 +192,7 @@ test('addon trust settings, install review marks, and revoked rows', {
     },
   )
 
+  await page.getByRole('tab', { name: /^addon manager$/i }).click()
   const dialog = page.getByRole('dialog', { name: /^install addons$/i })
   const row = (name) =>
     dialog.locator('li').filter({

@@ -138,7 +138,7 @@ export function addonTrustError(
   if (trust.status === 'invalid') return new Error(trust.reason)
   if (trust.status === 'unsigned' && !settings.allowUnsigned)
     return new Error(
-      'Turn on "Allow unsigned addons" in Settings → Addon Manager → Security to install this package.',
+      'Turn on "Allow unsigned addons" in Settings → Addon Security to install this package.',
     )
   return undefined
 }

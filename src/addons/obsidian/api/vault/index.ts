@@ -85,6 +85,14 @@ export function sourceChange(before: string, after: string): SourceEdit[] {
   ]
 }
 
+export class FileSystemAdapter {
+  constructor() {
+    throw new Error(
+      'Native filesystem access is unavailable through the vault adapter.',
+    )
+  }
+}
+
 export class Vault extends Events {
   readonly #hibi: AddonContext
   readonly #files = new Map<string, TAbstractFile>()
@@ -147,6 +155,12 @@ export class Vault extends Events {
   }
   get settings() {
     return this.#info?.settings ?? null
+  }
+  getConfig(key: string) {
+    if (key === 'defaultViewMode') return 'source'
+    const settings = this.settings
+    if (!settings || !Object.hasOwn(settings, key)) return undefined
+    return settings[key as keyof typeof settings]
   }
   get target() {
     return this.#target
@@ -576,6 +590,9 @@ registerObsidianApi({
   id: 'vault',
   async create(context) {
     const vault = await Vault.create(context)
-    return { app: { vault }, exports: { Vault, TAbstractFile, TFile, TFolder } }
+    return {
+      app: { vault },
+      exports: { FileSystemAdapter, Vault, TAbstractFile, TFile, TFolder },
+    }
   },
 })

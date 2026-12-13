@@ -705,3 +705,16 @@ test('Vault.recurseChildren visits only descendants, including nested folders', 
   api.Vault.recurseChildren(root, (item) => seen.push(item.path))
   assert.deepEqual(seen, ['daily', 'daily/2026-12-13.md'])
 })
+
+test('the vault adapter cannot expose a native filesystem path', async (t) => {
+  const { vault } = await environment(t)
+  assert.equal(vault.adapter instanceof api.FileSystemAdapter, false)
+  assert.throws(() => new api.FileSystemAdapter(), /unavailable/)
+})
+
+test('getConfig exposes only supported vault preferences', async (t) => {
+  const { vault } = await environment(t)
+  assert.equal(vault.getConfig('newFileLocation'), 'root')
+  assert.equal(vault.getConfig('defaultViewMode'), 'source')
+  assert.equal(vault.getConfig('constructor'), undefined)
+})

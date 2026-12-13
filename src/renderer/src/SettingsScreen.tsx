@@ -41,6 +41,7 @@ import {
   AddonSettings,
   useAddonReadme,
 } from './AddonSettings'
+import { AppIconSettings } from './AppIconSettings'
 import { AutosaveSettings } from './AutosaveSettings'
 import { addonRegistry } from './addon-registry'
 import { addons } from './addons'
@@ -623,6 +624,7 @@ export function SettingsScreen({
                   }
                 />
               </SettingRow>
+              <ReopenPlaceSetting />
               <SettingRow id="editor-padding" label="Content padding">
                 <div className="setting-controls">
                   <div className="padding-control">
@@ -706,6 +708,7 @@ export function SettingsScreen({
                 </Suspense>
               </PluginSettingsBoundary>
             ))}
+            <AppIconSettings platform={info?.platform ?? 'darwin'} />
             <h2>Cursor</h2>
             <div className="settings-group">
               {(
@@ -994,5 +997,25 @@ export function SettingsScreen({
         </div>
       </main>
     </SettingsDiscovery>
+  )
+}
+
+function ReopenPlaceSetting() {
+  const [reopenPlace, setReopenPlace] = useEditorPreference(
+    editorPreferences.reopenPlace,
+  )
+  return (
+    <SettingRow
+      id="reopen-place"
+      label="Reopen notes where you left off"
+      description="Open a saved note at the line you were reading, with the caret where you left it. Turn off to open notes at the top."
+    >
+      <Toggle
+        id="reopen-place"
+        aria-describedby="reopen-place-description"
+        checked={reopenPlace}
+        onChange={(event) => setReopenPlace(event.target.checked)}
+      />
+    </SettingRow>
   )
 }

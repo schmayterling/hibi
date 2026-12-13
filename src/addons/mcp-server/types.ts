@@ -69,7 +69,7 @@ export function planEdits(
         throw new Error(`oldText was not found: ${oldText.slice(0, 80)}`)
       if (text.indexOf(oldText, from + 1) >= 0)
         throw new Error(
-          `oldText matches more than once; include more surrounding text: ${oldText.slice(0, 80)}`,
+          `oldText matches more than once. Include more surrounding text: ${oldText.slice(0, 80)}`,
         )
       return {
         from,

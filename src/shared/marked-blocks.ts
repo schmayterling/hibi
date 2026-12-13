@@ -7,10 +7,19 @@ import {
   type Tokens,
 } from 'marked'
 import { blockStartLines, lazyItemEnd } from '../addons/_shared/block-start.ts'
+import {
+  type BlockLines,
+  blockLine,
+  blockOrigin,
+  blockRow,
+  relativeLines,
+  sourceLines,
+} from './marked-block-lines.ts'
 import { withFenceRules } from './marked-fences.ts'
 import {
   extendQuote,
   isLeafBlock,
+  lazyContinuation,
   leafListEnd,
   quoteReader,
   withLeafBlocks,
@@ -23,6 +32,11 @@ const paragraphRules = new WeakMap<RegExp, RegExp>()
 const quoteRules = new WeakMap<RegExp, RegExp | null>()
 // Tabs keep their physical columns when a list removes its content indent.
 const containerColumns = new WeakMap<Tokenizer, number>()
+// Lazy setext candidates, measured from the end of this item's unchanged text.
+const lazyUnderlines = new WeakMap<
+  Tokenizer,
+  { text: string; ends: Set<number> }
+>()
 
 // Candidate calls and source spans, including title interruption windows, and
 // the quote lines scanned for the native quote rule's extent.
@@ -42,8 +56,8 @@ function quoteInterrupt(tokenizer: Tokenizer) {
   const pattern = tokenizer.rules.block.blockquote
   let interrupt = quoteRules.get(pattern)
   if (interrupt === undefined) {
-    const start = '^( {0,3}> ?(([^\\n]+(?:\\n(?!'
-    const end = ')[^\\n]+)*)|[^\\n]*)(?:\\n|$))+'
+    const start = '^( {0,3}> ?(?:(?![ \\t]*(?:\\n|$))(([^\\n]+(?:\\n(?!'
+    const end = ')[^\\n]+)*))|[^\\n]*)(?:\\n|$))+'
     interrupt =
       pattern.source.startsWith(start) && pattern.source.endsWith(end)
         ? new RegExp(`^(?:${pattern.source.slice(start.length, -end.length)})`)
@@ -118,7 +132,7 @@ function quoteScan(
     blockScanCounters.quoteLines++
     if (blockquoteStart.test(line)) {
       const marker = line.indexOf('>')
-      lazy = marker + (line[marker + 1] === ' ' ? 2 : 1) < line.length
+      lazy = /[^ \t]/.test(line.slice(marker + 1))
     } else if (
       !lazy ||
       !line ||
@@ -188,6 +202,7 @@ type QuoteHandoff = {
   taken: number
   length?: number
   tabs?: boolean
+  physical?: { parent: BlockLines; row: (row: number) => number }
 }
 let quoteFeed: QuoteHandoff | undefined
 // A quote's raw text that its extensions re-read, and the source it was read
@@ -208,8 +223,159 @@ type SetextFrame = {
   candidates: Map<RegExp, RegExpExecArray | null>
   invalid?: number
 }
+// Only Marked's immediate merge sees this view; addons see actual tokens.
+// Inspecting a growing raw rope's last character would flatten its prefix.
+function rawMergeView(token: Token, newline: boolean) {
+  const prefix = newline ? '\n' : ''
+  return new Proxy(token, {
+    get(target, key) {
+      return key === 'raw' ? prefix : Reflect.get(target, key)
+    },
+    set(target, key, value) {
+      if (key !== 'raw') return Reflect.set(target, key, value)
+      target.raw += String(value).slice(prefix.length)
+      return true
+    },
+  })
+}
+
+function withTextMerges<T>(
+  tokenizer: Tokenizer,
+  source: string,
+  tokens: Token[],
+  read: () => T,
+): T {
+  const text = tokenizer.text,
+    at = tokens.at,
+    descriptor = Object.getOwnPropertyDescriptor(tokens, 'at'),
+    native = new WeakSet<Token>()
+  let merge = false,
+    newline = false
+  tokenizer.text = function (input) {
+    const token = text.call(this, input)
+    if (setextFrames.get(this)?.source !== source) return token
+    merge = !!token && token.raw === input.slice(0, token.raw.length)
+    newline = source.charCodeAt(source.length - input.length - 1) === 10
+    if (merge) native.add(token!)
+    return token
+  }
+  Object.defineProperty(tokens, 'at', {
+    configurable: true,
+    value: (index: number) => {
+      const token = at.call(tokens, index),
+        pending = merge
+      merge = false
+      return pending &&
+        index === -1 &&
+        token?.type === 'text' &&
+        native.has(token)
+        ? rawMergeView(token, newline)
+        : token
+    },
+  })
+  try {
+    return read()
+  } finally {
+    tokenizer.text = text
+    if (descriptor) Object.defineProperty(tokens, 'at', descriptor)
+    else Reflect.deleteProperty(tokens, 'at')
+  }
+}
+
 const setextFrames = new WeakMap<Tokenizer, SetextFrame>()
 const scanningQuotes = new WeakSet<Tokenizer>()
+const blockLinesOf = new WeakMap<Tokenizer, BlockLines>()
+/** Underlines kept verbatim by dedenting are lazy, so cannot form headings. */
+function lazySetextEnds(source: string, text: string, physical = 0) {
+  const ends = new Set<number>()
+  if (/\n {0,3}(?:=+|-+)[ \t]*(?:\n|$)/.test(text))
+    for (let at = 0, row = 0; at <= text.length; row++) {
+      const lf = text.indexOf('\n', at),
+        end = lf < 0 ? text.length : lf
+      const next = source.indexOf('\n', physical)
+      const line = text.slice(at, end)
+      const written = source.slice(physical, next < 0 ? undefined : next)
+      if (
+        row &&
+        /^ {0,3}(?:=+|-+)[ \t]*$/.test(line) &&
+        (line === written || (lf < 0 && line === written.trimEnd()))
+      )
+        ends.add(text.length - at)
+      if (lf < 0) break
+      at = lf + 1
+      physical = next < 0 ? source.length : next + 1
+    }
+  return ends
+}
+
+/** Parse a footnote with the physical columns of its actual container. */
+export function continuationTokens<T>(
+  lexer: Lexer,
+  physical: string,
+  text: string,
+  read: () => T,
+) {
+  const tokenizer = lexer.options.tokenizer!,
+    previous = lazyUnderlines.get(tokenizer),
+    previousLines = blockLinesOf.get(tokenizer)
+  let owner = { lines: sourceLines(physical), row: 0 }
+  if (
+    previousLines &&
+    previousLines.source === setextFrames.get(tokenizer)?.source
+  ) {
+    const quote = quoteFrames.get(tokenizer)
+    const at =
+      quote?.extension &&
+      quote.frame?.source === previousLines.source &&
+      quote.frame.scope === quote.scope
+        ? quote.frame.scanned
+        : previousLines.source.length - physical.length
+    if (at >= 0) {
+      const row = blockRow(previousLines, at)
+      const end = physical.indexOf('\n')
+      if (
+        blockLine(previousLines, row) ===
+        physical.slice(0, end < 0 ? undefined : end)
+      ) {
+        const original = blockOrigin(previousLines, row)
+        if (original.lines !== previousLines) owner = original
+      }
+    }
+  }
+  const ends = new Set<number>()
+  for (let at = 0, row = 0; at <= text.length; row++) {
+    const lf = text.indexOf('\n', at),
+      end = lf < 0 ? text.length : lf
+    if (
+      row &&
+      /^ {0,3}(?:=+|-+)[ \t]*$/.test(text.slice(at, end)) &&
+      /^ {0,3}(?:=+|-+)[ \t]*$/.test(
+        blockLine(owner.lines, owner.row + row) ?? '',
+      )
+    )
+      ends.add(text.length - at)
+    if (lf < 0) break
+    at = lf + 1
+  }
+  if (ends.size) lazyUnderlines.set(tokenizer, { text, ends })
+  else lazyUnderlines.delete(tokenizer)
+  // No parent: a nested definition's first line always loses this marker or
+  // its indent, and unindented definition lines end the body, so no origin
+  // lookup walks past these lines.
+  blockLinesOf.set(tokenizer, sourceLines(text))
+  const top = lexer.state.top
+  lexer.state.top = true
+  try {
+    return withQuoteScan(tokenizer, read)
+  } finally {
+    lexer.state.top = top
+    if (previousLines) blockLinesOf.set(tokenizer, previousLines)
+    else blockLinesOf.delete(tokenizer)
+    if (previous) lazyUnderlines.set(tokenizer, previous)
+    else lazyUnderlines.delete(tokenizer)
+  }
+}
+
 // Tokenizers whose quotes keep Marked's own tab handling.
 const untabbedQuotes = new WeakSet<Tokenizer>()
 // Each lexer makes a rules object: the long native quotes share one, so the
@@ -235,7 +401,9 @@ function rememberQuote(
 function quoteText(source: string, rules: Tokenizer['rules']) {
   return source
     .replace(rules.other.blockquoteSetextReplace, '\n    $1')
-    .replace(rules.other.blockquoteSetextReplace2, '')
+    .replace(rules.other.blockquoteSetextReplace2, (prefix: string) =>
+      prefix.endsWith('\t') ? ' '.repeat(3 - ((prefix.length - 1) % 4)) : '',
+    )
 }
 
 /**
@@ -277,14 +445,8 @@ export function readNativeQuote(source: string, lexer?: Lexer) {
       // physical source and remove one quote level without child text splices.
       if (quote) {
         if (quote.raw.length > source.length) quote.raw = source
-        // Native leaf-only alerts already have one source quote level.
-        if (
-          !/^ {0,3}>[ \t]*\[!/.test(quote.raw) ||
-          quote.tokens.some(
-            ({ type }) => type === 'blockquote' || type === 'list',
-          )
-        )
-          quote.text = quoteText(quote.raw, tokenizer.rules)
+        // Native marker expansion also consumes literal tabs in fenced code.
+        quote.text = quoteText(quote.raw, tokenizer.rules)
         if (lexer && nested.length) {
           if (!cache) {
             cache = new Map()
@@ -414,6 +576,21 @@ function readQuote(
   quoteFeed = undefined
   const scan = quoteScan(this, source, handoff?.lines)
   if (!scan) return
+  const parentLines = blockLinesOf.get(this)
+  const input =
+    quoteSource?.raw === source && quoteSource.lexer === this.lexer
+      ? quoteSource.source
+      : source
+  const physical = handoff?.physical
+    ? sourceLines(source, handoff.physical.parent, handoff.physical.row)
+    : parentLines
+      ? relativeLines(
+          source,
+          parentLines,
+          parentLines.source.length - input.length,
+        )
+      : sourceLines(source)
+  physical.read = scan.line
   let from = 0
   let front: string[] = []
   let frontAt = 0
@@ -609,28 +786,19 @@ function readQuote(
                 ? paragraphTail.newline
                 : undefined
           if (newline === undefined) return token
-          // Only Marked's immediate merge sees this view. Addons see the actual
-          // tokens. Appending to raw must not flatten its growing prefix to test
-          // its last character; all other fields and inline work stay native.
-          const prefix = newline ? '\n' : ''
-          return new Proxy(token, {
-            get(target, key) {
-              return key === 'raw' ? prefix : Reflect.get(target, key)
-            },
-            set(target, key, value) {
-              if (key !== 'raw') return Reflect.set(target, key, value)
-              target.raw += String(value).slice(prefix.length)
-              return true
-            },
-          })
+          return rawMergeView(token, newline)
         },
       })
       const before = { length: tokens.length, last: tokens.at(-1) }
       const top = this.lexer.state.top
+      const previousLines = blockLinesOf.get(this)
+      blockLinesOf.set(this, sourceLines(body, physical, chunkRow))
       this.lexer.state.top = true
       try {
         this.lexer.blockTokens(body, tokens, true)
       } finally {
+        if (previousLines) blockLinesOf.set(this, previousLines)
+        else blockLinesOf.delete(this)
         Object.assign(this, readers)
         if (descriptor) Object.defineProperty(tokens, 'at', descriptor)
         else Reflect.deleteProperty(tokens, 'at')
@@ -656,13 +824,26 @@ function readQuote(
       // A re-read can omit an already known definition from the token list.
       // Its preceding leaf is no longer the block at the continuation boundary.
       if (definitionEnd === body.length) continue
-      if (last && ['code', 'heading', 'hr', 'html'].includes(last.type)) break
+      if (
+        last &&
+        ['code', 'heading', 'hr', 'html', 'table'].includes(last.type)
+      )
+        break
       if (last?.type === 'blockquote') {
         // Marked re-reads the nested quote with every remaining line, one
         // quote level removed. Feed it those lines as it asks for them.
         const prefix = last.raw.split('\n')
+        const prefixRow = lastToken().row!,
+          followingRow = rows()
         const inner: QuoteHandoff = {
           taken: 0,
+          physical: {
+            parent: physical,
+            row: (index) =>
+              index < prefix.length
+                ? prefixRow + index
+                : followingRow + index - prefix.length,
+          },
           lines: (index) => {
             if (index < prefix.length) return `${prefix[index]}\n`
             const line = rawLineAt(index - prefix.length)
@@ -711,6 +892,9 @@ function readQuote(
         )
           used++
         for (; used > 0; used--) takeLine()
+        const next = lineAt()
+        if (next !== undefined && this.rules.other.blockquoteStart.test(next))
+          continue
         break
       }
       if (last?.type === 'list') {
@@ -727,7 +911,25 @@ function readQuote(
           }
           return line
         })
-        const list = this.list(input)!
+        const prefixRow = lastToken().row!,
+          followingRow = rows()
+        const prefixRows = followingRow - prefixRow
+        const previousLines = blockLinesOf.get(this)
+        blockLinesOf.set(
+          this,
+          sourceLines(input, physical, (row) =>
+            row < prefixRows
+              ? prefixRow + row
+              : followingRow + row - prefixRows,
+          ),
+        )
+        let list: Tokens.List
+        try {
+          list = this.list(input)!
+        } finally {
+          if (previousLines) blockLinesOf.set(this, previousLines)
+          else blockLinesOf.delete(this)
+        }
         tokens[tokens.length - 1] = list
         let consumed = list.raw.length - last.raw.length - 1
         if (consumed < 0) {
@@ -925,10 +1127,14 @@ export const blockMarkdown: MarkedExtension = {
   },
 }
 
-/** Only container overrides, for addons used with a plain Marked instance. */
+/** Container parsing and setext boundaries for plain Marked addons. */
 export const blockContainers = {
   list: blockMarkdown.tokenizer!.list!,
   blockquote: blockMarkdown.tokenizer!.blockquote!,
+  lheading(this: Tokenizer, source: string) {
+    if (!lazyUnderlines.has(this)) return false as const
+    return BlockTokenizer.prototype.lheading.call(this, source)
+  },
 }
 
 // Let upstream construct tokens, including its version-specific newline behavior.
@@ -1041,7 +1247,7 @@ function quoteIndent(state: QuoteState, row: number, limit: number) {
         used += kept
       }
       column += width
-      if (used >= limit) {
+      if (used >= limit && column >= cut) {
         const end = raw.indexOf('>', at + 1)
         return prefix + raw.slice(at + 1, end < 0 ? undefined : end)
       }
@@ -1090,6 +1296,31 @@ function quoteTab(
   }
   return 4 - (column % 4)
 }
+/** Source units normalized for quote columns, a deterministic complexity check. */
+export const quoteColumnCounters = { units: 0 }
+
+/** A block's source inside a quote with its tabs at their physical columns. */
+export function quoteColumns(
+  tokenizer: Tokenizer,
+  source: string,
+  limit: number,
+  length = source.length,
+) {
+  const state = quoteFrames.get(tokenizer)
+  if (!state?.scope.native) return
+  quoteColumnCounters.units += length
+  // The row comes from the whole source; only its first `length` units move.
+  const region = source.slice(0, length)
+  const { text, offsets } = quoteInput(
+    tokenizer,
+    region,
+    quoteOrigin(state, source),
+    limit,
+  )
+  if (!offsets.length) return
+  return { text, raw: (end: number) => quoteRaw(region, end, offsets) }
+}
+
 function quoteRaw(
   source: string,
   length: number,
@@ -1363,18 +1594,89 @@ function installQuoteState(
   }
 }
 
+/** Queue entries passed over to find task text, a deterministic complexity check. */
+export const taskQueueCounters = { steps: 0 }
+
+// Marked's task pass, except that each item strips the marker from its own
+// queued text: Marked strips the last queued text that starts with a marker,
+// which can belong to a later item's quote. Items queue their text in order,
+// so one forward cursor from the list's first entry finds each one.
+function readTasks(
+  lexer: Lexer,
+  list: Tokens.List,
+  tasks: boolean[],
+  rules: Tokenizer['rules']['other'],
+  start: number,
+) {
+  const queue = lexer.inlineQueue
+  let cursor = start
+  list.items.forEach((item, index) => {
+    const first = item.tokens[0]
+    if (
+      !tasks[index] ||
+      (first?.type !== 'text' && first?.type !== 'paragraph')
+    )
+      return
+    item.task = true
+    item.text = item.text.replace(rules.listReplaceTask, '')
+    first.raw = first.raw.replace(rules.listReplaceTask, '')
+    first.text = first.text.replace(rules.listReplaceTask, '')
+    while (cursor < queue.length && queue[cursor]!.tokens !== first.tokens) {
+      taskQueueCounters.steps++
+      cursor++
+    }
+    const own = queue[cursor]
+    if (own) own.src = own.src.replace(rules.listReplaceTask, '')
+    const marker = rules.listTaskCheckbox.exec(item.raw)
+    if (!marker) return
+    const box: Tokens.Checkbox = {
+      type: 'checkbox',
+      raw: marker[0] + ' ',
+      checked: marker[0] !== '[ ]',
+    }
+    item.checked = box.checked
+    if (!list.loose) item.tokens.unshift(box)
+    else if ('tokens' in first && first.tokens) {
+      first.raw = box.raw + first.raw
+      first.text = box.raw + first.text
+      first.tokens.unshift(box)
+    } else
+      item.tokens.unshift({
+        type: 'paragraph',
+        raw: box.raw,
+        text: box.raw,
+        tokens: [box],
+      })
+  })
+}
+
 export class BlockTokenizer extends Tokenizer {
   override list(source: string, read = Tokenizer.prototype.list) {
-    return withLeafBlocks(this, () =>
-      BlockTokenizer.prototype.readList.call(this, source, read),
+    const lazy = lazyContinuation(this.lexer, source)
+    if (lazy) return lazy as unknown as Tokens.List
+    return withQuoteScan(this, () =>
+      withLeafBlocks(this, () =>
+        BlockTokenizer.prototype.readList.call(this, source, read),
+      ),
     )
   }
 
   private readList(
     source: string,
     read: typeof Tokenizer.prototype.list,
+    physical?: BlockLines,
   ): ReturnType<Tokenizer['list']> {
     if (!this.rules.block.list.test(source)) return read.call(this, source)
+    const enclosing = blockLinesOf.get(this)
+    const sourceView =
+      physical ??
+      (enclosing
+        ? relativeLines(
+            source,
+            enclosing,
+            enclosing.source.length - source.length,
+          )
+        : sourceLines(source))
     const state = quoteFrames.get(this)
     const parent = state?.scope
     const origin = state && quoteOrigin(state, source)
@@ -1382,22 +1684,46 @@ export class BlockTokenizer extends Tokenizer {
     const restart =
       state && parent?.kind === 'quote' && state.frame?.scope !== parent
     if (state && scope) state.scope = scope
-    const rows: number[] = []
+    const rows: number[] = [],
+      itemsAt: number[] = []
     let row = origin ?? 0,
       scanned = 0
     const rules = this.rules,
       columns: number[] = [],
       base = containerColumns.get(this) ?? 0
+    const pattern = rules.block.lheading
+    const nativeSetext =
+      !this.options.pedantic &&
+      (pattern === marked.Lexer.rules.block.normal.lheading ||
+        pattern === marked.Lexer.rules.block.gfm.lheading)
+    const lheading = nativeSetext
+      ? new RegExp(pattern.source, pattern.flags)
+      : pattern
+    // Marked adds four source spaces to lazy underlines. Keep the bytes and
+    // reject those heading candidates during item lexing instead.
+    if (nativeSetext) lheading.test = () => false
+    // Marked restarts its task marker search at the end of the inline queue
+    // for every task item. Record the answers and strip with one cursor below.
+    const isTask = rules.other.listIsTask,
+      tasks: boolean[] = []
+    const listIsTask = new RegExp(isTask.source, isTask.flags)
+    listIsTask.test = (text) => {
+      tasks.push(isTask.test(text))
+      return false
+    }
     this.rules = {
       ...rules,
+      block: { ...rules.block, lheading },
       other: {
         ...rules.other,
+        listIsTask,
         listItemRegex: (bullet) => {
           const rule = rules.other.listItemRegex(bullet),
             exec = rule.exec
           rule.exec = (text) => {
             const match = exec.call(rule, text)
             if (match) {
+              itemsAt.push(source.length - text.length)
               if (scope) {
                 const at = source.length - text.length
                 row += quoteLines(source, scanned, at)
@@ -1430,9 +1756,24 @@ export class BlockTokenizer extends Tokenizer {
         scope.next = rows[current]!
         scope.indent = parent!.indent + columns[current]! - base
       }
+      const previous = lazyUnderlines.get(this),
+        previousLines = blockLinesOf.get(this),
+        text = args[0],
+        ends = nativeSetext
+          ? lazySetextEnds(source, text, itemsAt[current]!)
+          : new Set<number>()
+      blockLinesOf.set(this, relativeLines(text, sourceView, itemsAt[current]!))
+      if (ends.size) lazyUnderlines.set(this, { text, ends })
+      else lazyUnderlines.delete(this)
       try {
-        return Reflect.apply(blockTokens, lexer, args)
+        const read = () => Reflect.apply(blockTokens, lexer, args)
+        args[1] ??= []
+        return withTextMerges(this, text, args[1], read)
       } finally {
+        if (previous) lazyUnderlines.set(this, previous)
+        else lazyUnderlines.delete(this)
+        if (previousLines) blockLinesOf.set(this, previousLines)
+        else blockLinesOf.delete(this)
         containerColumns.set(this, base)
         lexer.blockTokens = nested
       }
@@ -1463,7 +1804,10 @@ export class BlockTokenizer extends Tokenizer {
         this.rules = listRules
         lexer.blockTokens = nested
         const firstColumn = columns.length
+        const queued = lexer.inlineQueue.length
         const group = read.call(this, source.slice(from))
+        if (group) readTasks(lexer, group, tasks, rules.other, queued)
+        tasks.length = 0
         if (!group) break
         const bound = leafListEnd(
           group,
@@ -1518,7 +1862,8 @@ export class BlockTokenizer extends Tokenizer {
           last.text += '\n' + addition
           const next = scope?.next,
             indent = scope?.indent,
-            top = lexer.state.top
+            top = lexer.state.top,
+            previousLines = blockLinesOf.get(this)
           this.rules = rules
           lexer.blockTokens = blockTokens
           containerColumns.set(this, column)
@@ -1526,6 +1871,7 @@ export class BlockTokenizer extends Tokenizer {
             scope.next = rows.at(-1)! + quoteLines(source, itemFrom, tailAt)
             scope.indent = parent!.indent + width
           }
+          blockLinesOf.set(this, relativeLines(addition, sourceView, tailAt))
           lexer.state.top = false
           try {
             last.tokens.push(
@@ -1533,6 +1879,8 @@ export class BlockTokenizer extends Tokenizer {
             )
           } finally {
             lexer.state.top = top
+            if (previousLines) blockLinesOf.set(this, previousLines)
+            else blockLinesOf.delete(this)
             containerColumns.set(this, base)
             lexer.blockTokens = nested
             if (scope) {
@@ -1577,6 +1925,7 @@ export class BlockTokenizer extends Tokenizer {
         this,
         source.slice(0, cutoff),
         read,
+        sourceView,
       )
     }
     return token
@@ -1606,13 +1955,13 @@ export class BlockTokenizer extends Tokenizer {
       const indent =
         match &&
         this.rules.other.indentCodeCompensation.exec(match[0])?.[1]?.length
-      if (!match || !indent) return read.call(this, source)
+      if (!match) return read.call(this, source)
       // Expand only the columns consumed by the opening fence's indentation.
       const body = quoteInput(
         this,
         match[3] ?? '',
         quoteOrigin(state, source) + 1,
-        indent,
+        indent ?? 0,
         true,
       )
       const parts = Array.from(match) as [string, ...string[]]
@@ -1738,7 +2087,17 @@ export class BlockTokenizer extends Tokenizer {
     let candidate = frame?.candidates.get(pattern)
     if (candidate === undefined || (candidate && candidate.index < from)) {
       rule.candidate.lastIndex = from
-      candidate = rule.candidate.exec(frame?.source ?? source)
+      const scanned = frame?.source ?? source,
+        lazy = lazyUnderlines.get(this)
+      candidate = rule.candidate.exec(scanned)
+      if (lazy?.text === scanned)
+        while (
+          candidate?.[1] &&
+          lazy.ends.has(scanned.length - candidate.index - 1)
+        ) {
+          rule.candidate.lastIndex = candidate.index + 1
+          candidate = rule.candidate.exec(scanned)
+        }
       blockScanCounters.units += candidate
         ? candidate.index + candidate[0].length - from
         : source.length

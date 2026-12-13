@@ -1,7 +1,8 @@
 # ==============================================================================
-# Stage 1: Build Base with Node v26, Latest PNPM, System Deps & Non-Root User
+# Stage 1: Build Base with Node v26, System Deps & Non-Root User
 # ==============================================================================
-FROM node:26-bookworm AS build-base
+# Pinned by digest so a rebuild uses the same image; Dependabot proposes updates.
+FROM node:26-bookworm@sha256:a267362a914c45558402f13d3060af8fabefaee587799f2bb03f688108779f4d AS build-base
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV CI=true
@@ -28,9 +29,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     dbus-x11 \
     && rm -rf /var/lib/apt/lists/*
 
-# Install latest PNPM version
-RUN npm install -g --allow-scripts=pnpm pnpm@latest
-
 # Create dedicated non-root user 'hibi' and app directory
 RUN useradd -m -s /bin/bash hibi && \
     mkdir -p /app && \
@@ -39,23 +37,20 @@ RUN useradd -m -s /bin/bash hibi && \
 WORKDIR /app
 USER hibi
 
-ENV PNPM_HOME="/home/hibi/.local/share/pnpm"
-ENV PATH="$PNPM_HOME:$PATH"
-
 # Configure Git safe directory for non-root user
-RUN git config --global --add safe.directory '*'
+RUN git config --global --add safe.directory /app
 
 # ==============================================================================
 # Stage 2: Dependencies
 # ==============================================================================
 FROM build-base AS deps
 
-# Copy dependency manifests, workspace config, and postinstall patches
-COPY --chown=hibi:hibi package.json .npmrc pnpm-workspace.yaml* package-lock.json* ./
-COPY --chown=hibi:hibi scripts/patch-*.mjs ./scripts/
+# Copy the dependency manifests and postinstall patches
+COPY --chown=hibi:hibi package.json .npmrc package-lock.json ./
+COPY --chown=hibi:hibi scripts/patch-*.mjs scripts/resolve-own.mjs ./scripts/
 
-# Install dependencies using PNPM (hoist dependencies to match npm resolution expected by patches)
-RUN pnpm install
+# Install the exact versions and integrity hashes in package-lock.json
+RUN npm ci
 
 # ==============================================================================
 # Stage 3: Development Environment Target
@@ -65,7 +60,7 @@ FROM deps AS dev
 
 COPY --chown=hibi:hibi . .
 
-CMD ["pnpm", "run", "dev"]
+CMD ["npm", "run", "dev"]
 
 # ==============================================================================
 # Stage 4: Production Builder & Packager
@@ -75,10 +70,10 @@ FROM deps AS builder
 COPY --chown=hibi:hibi . .
 
 # Compile application (typecheck, fetch docs, electron-vite build, site export)
-RUN pnpm run build
+RUN npm run build
 
 # Package unpacked Linux binary into release/linux-unpacked
-RUN pnpm run package
+RUN npm run package
 
 # ==============================================================================
 # Stage 5: Pure Artifact Export (scratch)
@@ -89,9 +84,9 @@ COPY --from=builder /app/release/linux-unpacked/ /
 
 # ==============================================================================
 # Stage 6: Minimal Production Runtime
-# Drops Node.js, PNPM, devDependencies, and build toolchain
+# Drops Node.js, npm, devDependencies, and build toolchain
 # ==============================================================================
-FROM debian:bookworm-slim AS runner
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS runner
 
 ENV DEBIAN_FRONTEND=noninteractive
 

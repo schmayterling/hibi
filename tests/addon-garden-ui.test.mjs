@@ -134,6 +134,15 @@ test('hibi garden tab, installs, and addon links', {
       })
       await failure.waitFor()
       assert.match(await failure.innerText(), /Hibi is offline\./)
+      // A lone All filter has nothing to choose, and Reset all only restores installed addons.
+      assert.equal(
+        await addons.getByRole('group', { name: /addon categories/i }).count(),
+        0,
+      )
+      assert.equal(
+        await addons.getByRole('button', { name: /^reset all$/i }).count(),
+        0,
+      )
       await addons.getByRole('button', { name: /^try again$/i }).click()
       await addons.locator('[data-setting-id="garden-garden-hello"]').waitFor()
       assert.deepEqual(await app.evaluate(() => globalThis.directoryCalls), [
@@ -327,6 +336,8 @@ test('hibi garden tab, installs, and addon links', {
     await row('garden-update')
       .getByRole('button', { name: 'Replace Garden update' })
       .waitFor()
+    // The listing is v2.0.0, so 1.0.0 can only be the installed version it replaces.
+    assert.match(await row('garden-update').textContent(), /\b1\.0\.0\b/)
     const [[id, openSettings]] = await app.evaluate(() => globalThis.installs)
     assert.equal(id, 'garden-hello')
     assert.ok(Array.isArray(openSettings))

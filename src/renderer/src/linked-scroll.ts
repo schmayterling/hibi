@@ -1,4 +1,5 @@
 import { focusedEditor, mappedPositionAt } from './native-dom-selection'
+import { holdLinedUp } from './reading-position'
 import { editorPosition, sourcePosition, sourceView } from './source-view'
 
 /** Markdown caret alignment stays active even when linked scrolling is disabled. */
@@ -31,7 +32,7 @@ export function linkScroll(
   }
   let previousCaret = caret(initial)
   const sourcePane = second.closest('.source-pane')
-  function sourceTop(target: HTMLElement): number | null {
+  function sourceTop(target: HTMLElement) {
     const fromContent = leader.querySelector('.cm-content')
     const toContent = target.querySelector('.cm-content')
     const from = fromContent && sourceView(fromContent)
@@ -73,14 +74,22 @@ export function linkScroll(
     const y = destination
       ? (destination.top + destination.bottom) / 2
       : to.documentTop + block.top + to.defaultLineHeight / 2
-    return target.scrollTop + y - (point.top + point.bottom) / 2
+    return {
+      top: target.scrollTop + y - (point.top + point.bottom) / 2,
+      view: to,
+      at,
+      drawnTop: destination?.top ?? null,
+    }
   }
   const sync = () => {
     frame = 0
     const target = leader === first ? second : first
     let top: number | null
-    if (markdown) top = sourceTop(target)
-    else {
+    let aligned: ReturnType<typeof sourceTop> = null
+    if (markdown) {
+      aligned = sourceTop(target)
+      top = aligned?.top ?? null
+    } else {
       const range = leader.scrollHeight - leader.clientHeight
       const position = range > 0 ? leader.scrollTop / range : 0
       top =
@@ -92,9 +101,23 @@ export function linkScroll(
       0,
       Math.min(top, target.scrollHeight - target.clientHeight),
     )
-    if (Math.abs(target.scrollTop - clamped) < 1) return
+    const lined = Math.abs(target.scrollTop - clamped) < 1
+    // Through new heights the view keeps its own place still. Unlinked,
+    // nothing lines the panes up again after that, so the line lined up with
+    // the caret, or as near as the pane's end lets it come, is held as the
+    // place. A line just scrolled to is drawn, and can be held, a frame later.
+    const drawnTop = aligned?.drawnTop ?? null
+    if (lined) {
+      if (aligned && drawnTop !== null && !syncScrolling)
+        holdLinedUp(aligned.view, aligned.at, drawnTop)
+      return
+    }
+    if (refinements > 3) return
     target.scrollTop = clamped
-    if (markdown && refinements++ < 3) frame = requestAnimationFrame(sync)
+    // Unlinked, one more pass after the last refinement holds the line.
+    const another = refinements < 3 || !syncScrolling
+    refinements++
+    if (markdown && another) frame = requestAnimationFrame(sync)
   }
   const schedule = () => {
     cancelAnimationFrame(frame)

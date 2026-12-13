@@ -74,6 +74,8 @@ export type DocumentState = {
   contentVersion: number
   /** True only after this document has a real local save destination. */
   canAutosave: boolean
+  /** Set on the state that opens a file: where the note was left, if Hibi kept it. */
+  openingPlace?: import('./note-place').NotePlace | undefined
 }
 /** A tab the save prompt saved: its saved source version and new file identity. */
 export type DocumentSaved = Pick<
@@ -97,6 +99,8 @@ export type DocumentSaveReply = DocumentState | DocumentSaveReceipt
 export type AutosaveResult = {
   status: 'saved' | 'skipped' | 'conflict'
   document: DocumentSaveReply | null
+  /** A skipped recovery waits for a user edit or explicit save. */
+  message?: string
 }
 /** Held: a program had the file open. Autosave tries again; the text is kept. */
 export type AutosaveReply =
@@ -119,6 +123,13 @@ export type AppInfo = {
 }
 
 export type DesktopApi = {
+  getAppIcon: () => Promise<import('./app-icon').AppIconState>
+  setAppIcon: (
+    mode: import('./app-icon').AppIconMode,
+  ) => Promise<import('./app-icon').AppIconState>
+  /** Null when the file dialog is canceled. */
+  chooseAppIcon: () => Promise<import('./app-icon').AppIconState | null>
+  resetAppIcon: () => Promise<import('./app-icon').AppIconState>
   getHideWindowControls: () => Promise<boolean>
   setHideWindowControls: (hidden: boolean) => Promise<void>
   restartForWindowControls: () => Promise<void>
@@ -341,6 +352,11 @@ export type DesktopApi = {
   listVersions: () => Promise<import('./history').DocumentVersion[]>
   previewVersion: (id: string) => Promise<string>
   restoreVersion: (id: string) => Promise<DocumentState | null>
+  /** Keeps where a saved note's tab is, so the note opens there next time. */
+  rememberNotePlace: (
+    tabId: string,
+    place: import('./note-place').NotePlace,
+  ) => Promise<void>
   /** Keeps a named tab's undo history up to its last save, if that save is still its file's. */
   storeUndoHistory: (
     tabId: string,
@@ -353,6 +369,14 @@ export type DesktopApi = {
   ) => Promise<import('./undo-history').UndoHistory | null>
   /** Before tabs or the window close, sends the histories of saves not sent yet. */
   onUndoHistoryFlush: (callback: () => Promise<void>) => () => void
+  /** Synchronous first read, including migration from DOMStorage. */
+  getAutosavePreferences: (
+    legacy: string | null,
+  ) => import('./autosave-preferences').AutosavePreferences
+  /** Returns only after the setting is durably stored. */
+  setAutosavePreferences: (
+    next: import('./autosave-preferences').AutosavePreferences,
+  ) => void
   getKeepUndoHistory: () => Promise<boolean>
   setKeepUndoHistory: (keep: boolean) => Promise<void>
   clearUndoHistory: () => Promise<void>
@@ -607,6 +631,11 @@ export type DesktopApi = {
     action: import('./workspace').WorkspaceAction,
     includeEntries?: boolean,
   ) => Promise<import('./workspace').WorkspaceActionResult | null>
+  /** Shows a workspace file or folder in the system file manager; main resolves the path. */
+  revealWorkspaceEntry: (
+    path: string,
+    target: import('./foundation-contracts').WorkspaceTarget,
+  ) => Promise<void>
   openWorkspace: (includeEntries?: boolean) => Promise<WorkspaceState | null>
   refreshWorkspace: (includeEntries?: boolean) => Promise<WorkspaceState | null>
   /** `target` rejects the request if another workspace session replaced it. */

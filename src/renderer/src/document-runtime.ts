@@ -555,6 +555,9 @@ export class DocumentRuntime {
           },
         )
         this.#sessions.set(document.tabId, session)
+        const opening =
+          'openingPlace' in document ? document.openingPlace : undefined
+        if (opening) session.openingPlace = opening
         const target = Object.freeze({
           documentId: crypto.randomUUID() as DocumentId,
           documentGeneration: ++this.#generation,

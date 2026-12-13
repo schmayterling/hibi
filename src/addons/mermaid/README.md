@@ -7,7 +7,7 @@ flowchart LR
   Idea --> Draft --> Publish
 ```
 
-Open a `.mmd` or `.mermaid` file to work on a diagram by itself. Use side-by-side view to see your diagram as you write, then choose **Export HTML** to save it.
+Open a `.mmd` or `.mermaid` file to work on a diagram by itself. Use side-by-side view to see your diagram as you write, then choose **Export HTML** to save it. To read a large diagram, use **Zoom in** and **Zoom out** above the preview, or hold Ctrl (⌘ on a Mac) and scroll over the diagram. It zooms up to eight times its fitted size and scrolls when it no longer fits. **Fit to pane** returns it to its fitted size.
 
 Diagrams fit the width of the editor pane, and wide flowcharts can switch to a vertical layout in narrow panes. In long notes, the diagrams on screen draw first and the rest fill in while Hibi is idle. Open **Settings → Mermaid** to set the maximum diagram height. Taller diagrams scale down to fit the editor pane and exported HTML.
 

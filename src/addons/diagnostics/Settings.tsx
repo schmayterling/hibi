@@ -168,7 +168,7 @@ export function Settings() {
       </MetricsTable>
       <h2>Measured activity</h2>
       <p className="ui-description">
-        Slowest callbacks first. Async time includes waiting; it does not
+        Slowest callbacks first. Async time includes waiting, so it does not
         measure blocked UI time.
       </p>
       {data.activity.length ? (
@@ -218,8 +218,8 @@ export function Settings() {
       )}
       <h2>Recent stalls</h2>
       <p className="ui-description">
-        Matching callbacks overlapped the stall; this does not prove they caused
-        it.
+        Matching callbacks ran during the stall, but that does not prove they
+        caused it.
       </p>
       {data.stalls.length ? (
         <MetricsTable label="Recent stalls">

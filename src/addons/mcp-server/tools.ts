@@ -85,7 +85,7 @@ export const toolDefinitions = [
   {
     name: 'edit_document',
     description:
-      'Replace exact text occurring once per edit, without overlaps. Open documents receive unsaved changes; closed documents are saved to disk.',
+      'Replace exact text occurring once per edit, without overlaps. Open documents receive unsaved changes, and closed documents are saved to disk.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -162,7 +162,7 @@ export const toolDefinitions = [
   {
     name: 'search_documents',
     description:
-      'Search paths and text without case sensitivity, with numbered matching lines. Follow nextCursor even when matches is empty: the scan is still running. If stale is true, restart without cursor. Without nextCursor or stale, truncated means some sources could not be searched. Invalid cursors are errors; start a new search without cursor.',
+      'Search paths and text without case sensitivity, with numbered matching lines. Follow nextCursor even when matches is empty: the scan is still running. If stale is true, restart without cursor. Without nextCursor or stale, truncated means some sources could not be searched. Invalid cursors are errors. Start a new search without cursor.',
     inputSchema: {
       type: 'object',
       properties: {

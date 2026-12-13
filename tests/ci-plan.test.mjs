@@ -1,22 +1,96 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
+import { pathToFileURL } from 'node:url'
 import { planChecks, shardTests, testWorkers } from '../scripts/ci.mjs'
+import { windowsNative } from './windows-native.mjs'
+
+// Windows can keep a folder that processes worked in busy for a moment after
+// the last of them has ended, so its removal retries until the folder is free.
+const removeFolder = (folder) =>
+  rmSync(folder, { recursive: true, force: true, maxRetries: 10 })
+
+// A check a test runs carries that test's own tag after its inherited ones, so
+// whatever it leaves running is found when the test ends, stopped, and fails
+// the test: the rule this check keeps for every file, kept by its own tests.
+// Windows can't show another process's environment, so there it can't look.
+const owns = (t) => {
+  const probe = `ci-plan-${process.pid}-${Math.random().toString(36).slice(2)}`
+  const left = () => {
+    if (process.platform === 'darwin')
+      return spawnSync(
+        'python3',
+        ['-I', resolve('scripts/ci-owned.py'), probe, '-1'],
+        { encoding: 'utf8' },
+      )
+        .stdout.split('\n')
+        .filter(Boolean)
+        .map((line) => {
+          // A process it couldn't read is named so, and isn't known to be ours.
+          const [pid, name] = line.split('\t')
+          return pid === 'unreadable' ? [name, pid] : [pid, name]
+        })
+    if (process.platform !== 'linux') return []
+    return readdirSync('/proc')
+      .filter((pid) => /^\d+$/.test(pid))
+      .flatMap((pid) => {
+        try {
+          const owned = readFileSync(`/proc/${pid}/environ`, 'utf8')
+            .split('\0')
+            .some(
+              (entry) =>
+                entry.startsWith('HIBI_CI_FILE=') &&
+                entry.slice(13).split(':').includes(probe),
+            )
+          return owned
+            ? [[pid, readFileSync(`/proc/${pid}/comm`, 'utf8').trim()]]
+            : []
+        } catch {
+          return []
+        }
+      })
+  }
+  t.after(async () => {
+    // What's on its way out isn't left behind.
+    let found = left()
+    for (let look = 0; found.length && look < 20; look++) {
+      await new Promise((done) => setTimeout(done, 100))
+      found = left()
+    }
+    for (const [pid, name] of found)
+      if (name !== 'unreadable')
+        try {
+          process.kill(Number(pid), 'SIGKILL')
+        } catch {
+          /* Gone already. */
+        }
+    assert.deepEqual(
+      found.map(([pid, name]) => `${name} ${pid}`),
+      [],
+      `${t.name} left processes running`,
+    )
+  })
+  return {
+    HIBI_CI_FILE: [process.env.HIBI_CI_FILE, probe].filter(Boolean).join(':'),
+  }
+}
 
 test('incremental checks select dependencies and fall back safely for cold, clean, config, and missing builds', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'hibi-ci-plan-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  t.after(() => removeFolder(root))
   const files = {
     'src/shared/one.ts': 'export const one = 1',
     'src/shared/two.ts': 'export const two = 2',
@@ -131,7 +205,7 @@ test('incremental checks select dependencies and fall back safely for cold, clea
 
 test('docs-only checks rebuild bundled help and retain documentation tests without unrelated desktop work', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'hibi-ci-docs-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  t.after(() => removeFolder(root))
   const files = {
     'tests/electron.mjs': "import { _electron } from 'playwright'",
     'tests/desktop.test.mjs': "import './electron.mjs'",
@@ -190,7 +264,7 @@ test('docs-only checks rebuild bundled help and retain documentation tests witho
 
 test('a test file change selects that test alone even though the harness starts processes', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'hibi-ci-harness-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  t.after(() => removeFolder(root))
   const files = {
     'src/shared/one.ts': 'export const one = 1',
     'tests/electron.mjs':
@@ -233,7 +307,7 @@ test('a test file change selects that test alone even though the harness starts 
 
 test('check:ci never runs tests/dev, check:dev does, and neither takes the other for green', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'hibi-ci-dev-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  t.after(() => removeFolder(root))
   const repo = join(root, 'repo')
   const ran = join(root, 'ran')
   const write = (file, text) => {
@@ -249,7 +323,10 @@ test('check:ci never runs tests/dev, check:dev does, and neither takes the other
   write('tests/one.test.mjs', testFile('hosted'))
   write('tests/dev/two.test.mjs', testFile('dev'))
   write('tests/dev/fixtures/held.mjs', '')
-  write('tests/spawns.test.mjs', "import 'node:child_process'\n")
+  write(
+    'tests/spawns.test.mjs',
+    "import 'node:child_process'\nimport test from 'node:test'\ntest('spawns', () => {})\n",
+  )
   git('init', '-q')
   git('config', 'user.name', 'ci')
   git('config', 'user.email', 'ci@example.com')
@@ -298,11 +375,14 @@ test('check:ci never runs tests/dev, check:dev does, and neither takes the other
       stdio: 'pipe',
       env: {
         ...env,
+        ...owns(t),
         RAN: ran,
         CI_BASE: '',
         CI_CLEAN: '',
         CI_FULL: '',
         CI_SHARD: '0/1',
+        GITHUB_OUTPUT: '',
+        GITHUB_STEP_SUMMARY: '',
         npm_execpath: stub,
       },
     })
@@ -331,7 +411,7 @@ test('check:ci never runs tests/dev, check:dev does, and neither takes the other
 
 test('a test in a subfolder runs in the check its folder belongs to', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'hibi-ci-nested-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  t.after(() => removeFolder(root))
   const nested = 'tests/group/one.test.mjs'
   const nestedDev = 'tests/dev/group/two.test.mjs'
   for (const file of [nested, nestedDev]) {
@@ -348,7 +428,7 @@ test('a test in a subfolder runs in the check its folder belongs to', (t) => {
 
 test('a pull request rebuilds an app the cache kept from another revision, and sees both ends of a move', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'hibi-ci-stale-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  t.after(() => removeFolder(root))
   const repo = join(root, 'repo')
   const write = (file, text) => {
     mkdirSync(dirname(join(repo, file)), { recursive: true })
@@ -367,7 +447,12 @@ test('a pull request rebuilds an app the cache kept from another revision, and s
   }
   write('.gitignore', 'out/\n.cache/\n')
   write('src/app.ts', 'export const version = 1\n')
-  write('scripts/tool.mjs', '// a script the app build runs\n'.repeat(4))
+  // Runs a test once it moves to tests/.
+  write(
+    'scripts/tool.mjs',
+    `${'// a script the app build runs\n'.repeat(4)}import test from 'node:test'\ntest('tool', () => {})\n`,
+  )
+  write('tests/file-limit.mjs', '')
   write(
     'tests/one.test.mjs',
     "import test from 'node:test'\ntest('one', () => {})\n",
@@ -390,7 +475,11 @@ test('a pull request rebuilds an app the cache kept from another revision, and s
     stub,
     "require('node:fs').appendFileSync(process.env.CALLS, process.argv.slice(2).join(' ') + '\\n')\n",
   )
+  const output = join(root, 'output')
+  const summary = join(root, 'summary.md')
   const check = (base, sha = built) => {
+    writeFileSync(output, '')
+    writeFileSync(summary, '')
     write(
       '.cache/ci/success.json',
       JSON.stringify({
@@ -406,15 +495,22 @@ test('a pull request rebuilds an app the cache kept from another revision, and s
       stdio: 'pipe',
       env: {
         ...process.env,
+        ...owns(t),
+        NODE_TEST_CONTEXT: undefined,
         CALLS: calls,
         CI_BASE: base,
         CI_CLEAN: '',
         CI_FULL: '',
         CI_SHARD: '0/1',
+        GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: summary,
         npm_execpath: stub,
       },
     })
-    return readFileSync(calls, 'utf8').includes('run build:app')
+    const rebuilt = readFileSync(calls, 'utf8').includes('run build:app')
+    assert.equal(readFileSync(output, 'utf8').trim(), `build=${rebuilt}`)
+    assert.ok(readFileSync(summary, 'utf8').includes(`rebuilt app: ${rebuilt}`))
+    return rebuilt
   }
   write('src/app.ts', 'export const version = 2\n')
   const base = commit()
@@ -447,7 +543,7 @@ test('test workers follow the machine and tests that share a machine resource ru
     assert.throws(() => testWorkers({ override }), /Invalid CI_WORKERS/)
 
   const root = mkdtempSync(join(tmpdir(), 'hibi-ci-alone-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  t.after(() => removeFolder(root))
   const files = {
     'tests/electron.mjs': "import { _electron } from 'playwright'",
     'tests/plain.test.mjs': "import './electron.mjs'",
@@ -463,6 +559,12 @@ test('test workers follow the machine and tests that share a machine resource ru
       "import './electron.mjs'; navigator.clipboard.readText()",
     'tests/stub.test.mjs': "import './electron.mjs'; const clipboardData = 1",
     'tests/unit.test.mjs': 'const unit = 1',
+    // Starts the app through a test script it runs by path.
+    'tests/gate.test.mjs':
+      "import { spawnSync } from 'node:child_process'\nspawnSync(process.execPath, ['--test', 'tests/fixtures/gate.test.js'])\nconst gone = 'tests/fixtures/gone.js'",
+    'tests/fixtures/gate.test.js': "import '../electron.mjs'",
+    // Names a script without running it.
+    'tests/named.test.mjs': "const script = 'tests/fixtures/gate.test.js'",
   }
   for (const [file, source] of Object.entries(files)) {
     mkdirSync(dirname(join(root, file)), { recursive: true })
@@ -479,20 +581,22 @@ test('test workers follow the machine and tests that share a machine resource ru
     'tests/shortcut.test.mjs',
   ])
   assert.deepEqual(plan.appTests, [
+    'tests/gate.test.mjs',
     'tests/plain.test.mjs',
     'tests/stub.test.mjs',
   ])
+  assert.ok(plan.unitTests.includes('tests/named.test.mjs'))
 })
 
-test('a red past the unit files leaves the others to run, and fails the check', (t) => {
+test('a red in any group leaves the others to run, fails the check, and names every red', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'hibi-ci-red-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  t.after(() => removeFolder(root))
   const repo = join(root, 'repo')
   const ran = join(root, 'ran')
   const stub = join(root, 'npm.cjs')
   writeFileSync(stub, '')
   const testFile = (name, first = '') =>
-    `${first}\nimport { appendFileSync } from 'node:fs'\nimport test from 'node:test'\ntest('${name}', () => {\n  appendFileSync(process.env.RAN, '${name} ')\n  if (process.env.RED === '${name}') throw new Error('red')\n})\n`
+    `${first}\nimport { appendFileSync } from 'node:fs'\nimport test from 'node:test'\ntest('${name}', async (t) => {\n  appendFileSync(process.env.RAN, '${name} ')\n  await t.test('${name}', () => {\n    if (process.env.RED === '${name}') throw new Error('red')\n  })\n})\n`
   const files = {
     '.gitignore': 'out/\n.cache/\n',
     'tests/file-limit.mjs': '',
@@ -519,10 +623,12 @@ test('a red past the unit files leaves the others to run, and fails the check', 
   git('commit', '-qm', 'first')
   const { NODE_TEST_CONTEXT: _, ...env } = process.env
   const record = join(repo, '.cache/ci/success.json')
-  const check = (red) => {
+  const summary = join(root, 'summary.md')
+  const check = (red, actions = false) => {
     writeFileSync(ran, '')
+    writeFileSync(summary, '')
     rmSync(record, { force: true })
-    const { status } = spawnSync(
+    const { status, stdout } = spawnSync(
       process.execPath,
       [resolve('scripts/ci.mjs')],
       {
@@ -530,6 +636,7 @@ test('a red past the unit files leaves the others to run, and fails the check', 
         stdio: 'pipe',
         env: {
           ...env,
+          ...owns(t),
           RED: red,
           RAN: ran,
           CI_BASE: '',
@@ -537,6 +644,148 @@ test('a red past the unit files leaves the others to run, and fails the check', 
           CI_FULL: 'true',
           CI_SHARD: '0/1',
           CI_WORKERS: '1',
+          GITHUB_ACTIONS: actions ? 'true' : '',
+          GITHUB_OUTPUT: '',
+          GITHUB_STEP_SUMMARY: actions ? summary : '',
+          npm_execpath: stub,
+        },
+        encoding: 'utf8',
+      },
+    )
+    return {
+      status,
+      ran: readFileSync(ran, 'utf8').trim().split(' ').sort(),
+      recorded: existsSync(record),
+      stdout,
+    }
+  }
+  const all = ['alone', 'app', 'other', 'unit']
+  const { stdout: greenOutput, ...green } = check('')
+  assert.deepEqual(green, { status: 0, ran: all, recorded: true })
+  assert.doesNotMatch(greenOutput, /failing tests/)
+  const batch = { unit: 'unit', other: 'node', app: 'app', alone: 'alone' }
+  for (const red of ['unit', 'other', 'app', 'alone']) {
+    const { stdout, ...result } = check(red)
+    assert.deepEqual(result, { status: 1, ran: all, recorded: false }, red)
+    // One line per red at the end, after every group's own output.
+    assert.match(
+      stdout,
+      new RegExp(
+        `\\nci: 1 failing tests\\n  ${batch[red]}  tests/${red}\\.test\\.mjs:\\d+  ${red}: red\\n$`,
+      ),
+      red,
+    )
+  }
+  // A hosted run puts each red on the run page and in the step summary.
+  const hosted = check('app', true)
+  assert.match(
+    hosted.stdout,
+    /^::error file=tests\/app\.test\.mjs,line=\d+,title=app%3A app::red$/m,
+  )
+  assert.match(
+    readFileSync(summary, 'utf8'),
+    /### 1 failing tests\n\n- app `tests\/app\.test\.mjs:\d+` app: red\n/,
+  )
+})
+
+test('a group that fails to start or report in full is a red of its own, and the rest still run', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'hibi-ci-faults-'))
+  t.after(() => removeFolder(root))
+  const repo = join(root, 'repo')
+  const ran = join(root, 'ran')
+  const stub = join(root, 'npm.cjs')
+  const faults = join(root, 'faults.mjs')
+  writeFileSync(stub, '')
+  // Stands in for what the machine can do to the unit group's run or report.
+  writeFileSync(
+    faults,
+    `import process from 'node:child_process'
+import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
+const spawn = process.spawn
+// Changes the report as the run ends, before the check hears it ended.
+const edit = (child, change) => {
+  const emit = child.emit.bind(child)
+  child.emit = (event, ...rest) => emit(event, ...(event === 'close' ? change(...rest) : rest))
+  return child
+}
+process.spawn = (command, args, options) => {
+  const fault = globalThis.process.env.FAULT
+  if (!args.includes('tests/unit.test.mjs')) return spawn(command, args, options)
+  if (fault === 'spawn') return spawn('/nonexistent/ci-fault', [], options)
+  if (fault === 'throw') throw new Error('EPERM, operation not permitted')
+  const report = args.find((arg) => arg.startsWith('--test-reporter-destination=') && !arg.endsWith('=stdout')).slice(28)
+  return edit(spawn(command, args, options), (status, signal) => {
+    const result = { status, signal }
+    const done = (outcome = result) => [outcome.status, outcome.signal]
+  if (fault === 'missing') rmSync(report)
+  if (fault === 'torn') appendFileSync(report, '{"name":')
+  if (fault === 'cut') writeFileSync(report, '')
+  if (fault === 'null') writeFileSync(report, 'null\\n')
+  // Loses the failure line, keeps the count that names it.
+  if (fault === 'dropped') writeFileSync(report, readFileSync(report, 'utf8').split('\\n').filter((line) => !line.includes('"name"')).join('\\n'))
+  if (fault === 'killed') return done({ status: null, signal: 'SIGTERM' })
+  if (!['typed', 'twice', 'unknown', 'files', 'footer', 'key', 'error'].includes(fault)) return done()
+  const lines = readFileSync(report, 'utf8').split('\\n').filter(Boolean)
+  const footer = JSON.parse(lines.at(-1))
+  const write = (...rest) => writeFileSync(report, [...lines.slice(0, -1), ...rest].map((line) => typeof line === 'string' ? line : JSON.stringify(line)).join('\\n') + '\\n')
+  if (fault === 'typed') write({ ...footer, failures: { toString: null } })
+  if (fault === 'twice') write(lines.at(-1), ...lines)
+  if (fault === 'unknown') write(lines.at(-1), { unexpected: true })
+  if (fault === 'files') write({ ...footer, files: 0 })
+  if (fault === 'footer') write({ ...footer, extra: 1 })
+  if (fault === 'key') write({ name: 'x', error: 'e', extra: 1 }, { ...footer, failures: 1 })
+  if (fault === 'error') write({ name: 'x', error: 1 }, { ...footer, failures: 1 })
+  return done()
+  })
+}
+syncBuiltinESMExports()
+`,
+  )
+  const files = {
+    '.gitignore': 'out/\n.cache/\n',
+    'tests/file-limit.mjs': '',
+    'tests/electron.mjs': "export const later = () => import('playwright')",
+    'tests/unit.test.mjs': `import { appendFileSync } from 'node:fs'\nimport test from 'node:test'\nif (process.env.SHAPE !== 'empty') (process.env.SHAPE === 'skip' ? test.skip : test)('unit', () => {\n  appendFileSync(process.env.RAN, 'unit ')\n  if (process.env.RED) throw new Error('red')\n})\nif (process.env.SHAPE !== 'empty') test.todo('later', () => {\n  throw new Error('not yet')\n})\n`,
+    'tests/app.test.mjs': `import './electron.mjs'\nimport { appendFileSync } from 'node:fs'\nimport test from 'node:test'\ntest('app', () => appendFileSync(process.env.RAN, 'app '))\n`,
+  }
+  for (const [file, source] of Object.entries(files)) {
+    mkdirSync(dirname(join(repo, file)), { recursive: true })
+    writeFileSync(join(repo, file), source)
+  }
+  const git = (...args) =>
+    execFileSync('git', args, { cwd: repo, stdio: 'pipe' })
+  git('init', '-q')
+  git('config', 'user.name', 'ci')
+  git('config', 'user.email', 'ci@example.com')
+  git('add', '.')
+  git('commit', '-qm', 'first')
+  const { NODE_TEST_CONTEXT: _, ...env } = process.env
+  const record = join(repo, '.cache/ci/success.json')
+  const check = (fault, red = '', shape = '') => {
+    writeFileSync(ran, '')
+    rmSync(record, { force: true })
+    const { status, stdout } = spawnSync(
+      process.execPath,
+      ['--import', pathToFileURL(faults).href, resolve('scripts/ci.mjs')],
+      {
+        cwd: repo,
+        encoding: 'utf8',
+        env: {
+          ...env,
+          ...owns(t),
+          FAULT: fault,
+          SHAPE: shape,
+          RED: red,
+          RAN: ran,
+          CI_BASE: '',
+          CI_CLEAN: '',
+          CI_FULL: 'true',
+          CI_SHARD: '0/1',
+          CI_WORKERS: '1',
+          GITHUB_ACTIONS: '',
+          GITHUB_OUTPUT: '',
+          GITHUB_STEP_SUMMARY: '',
           npm_execpath: stub,
         },
       },
@@ -545,16 +794,1303 @@ test('a red past the unit files leaves the others to run, and fails the check', 
       status,
       ran: readFileSync(ran, 'utf8').trim().split(' ').sort(),
       recorded: existsSync(record),
+      reds: stdout.slice(stdout.lastIndexOf('\nci: ') + 1).trimEnd(),
     }
   }
-  const all = ['alone', 'app', 'other', 'unit']
-  assert.deepEqual(check(''), { status: 0, ran: all, recorded: true })
-  for (const red of ['other', 'app', 'alone'])
-    assert.deepEqual(check(red), { status: 1, ran: all, recorded: false }, red)
-  // Unit files still stop the run before anything slow starts.
-  assert.deepEqual(check('unit'), {
-    status: 1,
-    ran: ['unit'],
-    recorded: false,
+  // A todo that throws is no red.
+  const { reds: green, ...clean } = check('')
+  assert.deepEqual(clean, { status: 0, ran: ['app', 'unit'], recorded: true })
+  assert.doesNotMatch(green, /failing tests/)
+  const line = /tests\/unit\.test\.mjs:\d+/
+  const cases = {
+    spawn: [
+      ['app'],
+      /^ci: 1 failing tests\n {2}unit {2}tests\/unit\.test\.mjs {2}could not start: spawn \/nonexistent\/ci-fault ENOENT$/,
+    ],
+    throw: [
+      ['app'],
+      /^ci: 1 failing tests\n {2}unit {2}tests\/unit\.test\.mjs {2}could not start: EPERM, operation not permitted$/,
+    ],
+    null: [
+      ['app', 'unit'],
+      /^ci: 1 failing tests\n {2}unit {2}tests\/unit\.test\.mjs {2}did not finish: its report did not finish; 1 unreadable report lines$/,
+    ],
+    missing: [
+      ['app', 'unit'],
+      /^ci: 1 failing tests\n {2}unit {2}tests\/unit\.test\.mjs {2}did not finish: its report did not finish$/,
+    ],
+    cut: [
+      ['app', 'unit'],
+      /^ci: 1 failing tests\n {2}unit {2}tests\/unit\.test\.mjs {2}did not finish: its report did not finish$/,
+    ],
+  }
+  for (const [fault, [ranGroups, reds]] of Object.entries(cases)) {
+    const { reds: listed, ...result } = check(fault)
+    assert.deepEqual(
+      result,
+      { status: 1, ran: ranGroups, recorded: false },
+      fault,
+    )
+    assert.match(listed, reds, fault)
+  }
+  // With a real red, the records read before the fault are kept beside it.
+  const torn = check('torn', 'red')
+  assert.equal(torn.status, 1)
+  assert.deepEqual(torn.ran, ['app', 'unit'])
+  assert.match(
+    torn.reds,
+    new RegExp(
+      `^ci: 2 failing tests\\n {2}unit {2}${line.source} {2}unit: red\\n {2}unit {2}tests/unit\\.test\\.mjs {2}did not finish: its report did not finish; 2 unreadable report lines$`,
+    ),
+  )
+  // A group whose files skipped every test or registered none proved nothing,
+  // and a report must be read exactly as the reporter wrote it.
+  for (const [fault, shape, reds] of [
+    [
+      '',
+      'skip',
+      /^ci: 1 failing tests\n {2}unit {4}did not finish: ran no tests; 1 test files$/,
+    ],
+    [
+      '',
+      'empty',
+      /^ci: 1 failing tests\n {2}unit {4}did not finish: ran no tests; 1 test files$/,
+    ],
+    [
+      'typed',
+      '',
+      /^ci: 1 failing tests\n {2}unit {2}tests\/unit\.test\.mjs {2}did not finish: its report did not finish; 1 unreadable report lines$/,
+    ],
+    [
+      'twice',
+      '',
+      /^ci: 1 failing tests\n {2}unit {2}tests\/unit\.test\.mjs {2}did not finish: 1 unreadable report lines$/,
+    ],
+    [
+      'unknown',
+      '',
+      /^ci: 1 failing tests\n {2}unit {2}tests\/unit\.test\.mjs {2}did not finish: its report did not finish; 2 unreadable report lines$/,
+    ],
+    [
+      'files',
+      '',
+      /^ci: 1 failing tests\n {2}unit {2}tests\/unit\.test\.mjs {2}did not finish: its runner heard nothing from it$/,
+    ],
+    [
+      'footer',
+      '',
+      /^ci: 1 failing tests\n {2}unit {2}tests\/unit\.test\.mjs {2}did not finish: its report did not finish; 1 unreadable report lines$/,
+    ],
+    ...['key', 'error'].map((fault) => [
+      fault,
+      '',
+      /^ci: 1 failing tests\n {2}unit {2}tests\/unit\.test\.mjs {2}did not finish: 1 unreadable report lines; its report counted 1 failures but held 0$/,
+    ]),
+  ]) {
+    const { reds: listed, ...result } = check(fault, '', shape)
+    assert.deepEqual(
+      { ...result, ran: result.ran.includes('app') },
+      { status: 1, ran: true, recorded: false },
+      fault || shape,
+    )
+    assert.match(listed, reds, fault || shape)
+  }
+  const dropped = check('dropped', 'red')
+  assert.equal(dropped.status, 1)
+  assert.match(
+    dropped.reds,
+    /^ci: 1 failing tests\n {2}unit {2}tests\/unit\.test\.mjs {2}exited 1 with no failing test reported: its report counted 1 failures but held 0$/,
+  )
+  const killed = check('killed', 'red')
+  assert.equal(killed.status, 1)
+  assert.deepEqual(killed.ran, ['app', 'unit'])
+  assert.match(
+    killed.reds,
+    new RegExp(
+      `^ci: 2 failing tests\\n {2}unit {2}${line.source} {2}unit: red\\n {2}unit {2}tests/unit\\.test\\.mjs {2}did not finish: killed by SIGTERM$`,
+    ),
+  )
+})
+
+test('the report counts tests by the file that ran them, on every supported node', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'hibi-ci-report-'))
+  t.after(() => removeFolder(root))
+  const files = {
+    // Tests a helper declares belong to the file that imports it.
+    'helper.mjs':
+      "import test from 'node:test'\nexport const register = (name) => test(name, () => {})\n",
+    'one.test.mjs':
+      "import { register } from './helper.mjs'\nregister('one')\n",
+    'two.test.mjs':
+      "import { register } from './helper.mjs'\nregister('two')\n",
+    'skipped.test.mjs':
+      "import test from 'node:test'\ntest.skip('skipped', () => {})\n",
+    'empty.test.mjs': "import 'node:test'\n",
+    'crash.test.mjs': 'process.exit(3)\n',
+  }
+  for (const [file, source] of Object.entries(files))
+    writeFileSync(join(root, file), source)
+  const owned = owns(t)
+  const report = (node, tests) => {
+    const destination = join(root, 'report.jsonl')
+    rmSync(destination, { force: true })
+    const { NODE_TEST_CONTEXT: _, ...env } = process.env
+    spawnSync(
+      node,
+      [
+        '--test',
+        `--test-reporter=${new URL('../scripts/ci-failures.mjs', import.meta.url).href}`,
+        `--test-reporter-destination=${destination}`,
+        ...tests,
+      ],
+      { cwd: root, env: { ...env, ...owned } },
+    )
+    return JSON.parse(
+      readFileSync(destination, 'utf8').trim().split('\n').at(-1),
+    )
+  }
+  // package.json allows node 22.18 and later; each one installed here gets a run.
+  const installed = join(homedir(), '.nvm/versions/node')
+  const nodes = new Map([[process.version, process.execPath]])
+  for (const version of existsSync(installed) ? readdirSync(installed) : []) {
+    const [major, minor] = version.slice(1).split('.').map(Number)
+    if (major > 22 || (major === 22 && minor >= 18))
+      nodes.set(version, join(installed, version, 'bin/node'))
+  }
+  for (const major of [22, 24])
+    if (![...nodes.keys()].some((version) => version.startsWith(`v${major}.`)))
+      t.diagnostic(`no node ${major} installed: its run is skipped`)
+  for (const [version, node] of nodes) {
+    assert.deepEqual(
+      report(node, ['one.test.mjs', 'two.test.mjs']),
+      { done: true, failures: 0, ran: 2, files: 2 },
+      version,
+    )
+    assert.deepEqual(
+      report(node, ['skipped.test.mjs', 'empty.test.mjs']),
+      { done: true, failures: 0, ran: 0, files: 2 },
+      version,
+    )
+    assert.deepEqual(
+      report(node, ['crash.test.mjs', 'one.test.mjs']),
+      { done: true, failures: 1, ran: 1, files: 2 },
+      version,
+    )
+  }
+})
+
+// Windows learns what a file started from a look every 2 s while the file
+// runs, and misses a process started and orphaned between two looks (see
+// scripts/ci.mjs). A test file there that leaves a process behind holds on
+// through a look first. Elsewhere it ends at once.
+const throughALook =
+  process.platform === 'win32'
+    ? '\n  await new Promise((done) => setTimeout(done, 5000))'
+    : ''
+
+test('a file that runs past its time is stopped and named, and every other file still runs', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'hibi-ci-watchdog-'))
+  const repo = join(root, 'repo')
+  const ran = join(root, 'ran')
+  const stub = join(root, 'npm.cjs')
+  writeFileSync(stub, '')
+  // Named apart, so the check for a process left behind finds only this one.
+  const spin = `tests/spin-${process.pid}-${Date.now()}.test.mjs`
+  const testFile = (name, body, first = "import 'node:child_process'") =>
+    `${first}\nimport { appendFileSync } from 'node:fs'\nimport test from 'node:test'\ntest('${name}', async () => {\n  appendFileSync(process.env.RAN, '${name} ')\n  ${body}\n})\n`
+  const files = {
+    '.gitignore': 'out/\n.cache/\n',
+    'tests/file-limit.mjs': '',
+    'tests/electron.mjs': "export const later = () => import('playwright')",
+    // Starts a process that outlives it in its group, as Electron's launcher
+    // does, then leaves.
+    'tests/leader.cjs': `const { spawn } = require('node:child_process')
+const helper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+require('node:fs').writeFileSync(\`\${process.env.HELD}/helper\`, String(helper.pid))
+setTimeout(() => process.exit(0), 1500)
+`,
+    // Starts a process in a new session and leaves at once, as a crash
+    // handler's launcher does: its child belongs to no one but init.
+    'tests/daemon.cjs': `const { spawn } = require('node:child_process')
+const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' })
+require('node:fs').writeFileSync(\`\${process.env.HELD}/daemon\`, String(child.pid))
+process.exit(0)
+`,
+    // Starts processes in groups of their own while it's being stopped.
+    'tests/breeder.cjs': `const { spawn } = require('node:child_process')
+const { appendFileSync } = require('node:fs')
+let bred = 0
+setTimeout(() => {
+  const timer = setInterval(() => {
+    const child = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' })
+    appendFileSync(\`\${process.env.HELD}/bred\`, \`\${child.pid}\\n\`)
+    if (++bred === 250) clearInterval(timer)
+  }, 3)
+}, 1200)
+`,
+    // node:test can't time out a synchronous loop. This one gives up after a
+    // minute, so a broken check fails instead of hanging. First it starts
+    // processes in groups of their own, as Playwright does with Electron.
+    [spin]: `// ci: timeout 2 s (spins)\n${testFile(
+      'spin',
+      "const { spawn } = await import('node:child_process')\n  const { writeFileSync } = await import('node:fs')\n  const held = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' })\n  writeFileSync(`${process.env.HELD}/held`, String(held.pid))\n  spawn(process.execPath, ['tests/leader.cjs'], { detached: true, stdio: 'ignore' })\n  spawn(process.execPath, ['tests/breeder.cjs'], { detached: true, stdio: 'ignore' })\n  spawn(process.execPath, ['tests/daemon.cjs'], { detached: true, stdio: 'ignore' })\n  const bare = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { env: {}, stdio: 'ignore' })\n  writeFileSync(`${process.env.HELD}/bare`, String(bare.pid))\n  for (const end = Date.now() + 60000; Date.now() < end; );",
+    )}`,
+    // Its runner dies under it, and leaves what it started behind.
+    'tests/orphan.test.mjs': testFile(
+      'orphan',
+      "const { spawn } = await import('node:child_process')\n  const { writeFileSync } = await import('node:fs')\n  const held = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' })\n  writeFileSync(`${process.env.HELD}/orphan`, String(held.pid))\n  await new Promise((done) => setTimeout(done, 1500))" +
+        throughALook +
+        "\n  process.kill(process.ppid, 'SIGKILL')\n  await new Promise((done) => setTimeout(done, 60000))",
+    ),
+    // Runs beside the spin, and on after it's stopped.
+    'tests/mate.test.mjs': testFile(
+      'mate',
+      "await new Promise((done) => setTimeout(done, 8000))\n  appendFileSync(process.env.RAN, 'mate-done ')",
+    ),
+    // Slow, but within the time it asks for.
+    'tests/slow.test.mjs': `// ci: timeout 4 s (sleeps)\n${testFile('slow', 'appendFileSync(process.env.RAN, `limit:${process.env.CI_FILE_LIMIT_MS} `)\n  await new Promise((done) => setTimeout(done, 1500))')}`,
+    'tests/app.test.mjs': testFile(
+      'app',
+      "throw new Error('app-red')",
+      "import './electron.mjs'",
+    ),
+    // Passes, but leaves a process running.
+    'tests/leak.test.mjs': testFile(
+      'leak',
+      "const { spawn } = await import('node:child_process')\n  const { writeFileSync } = await import('node:fs')\n  const left = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' })\n  left.unref()\n  writeFileSync(`${process.env.HELD}/leak`, String(left.pid))" +
+        throughALook,
+    ),
+    // A red beside a stopped file stays a red.
+    'tests/red.test.mjs': testFile('red', "throw new Error('red')"),
+    // Only the comments a file opens with set its time.
+    'tests/quoted.test.mjs': testFile(
+      'quoted',
+      'const text = `\n// ci: timeout 1 s\n`\n  await new Promise((done) => setTimeout(done, 1500 + text.length))',
+    ),
+    // Runs next in the app group's one slot: the red before it must not repeat.
+    'tests/zero.test.mjs': `// ci: timeout 0 s (no time)\n${testFile('zero', '', "import './electron.mjs'")}`,
+  }
+  for (const [file, source] of Object.entries(files)) {
+    mkdirSync(dirname(join(repo, file)), { recursive: true })
+    writeFileSync(join(repo, file), source)
+  }
+  const git = (...args) =>
+    execFileSync('git', args, { cwd: repo, stdio: 'pipe' })
+  git('init', '-q')
+  git('config', 'user.name', 'ci')
+  git('config', 'user.email', 'ci@example.com')
+  git('add', '.')
+  git('commit', '-qm', 'first')
+  const { NODE_TEST_CONTEXT: _, ...env } = process.env
+  const started = Date.now()
+  const held = join(root, 'held')
+  mkdirSync(held)
+  let heldPids = []
+  // Registered first, so it runs first: before what's noted is stopped below.
+  const owned = owns(t)
+  // A broken check would leave them running, and so does Windows with one its
+  // looks missed. A folder a running process works in can't be removed there,
+  // and a kill there only starts the process's end, so they're gone first.
+  t.after(async () => {
+    for (const pid of heldPids)
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch {
+        /* Stopped, as it should be. */
+      }
+    const running = (pid) => {
+      try {
+        process.kill(pid, 0)
+        return true
+      } catch {
+        return false
+      }
+    }
+    for (let wait = 0; wait < 100 && heldPids.some(running); wait++)
+      await new Promise((done) => setTimeout(done, 50))
+    removeFolder(root)
   })
+  const { status, stdout } = spawnSync(
+    process.execPath,
+    [resolve('scripts/ci.mjs')],
+    {
+      cwd: repo,
+      encoding: 'utf8',
+      timeout: 120000,
+      env: {
+        ...env,
+        ...owned,
+        // A red exits 1 even where a rejection only warns.
+        NODE_OPTIONS: '--unhandled-rejections=warn',
+        HELD: held,
+        RAN: ran,
+        CI_BASE: '',
+        CI_CLEAN: '',
+        CI_FULL: 'true',
+        CI_SHARD: '0/1',
+        CI_WORKERS: '1',
+        GITHUB_ACTIONS: '',
+        GITHUB_OUTPUT: '',
+        GITHUB_STEP_SUMMARY: '',
+        npm_execpath: stub,
+      },
+    },
+  )
+  heldPids = readdirSync(held).flatMap((name) =>
+    readFileSync(join(held, name), 'utf8').trim().split('\n').map(Number),
+  )
+  assert.equal(status, 1)
+  // Stopped, not waited out: the spin alone would take a minute.
+  assert.ok(Date.now() - started < 45000, `took ${Date.now() - started} ms`)
+  assert.equal(existsSync(join(repo, '.cache/ci/success.json')), false)
+  const runs = readFileSync(ran, 'utf8').trim().split(' ')
+  // Each file ran once: stopping one stops nothing else.
+  assert.deepEqual(runs.sort(), [
+    'app',
+    // The file's own limit leaves this check the first word.
+    'leak',
+    'limit:64000',
+    'mate',
+    'mate-done',
+    'orphan',
+    'quoted',
+    'red',
+    'slow',
+    'spin',
+  ])
+  const reds = stdout.slice(stdout.lastIndexOf('\nci: ') + 1).trimEnd()
+  const quote = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  // Windows ends a killed process with exit code 1, and a process started
+  // without detached ends with its parent: there the orphan's runner takes its
+  // test along, and only what the test started detached is left.
+  const orphan =
+    process.platform === 'win32'
+      ? {
+          exit: 'exited 1 with no failing test reported: its report did not finish',
+          left: 'left node(?:\\.exe)? \\d+ running',
+        }
+      : {
+          exit: 'exited SIGKILL with no failing test reported: killed by SIGKILL; its report did not finish',
+          left: 'left node(?:\\.exe)? \\d+, node(?:\\.exe)? \\d+ running',
+        }
+  assert.match(
+    reds,
+    new RegExp(
+      `^${[
+        'ci: 7 failing tests',
+        '  node  tests/leak.test.mjs  did not stop what it started: left node(?:\\.exe)? \\d+ running',
+        `  node  tests/orphan.test.mjs  ${orphan.exit}`,
+        // What a runner that died left behind is named, then stopped.
+        `  node  tests/orphan.test.mjs  did not stop what it started: ${orphan.left}`,
+        quote('  node  tests/red.test.mjs:4  red: red'),
+        quote(
+          `  node  ${spin}  did not finish within 2 s: stopped with everything it started`,
+        ),
+        quote('  app  tests/app.test.mjs:4  app: app-red'),
+        quote(
+          '  app  tests/zero.test.mjs  could not start: ci: timeout 0 s is not 1 to 86400 seconds',
+        ),
+      ].join('\n')}$`,
+    ),
+  )
+  // Stopping a file stops what it started, in its group or out of it, and
+  // so does its runner dying.
+  if (process.platform !== 'win32') {
+    assert.equal(spawnSync('pgrep', ['-f', spin]).status, 1)
+    assert.ok(heldPids.length > 3, String(heldPids.length))
+    for (const pid of heldPids)
+      assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }, String(pid))
+  }
+})
+
+// Starts scripts/ci.mjs in repo, to be interrupted as a terminal's Ctrl+C
+// would. Windows can't send a process a signal, so there the check runs in a
+// console of its own and gets a real Ctrl+C.
+const startCheck = async (t, repo, extra) => {
+  const { NODE_TEST_CONTEXT: _, ...env } = process.env
+  if (process.platform !== 'win32') {
+    const check = spawn(process.execPath, [resolve('scripts/ci.mjs')], {
+      cwd: repo,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: { ...env, ...extra },
+    })
+    t.after(() => check.kill('SIGKILL'))
+    let stdout = ''
+    check.stdout.on('data', (chunk) => {
+      stdout += chunk
+    })
+    return {
+      interrupt: async () => check.kill('SIGINT'),
+      closed: new Promise((done) =>
+        check.once('close', (status, signal) => done({ status, signal })),
+      ),
+      output: () => stdout,
+    }
+  }
+  const out = join(dirname(repo), 'check-output.txt')
+  const run = windowsNative(
+    '[HibiTestWindows]::Run($env:HIBI_COMMAND, $env:HIBI_OUT, $env:HIBI_DIR)',
+    {
+      ...extra,
+      NODE_TEST_CONTEXT: undefined,
+      HIBI_COMMAND: `"${process.execPath}" "${resolve('scripts/ci.mjs')}"`,
+      HIBI_OUT: out,
+      HIBI_DIR: repo,
+    },
+  )
+  const [line] = await once(run.child.stdout, 'data')
+  const pid = Number(String(line).trim().split(/\r?\n/)[0])
+  t.after(() => {
+    spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'])
+    run.child.kill()
+  })
+  return {
+    interrupt: () =>
+      windowsNative('[HibiTestWindows]::CtrlC([uint32]$env:HIBI_PID)', {
+        HIBI_PID: String(pid),
+      }).output,
+    closed: run.output.then((text) => ({
+      status: Number(text.trim().split(/\r?\n/).at(-1)),
+      signal: null,
+    })),
+    output: () => readFileSync(out, 'utf8'),
+  }
+}
+// The check re-raises the signal on itself, which Windows carries out as a
+// termination with exit code 1.
+const interrupted =
+  process.platform === 'win32'
+    ? { status: 1, signal: null }
+    : { status: null, signal: 'SIGINT' }
+test('an interrupted check stops its files, starts no more, and names its reds so far', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'hibi-ci-interrupt-'))
+  t.after(() => removeFolder(root))
+  const repo = join(root, 'repo')
+  const ran = join(root, 'ran')
+  const stub = join(root, 'npm.cjs')
+  writeFileSync(stub, '')
+  // Twice as many as run at once, so some wait their turn.
+  const waves = testWorkers().node
+  const files = {
+    '.gitignore': 'out/\n.cache/\n',
+    'tests/file-limit.mjs': '',
+    // Starts no process, so its group runs and ends before the waits'.
+    'tests/a-red.test.mjs':
+      "import test from 'node:test'\ntest('red', () => {\n  throw new Error('red before the interrupt')\n})\n",
+  }
+  for (let index = 0; index < waves * 2; index++)
+    files[`tests/wait-${index}.test.mjs`] =
+      `import 'node:child_process'\nimport { appendFileSync } from 'node:fs'\nimport test from 'node:test'\ntest('wait', async () => {\n  appendFileSync(process.env.RAN, 'started ')\n  await new Promise((done) => setTimeout(done, ${index < waves ? 30000 : 0}))\n})\n`
+  for (const [file, source] of Object.entries(files)) {
+    mkdirSync(dirname(join(repo, file)), { recursive: true })
+    writeFileSync(join(repo, file), source)
+  }
+  const git = (...args) =>
+    execFileSync('git', args, { cwd: repo, stdio: 'pipe' })
+  git('init', '-q')
+  git('config', 'user.name', 'ci')
+  git('config', 'user.email', 'ci@example.com')
+  git('add', '.')
+  git('commit', '-qm', 'first')
+  writeFileSync(ran, '')
+  const check = await startCheck(t, repo, {
+    ...owns(t),
+    RAN: ran,
+    CI_BASE: '',
+    CI_CLEAN: '',
+    CI_FULL: 'true',
+    CI_SHARD: '0/1',
+    CI_WORKERS: '1',
+    GITHUB_ACTIONS: '',
+    GITHUB_OUTPUT: '',
+    GITHUB_STEP_SUMMARY: '',
+    npm_execpath: stub,
+  })
+  const started = () => readFileSync(ran, 'utf8').split(' ').filter(Boolean)
+  for (let wait = 0; started().length < waves && wait < 300; wait++)
+    await new Promise((done) => setTimeout(done, 100))
+  assert.equal(started().length, waves)
+  await check.interrupt()
+  assert.deepEqual(await check.closed, interrupted)
+  assert.match(
+    check.output(),
+    /\nci: \d+ failing tests\n {2}unit {2}tests\/a-red\.test\.mjs:\d+ {2}red: red before the interrupt\n/,
+  )
+  // The files waiting their turn never ran, then or after: one started late
+  // would outlive the check.
+  await new Promise((done) => setTimeout(done, 2000))
+  assert.equal(started().length, waves)
+})
+
+test("on macOS, a process's arguments read only in the kernel's own layout, and any other is named unreadable", {
+  skip: process.platform === 'win32' && 'no python3 on the Windows runner',
+}, () => {
+  // KERN_PROCARGS2: argc, the exec path and its NUL, zeros to the next 8-byte
+  // boundary, then argv and the environment, each NUL-ended.
+  const record = ({ argc, path, padding = '', strings }) => {
+    const head = Buffer.alloc(4)
+    head.writeInt32LE(argc)
+    const named = Buffer.concat([head, Buffer.from(`${path}\0${padding}`)])
+    const zeros = Buffer.alloc((8 - ((named.length - 4) % 8)) % 8)
+    return Buffer.concat([
+      named,
+      zeros,
+      Buffer.from(strings.map((entry) => `${entry}\0`).join('')),
+    ]).toString('hex')
+  }
+  const records = [
+    record({
+      argc: 2,
+      path: '/bin/node',
+      strings: ['node', 'x', 'HIBI_CI_FILE=a:tag', 'OTHER=1'],
+    }),
+    // An empty argv[0] right after the zeros is an argument, not more zeros.
+    record({
+      argc: 2,
+      path: '/bin/nod',
+      strings: ['', 'x', 'HIBI_CI_FILE=tag'],
+    }),
+    // Tags in an argument or inside another variable aren't the file's.
+    record({
+      argc: 2,
+      path: '/bin/node',
+      strings: ['node', 'HIBI_CI_FILE=tag', 'X=HIBI_CI_FILE=tag'],
+    }),
+    // Not zeros between the path and the arguments.
+    record({ argc: 1, path: '/bin/node', padding: 'x', strings: ['node'] }),
+    // Fewer strings than argc says.
+    record({ argc: 9, path: '/bin/node', strings: ['node', 'x'] }),
+    // No end to the path.
+    Buffer.concat([Buffer.alloc(4), Buffer.from('/bin/node')]).toString('hex'),
+  ]
+  const { status, stdout, stderr } = spawnSync(
+    'python3',
+    [
+      '-I',
+      '-c',
+      "import importlib.util, json, sys\nspec = importlib.util.spec_from_file_location('owned', sys.argv[1])\nowned = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(owned)\nfor hexed in json.load(sys.stdin):\n    parsed = owned.parse(bytes.fromhex(hexed))\n    print(json.dumps(parsed and [parsed[0].decode(), [entry.decode() for entry in parsed[1]], owned.tagged(parsed[1], 'tag')]))",
+      resolve('scripts/ci-owned.py'),
+    ],
+    { input: JSON.stringify(records), encoding: 'utf8' },
+  )
+  assert.equal(status, 0, stderr)
+  assert.deepEqual(
+    stdout
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line)),
+    [
+      ['/bin/node', ['HIBI_CI_FILE=a:tag', 'OTHER=1'], true],
+      ['/bin/nod', ['HIBI_CI_FILE=tag'], true],
+      ['/bin/node', ['X=HIBI_CI_FILE=tag'], false],
+      null,
+      null,
+      null,
+    ],
+  )
+})
+
+test('a cleanup that cannot be checked is a red, and the check still ends', {
+  skip:
+    process.platform !== 'darwin' &&
+    'only macOS looks for processes with python3',
+}, (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'hibi-ci-hung-ps-'))
+  t.after(() => removeFolder(root))
+  const repo = join(root, 'repo')
+  const bin = join(root, 'bin')
+  const stub = join(root, 'npm.cjs')
+  writeFileSync(stub, '')
+  mkdirSync(bin)
+  // A process scan that never answers.
+  writeFileSync(join(bin, 'python3'), '#!/bin/sh\nexec sleep 60\n', {
+    mode: 0o755,
+  })
+  const files = {
+    '.gitignore': 'out/\n.cache/\n',
+    'tests/file-limit.mjs': '',
+    'tests/one.test.mjs':
+      "import 'node:child_process'\nimport test from 'node:test'\ntest('one', () => {})\n",
+  }
+  for (const [file, source] of Object.entries(files)) {
+    mkdirSync(dirname(join(repo, file)), { recursive: true })
+    writeFileSync(join(repo, file), source)
+  }
+  const git = (...args) =>
+    execFileSync('git', args, { cwd: repo, stdio: 'pipe' })
+  git('init', '-q')
+  git('config', 'user.name', 'ci')
+  git('config', 'user.email', 'ci@example.com')
+  git('add', '.')
+  git('commit', '-qm', 'first')
+  const { NODE_TEST_CONTEXT: _, ...env } = process.env
+  const started = Date.now()
+  const { status, stdout } = spawnSync(
+    process.execPath,
+    [resolve('scripts/ci.mjs')],
+    {
+      cwd: repo,
+      encoding: 'utf8',
+      timeout: 60000,
+      env: {
+        ...env,
+        ...owns(t),
+        PATH: `${bin}:${process.env.PATH}`,
+        CI_BASE: '',
+        CI_CLEAN: '',
+        CI_FULL: 'true',
+        CI_SHARD: '0/1',
+        CI_WORKERS: '1',
+        GITHUB_ACTIONS: '',
+        GITHUB_OUTPUT: '',
+        GITHUB_STEP_SUMMARY: '',
+        npm_execpath: stub,
+      },
+    },
+  )
+  assert.equal(status, 1)
+  assert.ok(Date.now() - started < 30000, `took ${Date.now() - started} ms`)
+  assert.equal(
+    stdout.slice(stdout.lastIndexOf('\nci: ') + 1).trimEnd(),
+    'ci: 1 failing tests\n  node  tests/one.test.mjs  did not stop what it started: could not verify cleanup: python3 took over 5 s',
+  )
+  // One that answers with something that isn't a process list.
+  writeFileSync(join(bin, 'python3'), '#!/bin/sh\necho "pid\tname"\n', {
+    mode: 0o755,
+  })
+  const garbled = spawnSync(process.execPath, [resolve('scripts/ci.mjs')], {
+    cwd: repo,
+    encoding: 'utf8',
+    timeout: 60000,
+    env: {
+      ...env,
+      ...owns(t),
+      PATH: `${bin}:${process.env.PATH}`,
+      CI_BASE: '',
+      CI_CLEAN: '',
+      CI_FULL: 'true',
+      CI_SHARD: '0/1',
+      CI_WORKERS: '1',
+      GITHUB_ACTIONS: '',
+      GITHUB_OUTPUT: '',
+      GITHUB_STEP_SUMMARY: '',
+      npm_execpath: stub,
+    },
+  })
+  assert.equal(
+    garbled.stdout.slice(garbled.stdout.lastIndexOf('\nci: ') + 1).trimEnd(),
+    'ci: 1 failing tests\n  node  tests/one.test.mjs  did not stop what it started: could not verify cleanup: python3 gave an unreadable line: pid\tname',
+  )
+})
+
+test('what a file owns is found exactly, through a check it runs itself', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'hibi-ci-owned-'))
+  t.after(() => removeFolder(root))
+  const repo = join(root, 'repo')
+  const ran = join(root, 'ran')
+  const held = join(root, 'held')
+  mkdirSync(held)
+  const stub = join(root, 'npm.cjs')
+  writeFileSync(stub, '')
+  const live = (body) =>
+    `import { spawn } from 'node:child_process'\nimport { appendFileSync, writeFileSync } from 'node:fs'\nimport test from 'node:test'\n${body}`
+  const files = {
+    '.gitignore': 'out/\n.cache/\n',
+    'tests/file-limit.mjs': '',
+    // Passes, after starting two processes that only look like its own: one
+    // names its tag in a command line, one inside another variable.
+    'tests/decoys.test.mjs': live(
+      "test('decoys', () => {\n  const tag = process.env.HIBI_CI_FILE\n  const words = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', `HIBI_CI_FILE=${tag}`], { detached: true, stdio: 'ignore', env: {} })\n  const value = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore', env: { NOTE: `x HIBI_CI_FILE=${tag}` } })\n  words.unref()\n  value.unref()\n  writeFileSync(`${process.env.HELD}/decoys`, `${words.pid}\\n${value.pid}`)\n  appendFileSync(process.env.RAN, 'decoys ')\n})\n",
+    ),
+    // Passes, leaving a process whose first argument is empty and whose tag is
+    // its only setting.
+    'tests/blank.test.mjs': live(
+      "test('blank', async () => {\n  const blank = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { argv0: '', detached: true, stdio: 'ignore', env: { HIBI_CI_FILE: process.env.HIBI_CI_FILE } })\n  blank.unref()\n  writeFileSync(`${process.env.HELD}/blank`, String(blank.pid))\n  appendFileSync(process.env.RAN, 'blank ')" +
+        throughALook +
+        '\n})\n',
+    ),
+    // Passes, leaving a process with no tag in its runner's process group.
+    'tests/bare.test.mjs': live(
+      "test('bare', () => {\n  const bare = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', env: {} })\n  bare.unref()\n  writeFileSync(`${process.env.HELD}/bare`, String(bare.pid))\n  appendFileSync(process.env.RAN, 'bare ')\n})\n",
+    ),
+    // Runs this check on a repo of its own, whose one test starts a process
+    // and never ends; stopped first, it takes the inner check's files along.
+    'tests/nested.test.mjs': `// ci: timeout 8 s (runs a check)\n${live(
+      `import { execFileSync, spawnSync } from 'node:child_process'\nimport { mkdirSync } from 'node:fs'\nimport { join } from 'node:path'\ntest('nested', () => {\n  appendFileSync(process.env.RAN, 'nested ')\n  const inner = join(process.env.NESTED, 'repo')\n  mkdirSync(join(inner, 'tests'), { recursive: true })\n  writeFileSync(join(inner, '.gitignore'), 'out/\\n.cache/\\n')\n  writeFileSync(join(inner, 'tests/file-limit.mjs'), '')\n  writeFileSync(join(inner, 'tests/deep.test.mjs'), "import { spawn } from 'node:child_process'\\nimport { writeFileSync } from 'node:fs'\\nimport test from 'node:test'\\ntest('deep', async () => {\\n  const deep = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' })\\n  writeFileSync(process.env.HELD + '/deep', String(deep.pid))\\n  await new Promise(() => {})\\n})\\n")\n  for (const args of [['init', '-q'], ['config', 'user.name', 'ci'], ['config', 'user.email', 'ci@example.com'], ['add', '.'], ['commit', '-qm', 'first']]) execFileSync('git', args, { cwd: inner })\n  const { NODE_TEST_CONTEXT, ...outer } = process.env\n  spawnSync(process.execPath, [process.env.CHECK], { cwd: inner, stdio: 'ignore', env: outer })\n})\n`,
+    )}`,
+  }
+  // Windows can't show a process's environment, so there a file owns every
+  // process it started, look-alikes included.
+  if (process.platform === 'win32') delete files['tests/decoys.test.mjs']
+  for (const [file, source] of Object.entries(files)) {
+    mkdirSync(dirname(join(repo, file)), { recursive: true })
+    writeFileSync(join(repo, file), source)
+  }
+  const git = (...args) =>
+    execFileSync('git', args, { cwd: repo, stdio: 'pipe' })
+  git('init', '-q')
+  git('config', 'user.name', 'ci')
+  git('config', 'user.email', 'ci@example.com')
+  git('add', '.')
+  git('commit', '-qm', 'first')
+  const nested = join(root, 'nested')
+  mkdirSync(nested)
+  let pids = []
+  // Registered first, so it runs first: before what's noted is stopped below.
+  const owned = owns(t)
+  t.after(() => {
+    for (const pid of pids)
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch {
+        /* Stopped, as it should be. */
+      }
+  })
+  writeFileSync(ran, '')
+  const { NODE_TEST_CONTEXT: _, ...env } = process.env
+  const { status, stdout } = spawnSync(
+    process.execPath,
+    [resolve('scripts/ci.mjs')],
+    {
+      cwd: repo,
+      encoding: 'utf8',
+      timeout: 120000,
+      env: {
+        ...env,
+        ...owned,
+        CHECK: resolve('scripts/ci.mjs'),
+        HELD: held,
+        NESTED: nested,
+        RAN: ran,
+        CI_BASE: '',
+        CI_CLEAN: '',
+        CI_FULL: 'true',
+        CI_SHARD: '0/1',
+        CI_WORKERS: '1',
+        GITHUB_ACTIONS: '',
+        GITHUB_OUTPUT: '',
+        GITHUB_STEP_SUMMARY: '',
+        npm_execpath: stub,
+      },
+    },
+  )
+  pids = readdirSync(held).flatMap((name) =>
+    readFileSync(join(held, name), 'utf8').trim().split('\n').map(Number),
+  )
+  assert.equal(status, 1)
+  assert.deepEqual(
+    readFileSync(ran, 'utf8').trim().split(' ').sort(),
+    process.platform === 'win32'
+      ? ['bare', 'blank', 'nested']
+      : ['bare', 'blank', 'decoys', 'nested'],
+  )
+  // On Windows a process started without detached ends with its parent, so
+  // there the bare file leaves nothing behind.
+  assert.match(
+    stdout.slice(stdout.lastIndexOf('\nci: ') + 1).trimEnd(),
+    process.platform === 'win32'
+      ? /^ci: 2 failing tests\n {2}node {2}tests\/blank\.test\.mjs {2}did not stop what it started: left node(?:\.exe)? \d+ running\n {2}node {2}tests\/nested\.test\.mjs {2}did not finish within 8 s: stopped with everything it started$/
+      : /^ci: 3 failing tests\n {2}node {2}tests\/bare\.test\.mjs {2}did not stop what it started: left node(?:\.exe)? \d+ running\n {2}node {2}tests\/blank\.test\.mjs {2}did not stop what it started: left node(?:\.exe)? \d+ running\n {2}node {2}tests\/nested\.test\.mjs {2}did not finish within 8 s: stopped with everything it started$/,
+  )
+  // Only look-alikes: left alone.
+  if (process.platform !== 'win32')
+    for (const pid of readFileSync(join(held, 'decoys'), 'utf8')
+      .split('\n')
+      .map(Number))
+      process.kill(pid, 0)
+  // What was the files' own is stopped, the inner check's too.
+  for (const name of ['bare', 'blank', 'deep']) {
+    const pid = Number(readFileSync(join(held, name), 'utf8'))
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }, name)
+  }
+})
+
+// Windows can't run here: its process look stands in, reading this machine's
+// process table in the shape Win32_Process gives. A test can rewrite what it
+// shows through $ROOT/rewrite.json: {parent: {pid: parent}, created: {pid: ms},
+// rows: [[pid, parent, created, name]]}.
+const windowsLook = `const { execFileSync } = require('node:child_process')
+const fs = require('node:fs')
+const start = Date.now()
+fs.appendFileSync(process.env.LOOKS, 'look\\n')
+if (process.env.LOOK_FAILS) {
+  // Not before the file has noted that it's running: what's stopped then is a
+  // whole tree, not one still being started.
+  for (const end = Date.now() + 30000; Date.now() < end && !fs.readFileSync(process.env.NOTES, 'utf8'); )
+    execFileSync('sleep', ['0.05'])
+  process.exit(1)
+}
+if (process.env.LOOK_GARBLED) {
+  console.log('x\ty\tz\tw')
+  process.exit(0)
+}
+// A cold runner: every look that starts in the first COLD_MS after the first
+// look began ends no sooner than that.
+if (process.env.COLD_MS) {
+  try {
+    fs.writeFileSync(process.env.ROOT + '/cold', String(start), { flag: 'wx' })
+  } catch {}
+  const warm = Number(fs.readFileSync(process.env.ROOT + '/cold', 'utf8')) + Number(process.env.COLD_MS)
+  if (Date.now() < warm) execFileSync('sleep', [String((warm - Date.now()) / 1000)])
+}
+let rewrite = {}
+try {
+  rewrite = JSON.parse(fs.readFileSync(process.env.ROOT + '/rewrite.json', 'utf8'))
+} catch {}
+// Win32_Process names the executable. ps does too on macOS, but on Linux it
+// names the main thread, which Node calls MainThread.
+const image = (pid, name) => {
+  try {
+    return fs.readlinkSync('/proc/' + pid + '/exe').split('/').at(-1)
+  } catch {
+    return name.join(' ').split('/').at(-1)
+  }
+}
+const seconds = (elapsed) => elapsed.split(/[-:]/).map(Number).reduce((sum, part, index, parts) => sum + part * [86400, 3600, 60, 1].slice(-parts.length)[index], 0)
+const rows = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,etime=,comm='], { encoding: 'utf8' }).trim().split('\\n').map((line) => line.trim().split(/\\s+/))
+fs.appendFileSync(process.env.ROOT + '/listed', JSON.stringify({ start, pids: rows.map(([pid]) => pid) }) + '\\n')
+const listed = fs.readFileSync(process.env.ROOT + '/listed', 'utf8').trim().split('\\n').map((line) => JSON.parse(line))
+for (const [pid, parent, elapsed, ...name] of rows) {
+  let created = rewrite.created?.[pid] ?? Date.now() - seconds(elapsed) * 1000
+  let named = rewrite.parent?.[pid] ?? parent
+  // Said to be its parent's child, started a while after the last look that
+  // saw the parent began.
+  const late = rewrite.late?.[pid]
+  const seen = late && listed.findLast((look) => look.pids.includes(String(late.parent)))
+  if (seen) {
+    named = late.parent
+    created = seen.start + late.after
+  }
+  console.log([pid, named, created, image(pid, name)].join('\\t'))
+}
+for (const row of rewrite.rows ?? []) console.log(row.join('\\t'))
+// A slow look: what it read is as old as when it started.
+if (process.env.LOOK_DELAY) execFileSync('sleep', [String(process.env.LOOK_DELAY / 1000)])
+`
+// taskkill /T as Windows has it: the tree is walked from a live root, and a
+// root that's already gone is exit 128 with nothing killed.
+const windowsKill = `const { execFileSync } = require('node:child_process')
+const root = Number(process.argv[process.argv.indexOf('/pid') + 1])
+try {
+  process.kill(root, 0)
+} catch {
+  process.exit(128)
+}
+const rows = execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\\n').map((line) => line.trim().split(/\\s+/).map(Number))
+const kill = (pid) => {
+  for (const [child, parent] of rows) if (parent === pid) kill(child)
+  try {
+    process.kill(pid, 'SIGKILL')
+  } catch {}
+}
+kill(root)
+`
+const onWindows = async (
+  t,
+  files,
+  { lookFails = false, garbled = false, lookDelay, coldMs, during } = {},
+) => {
+  const root = mkdtempSync(join(tmpdir(), 'hibi-ci-windows-'))
+  const repo = join(root, 'repo')
+  const bin = join(root, 'bin')
+  const notes = join(root, 'notes')
+  const looks = join(root, 'looks')
+  const stub = join(root, 'npm.cjs')
+  const windows = join(root, 'windows.mjs')
+  const pids = new Set()
+  // Registered first, so it runs first: before what's noted is stopped below.
+  const owned = owns(t)
+  t.after(() => {
+    for (const pid of pids)
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch {
+        /* Stopped, as it should be. */
+      }
+    removeFolder(root)
+  })
+  writeFileSync(stub, '')
+  writeFileSync(notes, '')
+  writeFileSync(looks, '')
+  mkdirSync(bin)
+  writeFileSync(
+    windows,
+    "Object.defineProperty(process, 'platform', { value: 'win32' })\n",
+  )
+  writeFileSync(join(root, 'look.cjs'), windowsLook)
+  writeFileSync(join(root, 'kill.cjs'), windowsKill)
+  writeFileSync(
+    join(bin, 'taskkill'),
+    `#!/bin/sh\nexec "${process.execPath}" "${join(root, 'kill.cjs')}" "$@"\n`,
+    { mode: 0o755 },
+  )
+  // A shell wrapper: a #! line can't hold a node path with a space in it.
+  writeFileSync(
+    join(bin, 'powershell.exe'),
+    `#!/bin/sh\nexec "${process.execPath}" "${join(root, 'look.cjs')}" "$@"\n`,
+    { mode: 0o755 },
+  )
+  for (const [file, source] of Object.entries({
+    '.gitignore': 'out/\n.cache/\n',
+    'tests/file-limit.mjs': '',
+    ...files,
+  })) {
+    mkdirSync(dirname(join(repo, file)), { recursive: true })
+    writeFileSync(join(repo, file), source)
+  }
+  const git = (...args) =>
+    execFileSync('git', args, { cwd: repo, stdio: 'pipe' })
+  git('init', '-q')
+  git('config', 'user.name', 'ci')
+  git('config', 'user.email', 'ci@example.com')
+  git('add', '.')
+  git('commit', '-qm', 'first')
+  const read = () =>
+    readFileSync(notes, 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line))
+  const note = (key) => read().find((entry) => entry.key === key)?.value
+  const noted = async (key) => {
+    for (let wait = 0; wait < 600 && note(key) === undefined; wait++)
+      await new Promise((done) => setTimeout(done, 50))
+    return note(key)
+  }
+  const { NODE_TEST_CONTEXT: _, ...env } = process.env
+  const started = Date.now()
+  const check = spawn(
+    process.execPath,
+    ['--import', windows, resolve('scripts/ci.mjs')],
+    {
+      cwd: repo,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: {
+        ...env,
+        ...owned,
+        PATH: `${bin}:${process.env.PATH}`,
+        ROOT: root,
+        NOTES: notes,
+        LOOKS: looks,
+        LOOK_FAILS: lookFails ? '1' : '',
+        LOOK_GARBLED: garbled ? '1' : '',
+        LOOK_DELAY: lookDelay ? String(lookDelay) : '',
+        COLD_MS: coldMs ? String(coldMs) : '',
+        CI_BASE: '',
+        CI_CLEAN: '',
+        CI_FULL: 'true',
+        CI_SHARD: '0/1',
+        CI_WORKERS: '1',
+        GITHUB_ACTIONS: '',
+        GITHUB_OUTPUT: '',
+        GITHUB_STEP_SUMMARY: '',
+        npm_execpath: stub,
+      },
+    },
+  )
+  t.after(() => check.kill('SIGKILL'))
+  let stdout = ''
+  check.stdout.on('data', (chunk) => {
+    stdout += chunk
+  })
+  const timer = setTimeout(() => check.kill('SIGKILL'), 120000)
+  const closed = new Promise((done) =>
+    check.once('close', (status) => done(status)),
+  )
+  await during?.({ root, noted, pids })
+  const status = await closed
+  clearTimeout(timer)
+  for (const { value } of read()) if (Number.isInteger(value)) pids.add(value)
+  return {
+    status,
+    ms: Date.now() - started,
+    reds: stdout.slice(stdout.lastIndexOf('\nci: ') + 1).trimEnd(),
+    looked: readFileSync(looks, 'utf8').length > 0,
+    listed: existsSync(join(root, 'listed'))
+      ? readFileSync(join(root, 'listed'), 'utf8')
+          .trim()
+          .split('\n')
+          .map((line) => JSON.parse(line))
+      : [],
+    note,
+  }
+}
+// A test file that can note what it started, in the shape onWindows reads.
+const noting = (body, first = '') =>
+  `${first}\nimport { spawn } from 'node:child_process'\nimport { appendFileSync, existsSync } from 'node:fs'\nimport test from 'node:test'\nconst note = (key, value) => appendFileSync(process.env.NOTES, JSON.stringify({ key, value }) + '\\n')\nconst hold = () => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' })\ntest('file', async () => {\n${body}\n})\n`
+// A killed process stays listed until its parent collects it: that one is
+// dead too.
+const state = (pid) =>
+  spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], {
+    encoding: 'utf8',
+  }).stdout.trim()
+const gone = (pid) => !state(pid) || state(pid).startsWith('Z')
+// A kill can land just before the check ends and the process take a moment to
+// go: waits for that, briefly, and fails with what's still running.
+const stopped = async (pid, label) => {
+  for (let wait = 0; wait < 60 && !gone(pid); wait++)
+    await new Promise((done) => setTimeout(done, 50))
+  assert.ok(gone(pid), `${label} (${state(pid)})`)
+}
+const off = process.platform === 'win32' ? 'runs natively there' : false
+
+test('on Windows, a file owns its process tree, and what it had to stop is named', {
+  skip: off,
+}, async (t) => {
+  const run = await onWindows(t, {
+    // Passes, leaving behind a process it started a while before.
+    'tests/leak.test.mjs': noting(
+      "const left = hold()\nleft.unref()\nnote('leak', left.pid)\nawait new Promise((done) => setTimeout(done, 3000))",
+    ),
+    'tests/spin.test.mjs': noting(
+      "note('held', hold().pid)\nfor (const end = Date.now() + 60000; Date.now() < end; );",
+      '// ci: timeout 2 s (spins)',
+    ),
+  })
+  assert.equal(run.status, 1)
+  assert.ok(run.ms < 45000, `took ${run.ms} ms`)
+  // The Windows look ran, not the one this machine has.
+  assert.ok(run.looked)
+  assert.match(
+    run.reds,
+    /^ci: 2 failing tests\n {2}node {2}tests\/leak\.test\.mjs {2}did not stop what it started: left node \d+ running\n {2}node {2}tests\/spin\.test\.mjs {2}did not finish within 2 s: stopped with everything it started$/,
+  )
+  for (const key of ['leak', 'held']) await stopped(run.note(key), key)
+})
+
+test('on Windows, a leak is learned while its file runs, with no other file to look', {
+  skip: off,
+}, async (t) => {
+  const run = await onWindows(t, {
+    'tests/leak.test.mjs': noting(
+      "const left = hold()\nleft.unref()\nnote('leak', left.pid)\nawait new Promise((done) => setTimeout(done, 3000))",
+    ),
+  })
+  assert.match(
+    run.reds,
+    /^ci: 1 failing tests\n {2}node {2}tests\/leak\.test\.mjs {2}did not stop what it started: left node \d+ running$/,
+  )
+  await stopped(run.note('leak'), 'leak')
+})
+
+test("on Windows, a process that took a used id is not the file's, nor its child", {
+  skip: off,
+}, async (t) => {
+  // A worker is learned and exits; an unrelated process takes its id and
+  // starts a child after the file did.
+  let decoy
+  const reused = await onWindows(
+    t,
+    {
+      'tests/reuse.test.mjs': noting(
+        "const worker = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 3500)'], { stdio: 'ignore' })\nnote('worker', worker.pid)\nawait new Promise((done) => worker.once('exit', done))\nnote('gone', 1)\nwhile (!existsSync(process.env.ROOT + '/rewrite.json')) await new Promise((done) => setTimeout(done, 50))\nawait new Promise((done) => setTimeout(done, 5000))",
+      ),
+    },
+    {
+      during: async ({ root, noted, pids }) => {
+        await noted('gone')
+        const worker = await noted('worker')
+        const child = spawn(
+          process.execPath,
+          ['-e', 'setInterval(() => {}, 1000)'],
+          { detached: true, stdio: 'ignore' },
+        )
+        child.unref()
+        pids.add(child.pid)
+        decoy = child.pid
+        writeFileSync(
+          join(root, 'rewrite.json'),
+          JSON.stringify({
+            parent: { [decoy]: worker },
+            rows: [[worker, 1, Date.now(), 'unrelated.exe']],
+          }),
+        )
+      },
+    },
+  )
+  assert.equal(reused.status, 0, reused.reds)
+  assert.ok(!gone(decoy), 'the reused id claimed an unrelated child')
+  // With the worker gone from the table, a process named as its child still
+  // isn't one if it started after the worker was last seen, or before it.
+  for (const late of [true, false]) {
+    let stranger
+    const orphaned = await onWindows(
+      t,
+      {
+        'tests/reuse.test.mjs': noting(
+          `${late ? '' : "note('early', 1)\nwhile (!existsSync(process.env.ROOT + '/stranger')) await new Promise((done) => setTimeout(done, 50))\nawait new Promise((done) => setTimeout(done, 4000))\n"}const worker = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 3500)'], { stdio: 'ignore' })\nnote('worker', worker.pid)\nawait new Promise((done) => worker.once('exit', done))\nnote('gone', 1)\nwhile (!existsSync(process.env.ROOT + '/rewrite.json')) await new Promise((done) => setTimeout(done, 50))\nawait new Promise((done) => setTimeout(done, 5000))`,
+        ),
+      },
+      {
+        during: async ({ root, noted, pids }) => {
+          const start = () => {
+            const child = spawn(
+              process.execPath,
+              ['-e', 'setInterval(() => {}, 1000)'],
+              { detached: true, stdio: 'ignore' },
+            )
+            child.unref()
+            pids.add(child.pid)
+            return child.pid
+          }
+          if (!late) {
+            await noted('early')
+            stranger = start()
+            writeFileSync(join(root, 'stranger'), '')
+          }
+          await noted('gone')
+          // Two looks after the worker left, so its last sighting is old.
+          await new Promise((done) => setTimeout(done, 4500))
+          if (late) stranger = start()
+          writeFileSync(
+            join(root, 'rewrite.json'),
+            JSON.stringify({ parent: { [stranger]: await noted('worker') } }),
+          )
+        },
+      },
+    )
+    assert.equal(
+      orphaned.status,
+      0,
+      `${late ? 'late' : 'early'}: ${orphaned.reds}`,
+    )
+    assert.ok(!gone(stranger), late ? 'started after' : 'started before')
+  }
+  // A learned helper later seen with another start time is another process.
+  const renewed = await onWindows(
+    t,
+    {
+      'tests/renewed.test.mjs': noting(
+        "const left = hold()\nleft.unref()\nnote('held', left.pid)\nawait new Promise((done) => setTimeout(done, 3000))\nnote('learned', 1)\nwhile (!existsSync(process.env.ROOT + '/rewrite.json')) await new Promise((done) => setTimeout(done, 50))",
+      ),
+    },
+    {
+      during: async ({ root, noted }) => {
+        await noted('learned')
+        writeFileSync(
+          join(root, 'rewrite.json'),
+          JSON.stringify({
+            created: { [await noted('held')]: Date.now() + 5000 },
+          }),
+        )
+      },
+    },
+  )
+  assert.equal(renewed.status, 0, renewed.reds)
+  assert.ok(!gone(renewed.note('held')), 'a reused id was killed')
+  // Rightly left running by the check, so stopped here: it carries the tag.
+  process.kill(renewed.note('held'), 'SIGKILL')
+})
+
+test("on Windows, a look's rows are as old as its start, however long it takes", {
+  skip: off,
+}, async (t) => {
+  let stranger
+  const run = await onWindows(
+    t,
+    {
+      // Its worker outlives it, so the check's own looks see the worker too.
+      'tests/slow.test.mjs': noting(
+        "const worker = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], { stdio: 'ignore' })\nworker.unref()\nnote('worker', worker.pid)\nawait new Promise((done) => setTimeout(done, 6000))\nnote('ending', String(Date.now()))",
+      ),
+    },
+    {
+      lookDelay: 2000,
+      during: async ({ root, noted, pids }) => {
+        const worker = await noted('worker')
+        const child = spawn(
+          process.execPath,
+          ['-e', 'setInterval(() => {}, 1000)'],
+          { detached: true, stdio: 'ignore' },
+        )
+        child.unref()
+        pids.add(child.pid)
+        stranger = child.pid
+        // Said to start 2 s after the last look that saw the worker began: a
+        // second past when the worker was last seen, but before that look
+        // ended.
+        writeFileSync(
+          join(root, 'rewrite.json'),
+          JSON.stringify({
+            late: { [stranger]: { parent: worker, after: 2000 } },
+          }),
+        )
+      },
+    },
+  )
+  assert.equal(run.status, 0, run.reds)
+  assert.ok(
+    !gone(stranger),
+    'a process started after its parent was last seen was claimed',
+  )
+  // Looks while the file ran and the check's own after it ended both saw it.
+  const worker = String(run.note('worker'))
+  const ending = Number(run.note('ending'))
+  const saw = run.listed
+    .filter(({ pids }) => pids.includes(worker))
+    .map(({ start }) => start - ending)
+  assert.ok(
+    saw.some((at) => at < 0) && saw.some((at) => at > 0),
+    `looks that saw the worker, from the file's end: ${saw.join(', ')} ms`,
+  )
+})
+
+// PowerShell's first start on a fresh runner can take over 20 s while it
+// builds its module cache (actions/runner-images#8380).
+test("on Windows, a first look past the look limit isn't charged to the first files' cleanup", {
+  skip: off,
+}, async (t) => {
+  const run = await onWindows(
+    t,
+    { 'tests/quick.test.mjs': noting("note('ran', process.pid)") },
+    { coldMs: 25000 },
+  )
+  assert.equal(run.status, 0, run.reds)
+})
+
+test('on Windows, a look that fails still stops a file past its time', {
+  skip: off,
+}, async (t) => {
+  const run = await onWindows(
+    t,
+    {
+      'tests/spin.test.mjs': noting(
+        "note('worker', process.pid)\nfor (const end = Date.now() + 40000; Date.now() < end; );",
+        '// ci: timeout 2 s (spins)',
+      ),
+    },
+    { lookFails: true },
+  )
+  assert.ok(run.ms < 30000, `the check waited ${run.ms} ms`)
+  // Not only the runner: the process running the file stops too.
+  await stopped(run.note('worker'), 'the spinning file kept running')
+  assert.match(
+    run.reds,
+    /^ci: 2 failing tests\n {2}node {2}tests\/spin\.test\.mjs {2}did not finish within 2 s: stopped, but what it started could not be checked\n {2}node {2}tests\/spin\.test\.mjs {2}did not stop what it started: could not verify cleanup: powershell\.exe exited 1$/,
+  )
+})
+
+test('on Windows, an unreadable look is a red, and a late child of a live parent is owned', {
+  skip: off,
+}, async (t) => {
+  const garbled = await onWindows(
+    t,
+    { 'tests/one.test.mjs': noting("note('one', 1)") },
+    { garbled: true },
+  )
+  assert.equal(
+    garbled.reds,
+    'ci: 1 failing tests\n  node  tests/one.test.mjs  did not stop what it started: could not verify cleanup: powershell.exe gave an unreadable line: x\ty\tz\tw',
+  )
+  // A parent seen at many looks starts a child well after its first: the
+  // child is still the file's.
+  const late = await onWindows(t, {
+    'tests/late.test.mjs': noting(
+      "const parent = spawn(process.execPath, ['-e', \"setTimeout(() => { const child = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' }); require('node:fs').appendFileSync(process.env.NOTES, JSON.stringify({ key: 'child', value: child.pid }) + '\\\\n') }, 4500); setInterval(() => {}, 1000)\"], { detached: true, stdio: 'ignore' })\nparent.unref()\nnote('parent', parent.pid)\nawait new Promise((done) => setTimeout(done, 7000))",
+    ),
+  })
+  assert.match(
+    late.reds,
+    /^ci: 1 failing tests\n {2}node {2}tests\/late\.test\.mjs {2}did not stop what it started: left node \d+, node \d+ running$/,
+  )
+  for (const key of ['parent', 'child']) await stopped(late.note(key), key)
 })

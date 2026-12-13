@@ -261,7 +261,7 @@ export function createDocumentJournal(
             () =>
               reject(
                 new Error(
-                  'Document recovery timed out. Your pending edits are kept; retry saving.',
+                  'Document recovery timed out. Your pending edits are kept. Retry saving.',
                 ),
               ),
             options.timeoutMs,
@@ -308,7 +308,7 @@ export function createDocumentJournal(
         : (options.maximumBulkBytes ?? 40 * 1024 * 1024)
     if (pendingBytes + inFlightBytes + bytes > maximum)
       throw new Error(
-        'Document recovery is full. Your accepted edits are kept; retry saving before editing again.',
+        'Document recovery is full. Your accepted edits are kept. Retry saving before editing again.',
       )
   }
   const scheduleRetry = () => {

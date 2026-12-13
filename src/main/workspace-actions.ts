@@ -9,7 +9,7 @@ import {
   resolve,
   sep,
 } from 'node:path'
-import type { BrowserWindow } from 'electron'
+import { type BrowserWindow, shell } from 'electron'
 import type { WorkspaceTarget } from '../shared/foundation-contracts'
 import type { WorkspaceActionResult } from '../shared/workspace'
 import {
@@ -85,6 +85,15 @@ export function workspaceClipboardPaths(
       return absolute
     })
     .join('\n')
+}
+
+/** Shows one workspace entry in the system file manager, resolving its path in main. */
+export async function revealWorkspaceEntry(path: unknown, target: unknown) {
+  if (!isCurrentWorkspaceTarget(target))
+    throw new Error('The workspace changed, so the item was not shown.')
+  const base = workspaceRoot()
+  if (!base) throw new Error('Open a workspace first.')
+  shell.showItemInFolder(await resolveWorkspaceEntry(base, path))
 }
 async function unique(parent: string, name: string) {
   const extension = extname(name),

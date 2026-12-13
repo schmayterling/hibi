@@ -98,6 +98,10 @@ test('compact filters reset preferences, keep addon rows stable, and install rev
   await clickMenu(app, 'Settings')
   await page.getByRole('tab', { name: /^addon manager$/i, exact: true }).click()
   const addons = page.locator('#settings-addons')
+  const installedTab = addons.getByRole('tab', { name: /^installed$/i })
+  const panel = await installedTab.getAttribute('aria-controls')
+  assert.equal(await page.locator(`#${panel}`).count(), 1)
+  assert.equal(await addons.getByRole('tabpanel').getAttribute('id'), panel)
   const categoryButtons = addons.getByRole('group', {
     name: /addon categories/i,
   })

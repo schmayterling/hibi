@@ -755,7 +755,12 @@ function normalizeTables(
       )
       const row = (cells: string[]) =>
         `| ${widths.map((width, index) => (cells[index] ?? '').padEnd(width)).join(' | ')} |`
-      const delimiter = `| ${widths.map((width, index) => `${align[index] === 'left' || align[index] === 'center' ? ':' : ''}${'-'.repeat(width)}${align[index] === 'right' || align[index] === 'center' ? ':' : ''}`).join(' | ')} |`
+      const delimiterCell = (width: number, index: number) => {
+        const leftColon = align[index] === 'left' || align[index] === 'center'
+        const rightColon = align[index] === 'right' || align[index] === 'center'
+        return `${leftColon ? ':' : ''}${'-'.repeat(width)}${rightColon ? ':' : ''}`
+      }
+      const delimiter = `| ${widths.map(delimiterCell).join(' | ')} |`
       const formatted = [
         row(rows[0] ?? []),
         delimiter,
@@ -990,7 +995,8 @@ export function splitAction(
     insert += `\n\n${prefix}`
   if (!left && !right && range.from === 0 && range.to === state.doc.length)
     insert = id === 'table' ? table : '---\n\n'
-  let cursor = caret >= 0 ? caret : right ? afterCaret : insert.length
+  let cursor = right ? afterCaret : insert.length
+  if (caret >= 0) cursor = caret
   if (quote) {
     let at = 0,
       removed = 0

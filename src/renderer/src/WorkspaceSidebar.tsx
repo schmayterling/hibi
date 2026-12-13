@@ -78,6 +78,8 @@ export function WorkspaceSidebar({
   isCurrent,
   onOpen,
   onFile,
+  onFileToRight,
+  platform,
   tabs,
   onRefresh,
   commands,
@@ -97,6 +99,9 @@ export function WorkspaceSidebar({
   isCurrent: () => boolean
   onOpen: () => void
   onFile: (path: string, target?: WorkspaceTarget) => Promise<boolean>
+  /** Present when a note is on screen and a file can open beside it. */
+  onFileToRight?: (path: string, target?: WorkspaceTarget) => Promise<boolean>
+  platform: string
   /** Each opened file gets its own tab, so a group can open together. */
   tabs: boolean
   onRefresh: () => void
@@ -132,11 +137,10 @@ export function WorkspaceSidebar({
   const scope = `${workspace?.id}:${workspace?.workspaceGeneration}:${workspace?.activePath}`
   const [picked, setPicked] = useState({ scope: '', ids: [] as string[] })
   const activePath = workspace?.activePath
-  const selection = useMemo(
-    () =>
-      picked.scope === scope ? picked.ids : activePath ? [activePath] : [],
-    [picked, scope, activePath],
-  )
+  const selection = useMemo(() => {
+    if (picked.scope === scope) return picked.ids
+    return activePath ? [activePath] : []
+  }, [picked, scope, activePath])
   useLayoutEffect(() => {
     explorerDecorations.setWorkspace(workspace)
   }, [workspace])
@@ -225,6 +229,12 @@ export function WorkspaceSidebar({
           onAction,
           create,
           rename: setEditing,
+          ...(onFileToRight
+            ? {
+                openToRight: (path) => onFileToRight(path, target ?? undefined),
+              }
+            : {}),
+          ...(target ? { reveal: { target, platform } } : {}),
         }),
         ...(context
           ? contributions.map((command, index) => ({

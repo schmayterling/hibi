@@ -1,4 +1,4 @@
-import { BadgeCheck } from 'lucide-react'
+import { BadgeCheck, TriangleAlert } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type {
@@ -198,8 +198,9 @@ function AddonInstallChooser({
                   </p>
                 )}
                 {candidate.trust?.status === 'unsigned' && (
-                  <p className="addon-metadata">
-                    <span>Unsigned</span>
+                  <p className="addon-notice" data-tone="warning">
+                    <TriangleAlert aria-hidden="true" size={14} />
+                    Unsigned
                   </p>
                 )}
                 <p>{`Folder: ${candidate.folder}`}</p>

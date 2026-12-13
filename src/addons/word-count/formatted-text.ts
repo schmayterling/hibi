@@ -2,7 +2,13 @@ import { decodeHTMLStrict } from 'entities'
 import type { Marked, Token, TokenizerExtension, Tokens } from 'marked'
 import { customBodyFeatures } from '../../shared/formatted-custom-body.ts'
 import { BlockTokenizer } from '../../shared/marked-blocks.ts'
+import {
+  footnoteLabel,
+  footnoteReference,
+  rememberFootnote,
+} from '../../shared/marked-footnote-reference.ts'
 import { markedGithubFootnote } from '../../shared/marked-footnotes.ts'
+import { inlineStart } from '../../shared/marked-inline-start.ts'
 import {
   disabledToken,
   type NoteSyntax,
@@ -61,7 +67,7 @@ export function countParser(syntax: CountSyntax) {
   return parser
 }
 
-const footnoteKey = (label: string) => `\u0000footnote:${label.toLowerCase()}`
+const footnoteKey = (label: string) => `\u0000footnote:${footnoteLabel(label)}`
 
 /** Reuse the definition grammar, with per-document reference ownership instead of exporter state. */
 function countFootnotes(parser: Marked) {
@@ -89,12 +95,11 @@ function countFootnotes(parser: Marked) {
       {
         name: 'footnoteRef',
         level: 'inline',
-        start: (source) => source.indexOf('[^'),
-        tokenizer(source) {
-          const match = /^\[\^([^\]\s]+)\]/.exec(source)
-          if (match?.[1] && this.lexer.tokens.links[footnoteKey(match[1])])
-            return { type: 'footnoteRef', raw: match[0] }
-        },
+        ...inlineStart('[^', function (source, tokens) {
+          const match = footnoteReference(this.lexer, source, tokens)
+          if (match && this.lexer.tokens.links[footnoteKey(match.label)])
+            return { type: 'footnoteRef', raw: match.raw }
+        }),
       },
     ],
   })
@@ -109,16 +114,21 @@ function lex(source: string, syntax: ProjectionSyntax) {
   if (syntax.references)
     lexer.tokens.links = new Proxy(Object.create(null), {
       get: (local, name) =>
-        typeof name === 'string'
-          ? Object.hasOwn(local, name)
-            ? local[name]
-            : syntax.references?.[name]
-          : undefined,
+        name === Symbol.iterator && syntax.references
+          ? Reflect.get(syntax.references, name)
+          : typeof name === 'string'
+            ? Object.hasOwn(local, name)
+              ? local[name]
+              : syntax.references?.[name]
+            : undefined,
       set: (local, name, value) => {
         local[name] = value
         return true
       },
     })
+  for (const key of Object.keys(syntax.references ?? {}))
+    if (key.startsWith(footnoteKey('')))
+      rememberFootnote(lexer, key.slice(footnoteKey('').length))
   const tokens = lexer.lex(source)
   maskDisabled(tokens, syntax)
   return tokens
@@ -193,6 +203,16 @@ function maskDisabled(tokens: Token[], syntax: CountSyntax) {
 const trailingBlankLines = /\n[^\S\n]*(?:\n[^\S\n]*)+$/
 const taskLine = /^\s*[-+*]\s+\[([ xX])\]\s+(.*)$/
 const taskMarker = /^\[[ xX]\](?:[ \t\n]|$)/
+
+/** A setext `-` underline that the rich view reads as an empty list item. */
+const loneDash = /\n[ \t]*-[ \t]*\n?$/
+const tasksEnabled = (syntax: ProjectionSyntax) =>
+  syntax.gfm && !syntax.disabledFeatures.includes('markdown.tasks')
+/** A marker with no text that opens the item's first paragraph: the rich view's empty task. */
+const emptyTask = (entry: Tokens.ListItem, syntax: ProjectionSyntax) =>
+  tasksEnabled(syntax) &&
+  taskMarker.test(entry.text) &&
+  (entry.tokens[0]?.type === 'text' || entry.tokens[0]?.type === 'paragraph')
 
 function decodeEntities(text: string) {
   return text.replace(
@@ -291,10 +311,11 @@ function listItem(
 
 /** An ordered list item: its blocks, with no paragraph added or blank lines kept. */
 function orderedItem(
-  tokens: readonly Token[],
+  entry: Tokens.ListItem,
   syntax: ProjectionSyntax,
   out: string[],
 ) {
+  const { tokens } = entry
   // Native ordered items parse a leading alert marker apart from following quotes.
   if (tokens[0]?.type === 'githubAlert') {
     const [first, ...rest] = tokens
@@ -306,10 +327,10 @@ function orderedItem(
     children(rest, syntax, out, true)
     return
   }
-  let checkbox = ''
   const firstParagraph = tokens.findIndex(
     (token) => token.type === 'text' || token.type === 'paragraph',
   )
+  const empty = emptyTask(entry, syntax)
   for (const [index, original] of tokens.entries()) {
     let token = original
     if (token.type === 'githubAlert')
@@ -324,30 +345,31 @@ function orderedItem(
       }
     // the native ordered tokenizer trims its main paragraph before inline lexing.
     if (index === firstParagraph && 'tokens' in token && token.tokens) {
+      let parts = token.tokens
+      // An empty task's marker lexes as a link when the note defines it.
+      if (empty && parts[0]?.type === 'link') parts = parts.slice(1)
       token = {
         ...token,
-        tokens: token.tokens.map((part, at, all) => {
+        tokens: parts.map((part, at, all) => {
           if (part.type !== 'text') return part
           let raw = part.raw
-          if (at === 0) raw = raw.trimStart()
+          if (at === 0) {
+            raw = raw.trimStart()
+            if (empty) raw = raw.replace(/^\[[ xX]\]/, '').trimStart()
+          }
           if (at === all.length - 1) raw = raw.trimEnd()
           return { ...part, raw }
         }),
       }
     }
-    if (token.type === 'checkbox') {
-      // Ordered items are no tasks: the box stays text.
-      checkbox = token.raw
-      continue
-    }
+    if (token.type === 'checkbox') continue
     if (token.type === 'text' && 'tokens' in token && token.tokens) {
-      out.push('\n', checkbox)
+      out.push('\n')
       inline(token.tokens, out)
     } else if (token.type === 'paragraph') {
-      out.push('\n', checkbox)
+      out.push('\n')
       inline((token as Tokens.Paragraph).tokens, out)
     } else block(token, syntax, out)
-    checkbox = ''
   }
 }
 
@@ -360,16 +382,21 @@ function list(token: Tokens.List, syntax: ProjectionSyntax, out: string[]) {
     out.push('\n')
     for (const entry of token.items) {
       out.push('\n')
-      orderedItem(entry.tokens, syntax, out)
+      orderedItem(entry, syntax, out)
     }
     return
   }
   let task: boolean | null = null
   let blank: string | null = null
-  const taskEnabled =
-    syntax.gfm && !syntax.disabledFeatures.includes('markdown.tasks')
   const taskEntry = (entry: Tokens.ListItem) =>
-    taskEnabled && (entry.task || taskMarker.test(entry.text))
+    tasksEnabled(syntax) &&
+    (entry.task ||
+      emptyTask(entry, syntax) ||
+      // The rich view reads a lone `-` under a marker as an empty item, not a
+      // setext underline, so the marker stays a task.
+      (taskMarker.test(entry.text) &&
+        entry.tokens[0]?.type === 'heading' &&
+        loneDash.test(entry.tokens[0].raw)))
   for (let index = 0; index < token.items.length; index++) {
     const entry = token.items[index]!
     const isTask = taskEntry(entry)
@@ -515,6 +542,15 @@ function children(
   const last = runs.findLastIndex((token) => token.type !== 'space')
   for (const [index, token] of runs.entries()) {
     if (token.type !== 'space') {
+      // The rich view starts a paragraph after a heading in a tight item; it
+      // reads a lone `-` underline as an empty list item instead.
+      const previous = runs[index - 1]
+      if (
+        token.type === 'text' &&
+        previous?.type === 'heading' &&
+        !loneDash.test(previous.raw)
+      )
+        out.push('\n')
       block(token, syntax, out)
       continue
     }

@@ -45,11 +45,13 @@ import {
   markedReadOnly,
   matchesMarkdown,
   readMarkdownChunks,
+  removeUnfinishedCopies,
   validateMarkdown,
   writeMarkdown,
   writeText,
 } from './files'
-import { recordVersions, sourceHash } from './history'
+import { historyProtectionError, recordVersions, sourceHash } from './history'
+import { notePlace, offeredNotePlace, offerNotePlace } from './note-places'
 import type { UnsavedNote } from './recovery-journal'
 import {
   flushUndoHistory,
@@ -62,6 +64,8 @@ let path: string | null = null
 let pendingPath: string | null = null
 let revision = 0
 let highestRevision = 0
+// A recovered root stays in the journal until a user edits or requests a save.
+const recovered = new WeakMap<SourceStore, number>()
 function advanceRevision() {
   revision = ++highestRevision
 }
@@ -841,6 +845,8 @@ export function getDocument(): DocumentState {
     contentVersion: current.version,
     canAutosave: path !== null,
   }
+  const opening = offeredNotePlace(store)
+  if (opening) state.openingPlace = opening
   documentSources.set(state, {
     store,
     current,
@@ -955,19 +961,26 @@ function missingFile(error: NodeJS.ErrnoException) {
   return null
 }
 
+async function protectPrevious(
+  destination: string,
+  previous: SourceSnapshot | null,
+) {
+  if (previous === null) return
+  try {
+    await recordVersions(destination, [previous], 'previous')
+  } catch (error) {
+    throw historyProtectionError(error)
+  }
+}
+
 async function recordSaveHistory(
   window: BrowserWindow,
   destination: string,
-  previous: SourceSnapshot | null,
   content: SourceSnapshot,
   automatic = false,
 ) {
   try {
-    await recordVersions(
-      destination,
-      previous === null ? [content] : [previous, content],
-      automatic,
-    )
+    await recordVersions(destination, [content], automatic)
     return true
   } catch (error) {
     console.error('local history failed:', error)
@@ -1094,6 +1107,8 @@ export async function saveDocument(
     throw new Error(
       'This file is open in another tab. Choose a different name.',
     )
+  // Preserve the observation across history I/O as well as the note write.
+  let observed = await stat(destination).catch(missingFile)
   let previous: SourceSnapshot | null = null
   // Another app can create a draft's planned file before its first save.
   const appeared = exclusive && !!(await lstat(destination).catch(missingFile))
@@ -1128,6 +1143,7 @@ export async function saveDocument(
       if (choice.response !== 0) return null
       // Another app can write again while the prompt is open; ask about that text too.
       const shown = previous
+      observed = await stat(destination).catch(missingFile)
       previous =
         (
           await patiently(window, destination, () => readSource(destination))
@@ -1139,6 +1155,32 @@ export async function saveDocument(
           ? previous === null
           : previous !== null && (await sameSource(shown, previous))
     }
+  } else {
+    // Save as can replace an existing destination too.
+    previous =
+      (
+        await patiently(window, destination, () => readSource(destination))
+          .catch(missingFile)
+          .catch(heldNote)
+      )?.snapshot() ?? null
+  }
+  let protectedHistory = true
+  try {
+    await protectPrevious(destination, previous)
+  } catch (error) {
+    if (automatic) throw error
+    const choice = await runFileDialog(() =>
+      dialog.showMessageBox(window, {
+        type: 'warning',
+        message: `Could not keep the previous version of ${basename(destination)}.`,
+        detail: `${(error as Error).message}\n\nSaving without it replaces the file with your current text. Its previous contents may not be recoverable.`,
+        buttons: ['Save without keeping the previous version', 'Cancel'],
+        defaultId: 1,
+        cancelId: 1,
+      }),
+    )
+    if (choice.response !== 0) return null
+    protectedHistory = false
   }
   await assertWritableNote(destination)
   await sayingWhenHeld(window, destination, (refused) =>
@@ -1149,6 +1191,7 @@ export async function saveDocument(
       undefined,
       PATIENT_RENAME,
       refused,
+      observed,
     ),
   ).catch(heldNote)
   // A new path, or a file another app changed, keeps no copy of the text last saved.
@@ -1158,15 +1201,11 @@ export async function saveDocument(
   saved = saving
   // Edits made during the write were compared with the old baseline.
   updateDocumentEdited(window)
-  const recorded = await recordSaveHistory(
-    window,
-    destination,
-    previous,
-    content,
-  )
-  return Object.assign(getDocument(), {
-    versionsKept: !recorded ? 'none' : replacedSaved ? 'both' : 'written',
-  } satisfies Pick<DocumentState, 'versionsKept'>)
+  const recorded =
+    protectedHistory && (await recordSaveHistory(window, destination, content))
+  let versionsKept: DocumentState['versionsKept'] = 'none'
+  if (recorded) versionsKept = replacedSaved ? 'both' : 'written'
+  return Object.assign(getDocument(), { versionsKept })
 }
 
 export async function autosaveDocument(
@@ -1196,11 +1235,18 @@ export async function autosaveDocument(
     !canContinue()
   )
     return { status: 'skipped', document: null }
+  if (recovered.get(draft.source) === draft.source.snapshot().version)
+    return {
+      status: 'skipped',
+      document: null,
+      message: 'Autosave · waiting for an edit',
+    }
   const destination = draft.path
   const saving = draft.source.snapshot()
   const content = saving
   // A kept tab's draft is the tab itself, whose saved text changes below.
   const replaced = draft.saved
+  const observed = await stat(destination).catch(missingFile)
   const unchanged = await matchesMarkdown(destination, draft.saved).catch(
     missingFile,
   )
@@ -1227,7 +1273,16 @@ export async function autosaveDocument(
   )
   if (automatic && refused) throw markedReadOnly(destination)
   try {
-    await writeMarkdown(destination, content, false, canContinue, BRIEF_RENAME)
+    await protectPrevious(destination, replaced)
+    await writeMarkdown(
+      destination,
+      content,
+      false,
+      canContinue,
+      BRIEF_RENAME,
+      undefined,
+      observed,
+    )
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ECHANGED')
       return { status: 'conflict', document: null }
@@ -1244,7 +1299,6 @@ export async function autosaveDocument(
   const recorded = await recordSaveHistory(
     window,
     destination,
-    replaced,
     content,
     automatic,
   )
@@ -1340,8 +1394,11 @@ export async function openRecovered(
       opened &&
       !dirty(source, saved) &&
       (await sourceHash(saved)).hash === copy.savedHash
-    )
-      return restoreDocument(window, text())
+    ) {
+      const document = await restoreDocument(window, text())
+      recovered.set(source, source.snapshot().version)
+      return document
+    }
   }
   if (!isEmptyTab()) rememberLocation()
   if (!(await startTab(window, true))) return null
@@ -1363,7 +1420,8 @@ export async function confirmDiscard(window: BrowserWindow): Promise<boolean> {
     dialog.showMessageBox(window, {
       type: 'warning',
       message: `Save changes to ${getDocument().name}?`,
-      detail: 'Your changes will be lost if you do not save them.',
+      detail:
+        'These changes have not been saved yet. If you do not save them, they will be lost.',
       buttons: ['Save', 'Don’t save', 'Cancel'],
       defaultId: 0,
       cancelId: 2,
@@ -1627,6 +1685,12 @@ export async function loadDocument(
     throw new Error(
       'The document changed while opening another file. Try again.',
     )
+  // Opening and every save of a tab run under the file-operation lock, and a
+  // tab with this file returned above, so no save of it is running. A copy that
+  // cannot be removed now is tried again the next time the note opens.
+  await removeUnfinishedCopies(chosen).catch(() => {})
+  // Read before the tab changes, so nothing waits between the change and its state.
+  const openingPlace = await notePlace(chosen, content.snapshot().utf16Length)
   if (remember && chosen !== path && !isEmptyTab()) rememberLocation()
   if (!(await startTab(window, true))) return null
   path = chosen
@@ -1637,5 +1701,6 @@ export async function loadDocument(
   saved = source.snapshot()
   advanceRevision()
   refreshDirtyIndicator(window)
+  offerNotePlace(source, openingPlace)
   return getDocument()
 }

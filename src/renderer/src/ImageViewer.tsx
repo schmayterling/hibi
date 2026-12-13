@@ -30,7 +30,7 @@ export function ImageContent({
   if (url === null)
     return (
       <div className="format-unavailable image-unavailable" role="status">
-        <strong>Unable to display image</strong>
+        <strong>Could not display this image</strong>
         <p>The file may be missing, damaged, or not a supported image.</p>
       </div>
     )

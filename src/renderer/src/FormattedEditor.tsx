@@ -22,7 +22,7 @@ import { sourceChange } from '../../shared/document-journal'
 import type { DocumentView } from '../../shared/document-types'
 import type { ViewId } from '../../shared/foundation-contracts'
 import { headingAnchors } from '../../shared/heading-anchor'
-import { isMediaFile } from '../../shared/media'
+import { isMediaFile, pastedMedia } from '../../shared/media'
 import { normalizedSource } from '../../shared/source-projection'
 import { documentRuntime } from './document-runtime'
 import { largeOpening, largeSource } from './document-shell'
@@ -263,8 +263,9 @@ export function MarkdownEditor({
   // The source bookmark stays independent of the hosting view identity.
   const sourceViewId = `${viewId}:source` as ViewId
   const documentTarget = documentRuntime.captureDocument(documentState.tabId)
-  const findTarget =
-    mode === 'normal' ? 'rich' : mode === 'markdown' ? 'source' : focusedPane
+  let findTarget = focusedPane
+  if (mode === 'normal') findTarget = 'rich'
+  else if (mode === 'markdown') findTarget = 'source'
   useEffect(() => {
     editorViewRegistry.setActive(viewId as ViewId, findTarget)
   }, [viewId, findTarget])
@@ -510,7 +511,9 @@ export function MarkdownEditor({
       focused,
     )
   // A new view takes focus with the caret at the end of its last text, unless
-  // the user already moved focus or the caret elsewhere.
+  // the caret moved, or the focus is outside the editor or on a control in its
+  // formatted pane: one the reader reached, or an addon's editor above the
+  // text focused itself.
   const placed = useRef(false)
   useEffect(() => {
     if (!autoFocus || placed.current || !formattedReady) return
@@ -520,6 +523,7 @@ export function MarkdownEditor({
       '.rich-pane .cm-content',
     )
     const view = element && sourceView(element)
+    const pane = element?.closest('.rich-pane')
     const active = window.document.activeElement
     if (
       !view ||
@@ -527,8 +531,9 @@ export function MarkdownEditor({
       (active &&
         active !== window.document.body &&
         !content.current?.contains(active)) ||
-      // A control in the note the reader reached before the view was ready.
-      (active !== view.contentDOM && view.contentDOM.contains(active))
+      // A control in the note that had the focus before the view was ready:
+      // in its text, or among the properties above it.
+      (active !== view.contentDOM && pane?.contains(active))
     )
       return
     // As its Selection.atEnd: the end of the last text, or the last block
@@ -646,16 +651,6 @@ export function MarkdownEditor({
         className={`editor-panes mode-${paneMode}`}
         data-editor-view={viewId}
         data-source-ready={ready}
-        onPasteCapture={(event) => {
-          const files = Array.from(event.clipboardData.files)
-          if (!files.length || !files.every(isMediaFile)) return
-          event.preventDefault()
-          event.stopPropagation()
-          const pane = (event.target as HTMLElement).closest('.source-pane')
-            ? 'source'
-            : 'rich'
-          void attachFiles(files, pane)
-        }}
         onDropCapture={(event) => {
           const files = Array.from(event.dataTransfer.files)
           if (!files.length || !files.every(isMediaFile)) return
@@ -665,6 +660,16 @@ export function MarkdownEditor({
             ? 'source'
             : 'rich'
           void attachFiles(files, pane, { x: event.clientX, y: event.clientY })
+        }}
+        onPasteCapture={(event) => {
+          const files = pastedMedia(event.clipboardData)
+          if (!files.length) return
+          event.preventDefault()
+          event.stopPropagation()
+          const pane = (event.target as HTMLElement).closest('.source-pane')
+            ? 'source'
+            : 'rich'
+          void attachFiles(files, pane)
         }}
         onKeyDownCapture={(event) => emitEditorKeyEvent(event.nativeEvent)}
         onKeyUpCapture={(event) => emitEditorKeyEvent(event.nativeEvent)}

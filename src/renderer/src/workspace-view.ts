@@ -59,6 +59,7 @@ export function createWorkspaceView(
         name: draft.name,
         kind: 'file',
         ...(draft.dirty !== undefined ? { dirty: draft.dirty } : {}),
+        ...(draft.pending ? { pending: true } : {}),
       }
       const siblings = children(parent)
       if (location) siblings[location.index] = entry

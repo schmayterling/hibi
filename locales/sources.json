@@ -50,6 +50,9 @@
   "5b4ca976c25a": [
     "src/addons/ui-preview/index.tsx"
   ],
+  "18634ed77c31": [
+    "src/addons/text-extras/index.ts"
+  ],
   "4e6867fe4fb3": [
     "src/renderer/src/markdown-syntax.ts"
   ],
@@ -201,7 +204,7 @@
   "49ddf7c4d218": [
     "src/addons/frontmatter/Properties.tsx"
   ],
-  "2b813bc62d17": [
+  "2f5696f460a2": [
     "src/addons/text-extras/hibi-addon.json"
   ],
   "268f563e01c6": [
@@ -249,7 +252,8 @@
     "src/main/addon-inventory.ts"
   ],
   "52430b76a039": [
-    "src/renderer/src/AddonGarden.tsx"
+    "src/renderer/src/AddonGarden.tsx",
+    "src/renderer/src/AddonSettings.tsx"
   ],
   "4b392ad897a3": [
     "src/renderer/src/AddonHotkeySettings.tsx"
@@ -298,8 +302,11 @@
     "src/renderer/src/Introduction.tsx",
     "src/renderer/src/settings-pages.ts"
   ],
-  "005b5710be48": [
+  "75e21e5571d0": [
     "src/renderer/src/Introduction.tsx"
+  ],
+  "6265d8064bce": [
+    "src/renderer/src/AddonSettings.tsx"
   ],
   "7e778f24c85b": [
     "src/renderer/src/DependencySettings.tsx"
@@ -372,9 +379,6 @@
   "4067f7aefbb6": [
     "src/renderer/src/SourceEditor.tsx"
   ],
-  "6e1bc14eb426": [
-    "src/renderer/src/addons.ts"
-  ],
   "4fa498ec92db": [
     "src/renderer/src/addon-exchange.ts"
   ],
@@ -440,6 +444,12 @@
   ],
   "fb3b2acda004": [
     "src/addons/dictionary/CustomWords.tsx"
+  ],
+  "56244b12a992": [
+    "src/renderer/src/AppIconSettings.tsx"
+  ],
+  "b0c79927f6bd": [
+    "src/renderer/src/AppIconSettings.tsx"
   ],
   "3907fa7f8072": [
     "src/addons/documentation/ExportDialog.tsx",
@@ -513,6 +523,9 @@
   "97d14ff6a64e": [
     "src/renderer/src/AutosaveSettings.tsx"
   ],
+  "4f0997654238": [
+    "src/main/document.ts"
+  ],
   "e674447337e8": [
     "src/renderer/src/DependencySettings.tsx"
   ],
@@ -521,6 +534,9 @@
   ],
   "18eaaf82f8ed": [
     "src/addons/bbcode/hibi-addon.json"
+  ],
+  "4def04abab27": [
+    "src/addons/bbcode/render.ts"
   ],
   "1f1e5971d696": [
     "src/addons/bbcode/index.ts"
@@ -615,6 +631,9 @@
   "42575392ebf8": [
     "src/renderer/src/markdown-syntax.ts"
   ],
+  "df61b5714496": [
+    "src/renderer/src/Introduction.tsx"
+  ],
   "f9a00edd1208": [
     "src/addons/dictionary/SideView.tsx"
   ],
@@ -707,8 +726,8 @@
   "b9e81709a10d": [
     "src/renderer/src/DependencySettings.tsx"
   ],
-  "4dd68fc697c5": [
-    "src/renderer/src/UpdateSettings.tsx"
+  "a3ffa4ccbdbb": [
+    "src/renderer/src/AutosaveSettings.tsx"
   ],
   "235ba364867c": [
     "src/renderer/src/AddonSettings.tsx"
@@ -733,6 +752,9 @@
   ],
   "a03ab618feb8": [
     "src/renderer/src/SettingsScreen.tsx"
+  ],
+  "cd541d03ca4f": [
+    "src/renderer/src/UpdateSettings.tsx"
   ],
   "7997f72fa982": [
     "src/main/workspace-metadata.ts"
@@ -785,6 +807,9 @@
   ],
   "b02e490743df": [
     "src/addons/import-notion/convert.ts"
+  ],
+  "895d05a8c687": [
+    "src/shared/app-icon.ts"
   ],
   "5389a69dd998": [
     "src/main/files.ts",
@@ -1021,6 +1046,9 @@
   "464fdd5c9854": [
     "src/addons/obsidian-themes/Appearance.tsx"
   ],
+  "c88f8a669850": [
+    "src/shared/app-icon.ts"
+  ],
   "3aa9d06341aa": [
     "src/main/sideload.ts"
   ],
@@ -1036,8 +1064,20 @@
   "766db4dda5c6": [
     "src/addons/git/native.ts"
   ],
+  "c786abeda5d8": [
+    "src/main/app-icon.ts"
+  ],
   "8cec11b14767": [
     "src/main/document.ts"
+  ],
+  "5c52bf7cdbe8": [
+    "src/main/app-icon.ts"
+  ],
+  "50f2f022575b": [
+    "src/shared/app-icon.ts"
+  ],
+  "acb0ed29e136": [
+    "src/shared/app-icon.ts"
   ],
   "389a5d02e34a": [
     "src/addons/obsidian/native.ts"
@@ -1053,6 +1093,9 @@
   ],
   "9b428a658996": [
     "src/addons/quick-note/native.ts"
+  ],
+  "3cd0eae3353d": [
+    "src/main/app-icon.ts"
   ],
   "8a41fcea7a8d": [
     "src/main/sideload.ts"
@@ -1092,7 +1135,8 @@
     "src/renderer/src/ToolbarSettings.tsx"
   ],
   "44ce6e4a2f8d": [
-    "src/addons/documentation/ExportDialog.tsx"
+    "src/addons/documentation/ExportDialog.tsx",
+    "src/renderer/src/AppIconSettings.tsx"
   ],
   "9c6dedb366f5": [
     "src/main/sideload.ts"
@@ -1204,14 +1248,14 @@
     "src/ui/DialogProvider.tsx"
   ],
   "8be57fbed5f6": [
-    "src/renderer/src/CommandPalette.tsx"
+    "src/renderer/src/PaletteFrame.tsx"
   ],
-  "a3e654d430b1": [
+  "61362082d4bb": [
     "src/renderer/src/addon-views.ts",
     "src/renderer/src/addons.ts"
   ],
   "5d3b18dbef3a": [
-    "src/renderer/src/CommandPalette.tsx"
+    "src/renderer/src/PaletteFrame.tsx"
   ],
   "c8df66c5fe3f": [
     "src/ui/DialogProvider.tsx"
@@ -1303,7 +1347,7 @@
   ],
   "0347f794d69c": [
     "src/main/index.ts",
-    "src/renderer/src/CommandPalette.tsx",
+    "src/renderer/src/PaletteFrame.tsx",
     "src/shared/hotkeys.ts"
   ],
   "ecf83f59ca6c": [
@@ -1454,6 +1498,9 @@
   "33b7ed2bf96e": [
     "src/main/addon-trust.ts"
   ],
+  "50ee84f63a7e": [
+    "src/renderer/src/AutosaveSettings.tsx"
+  ],
   "7c822b51dee0": [
     "src/main/file-associations.ts"
   ],
@@ -1502,6 +1549,9 @@
   "61f03c8ef6e7": [
     "src/main/index.ts"
   ],
+  "43e091fd6ae2": [
+    "src/renderer/src/ImageViewer.tsx"
+  ],
   "3dd174afbe86": [
     "src/main/addon-directory.ts",
     "src/main/sideload.ts"
@@ -1545,6 +1595,9 @@
   "9ec4e620e7b9": [
     "src/addons/dictionary/pack-store.ts"
   ],
+  "33435ec285c4": [
+    "src/main/document.ts"
+  ],
   "dffebef0fcb8": [
     "src/addons/obsidian/desktop-native.ts"
   ],
@@ -1574,6 +1627,9 @@
   ],
   "45e0434567cb": [
     "src/renderer/src/AddonViewContent.tsx"
+  ],
+  "d7f03991504e": [
+    "src/renderer/src/AppIconSettings.tsx"
   ],
   "17ff660bf768": [
     "src/renderer/src/WindowControlsSettings.tsx"
@@ -1645,6 +1701,9 @@
   ],
   "640191209dda": [
     "src/addons/_shared/format-native.ts"
+  ],
+  "1f935b375cfb": [
+    "src/main/app-icon.ts"
   ],
   "dd16b185f231": [
     "src/addons/quick-note/native.ts"
@@ -1733,11 +1792,17 @@
   "6704c0f053f8": [
     "src/renderer/src/HotkeySettings.tsx"
   ],
-  "0af861157fe6": [
-    "src/renderer/src/autosave.ts"
+  "0ca9e57fe279": [
+    "src/main/app-icon.ts"
   ],
   "5a0e41fb509b": [
     "src/main/window-controls.ts"
+  ],
+  "0aeebbaee574": [
+    "src/main/files.ts"
+  ],
+  "3dada10c0228": [
+    "src/main/files.ts"
   ],
   "08bb59a064d8": [
     "src/main/files.ts"
@@ -1757,6 +1822,15 @@
   "cb580f6fe5b1": [
     "src/renderer/src/AddonSettings.tsx"
   ],
+  "0851df452495": [
+    "src/renderer/src/addons.ts"
+  ],
+  "f10312e8b655": [
+    "src/renderer/src/addons.ts"
+  ],
+  "e81fcd8892e6": [
+    "src/renderer/src/addons.ts"
+  ],
   "7aa9a8038d9c": [
     "src/renderer/src/workspace-session.ts"
   ],
@@ -1765,6 +1839,9 @@
   ],
   "841f66a926a7": [
     "src/shared/document-journal.ts"
+  ],
+  "7bab60b7ad0a": [
+    "src/renderer/src/AddonGarden.tsx"
   ],
   "3b1ba9efa803": [
     "src/renderer/src/RecoverySettings.tsx"
@@ -1817,6 +1894,15 @@
   "a04c9b95fb0a": [
     "src/addons/ui-preview/index.tsx"
   ],
+  "dd46281107f3": [
+    "src/renderer/src/AppIconSettings.tsx"
+  ],
+  "032747a5d159": [
+    "src/renderer/src/AppIconSettings.tsx"
+  ],
+  "7b06152c726e": [
+    "src/renderer/src/AppIconSettings.tsx"
+  ],
   "057e3c111a1f": [
     "src/addons/obsidian/api/workspace/index.ts"
   ],
@@ -1838,6 +1924,7 @@
   ],
   "60acc53f13a5": [
     "src/addons/documentation/ExportDialog.tsx",
+    "src/renderer/src/AppIconSettings.tsx",
     "src/ui/ColorschemeSettings.tsx"
   ],
   "d0b43f84af18": [
@@ -2101,7 +2188,7 @@
   "610a1ccb7572": [
     "src/shared/document-journal.ts"
   ],
-  "662f930d8e8c": [
+  "f2898aa722ab": [
     "src/shared/document-journal.ts"
   ],
   "612d6d66d8c4": [
@@ -2110,7 +2197,7 @@
   "8e52c7044ad7": [
     "src/preload/index.ts"
   ],
-  "e4debee874c3": [
+  "05d1053fc423": [
     "src/shared/document-journal.ts"
   ],
   "4ba14479a49a": [
@@ -2206,7 +2293,7 @@
   "f5d8a4fcbe0e": [
     "src/addons/block-drag/hibi-addon.json"
   ],
-  "b300aa88984f": [
+  "0daa634c39fb": [
     "src/ui/Sidebar.tsx"
   ],
   "f61205d72b10": [
@@ -2707,10 +2794,12 @@
     "src/addons/dictionary/packs.ts"
   ],
   "379c501e44a3": [
-    "src/renderer/src/AddonGarden.tsx"
+    "src/renderer/src/AddonGarden.tsx",
+    "src/renderer/src/AddonSettings.tsx"
   ],
   "3a3d172da3a6": [
-    "src/renderer/src/AddonGarden.tsx"
+    "src/renderer/src/AddonGarden.tsx",
+    "src/renderer/src/AddonSettings.tsx"
   ],
   "9353a6f13073": [
     "src/renderer/src/HotkeySettings.tsx"
@@ -2825,6 +2914,9 @@
   "358fbe3b898f": [
     "src/addons/graph/Canvas.tsx"
   ],
+  "4afeed1a87c0": [
+    "src/addons/mermaid/PreviewDiagram.tsx"
+  ],
   "9d3cab2b5efe": [
     "src/renderer/src/SettingsScreen.tsx"
   ],
@@ -2844,6 +2936,12 @@
   ],
   "82eee8d973ac": [
     "src/renderer/src/AddonInstallChooser.tsx"
+  ],
+  "d06a1b24afc9": [
+    "src/renderer/src/AppIconSettings.tsx"
+  ],
+  "48b4e3ed58c7": [
+    "src/renderer/src/AppIconSettings.tsx"
   ],
   "17c397893668": [
     "src/addons/dictionary/SideView.tsx"
@@ -3018,9 +3116,6 @@
     "src/renderer/src/SettingsScreen.tsx",
     "src/renderer/src/Titlebar.tsx"
   ],
-  "3e1b6a32663d": [
-    "src/renderer/src/AddonSettings.tsx"
-  ],
   "a0b88bf9965c": [
     "src/addons/quick-note/CaptureWindow.tsx"
   ],
@@ -3038,6 +3133,15 @@
   ],
   "dbd197a1fb2d": [
     "src/addons/obsidian/CommunityBrowser.tsx"
+  ],
+  "9089e34d7e53": [
+    "src/main/history.ts"
+  ],
+  "fde8f8ffefd5": [
+    "src/main/history.ts"
+  ],
+  "7b430fe51d11": [
+    "src/main/history.ts"
   ],
   "87c719d7d306": [
     "src/main/history.ts"
@@ -3063,6 +3167,9 @@
   "d40777b675fa": [
     "src/renderer/src/AddonSettings.tsx"
   ],
+  "83bde05a6f7d": [
+    "src/renderer/src/AddonGarden.tsx"
+  ],
   "b30aab4cb471": [
     "src/renderer/src/Introduction.tsx"
   ],
@@ -3072,16 +3179,19 @@
   "7318721213b3": [
     "src/ui/ColorschemeSettings.tsx"
   ],
+  "4977f50f1b5d": [
+    "src/renderer/src/AppIconSettings.tsx"
+  ],
   "4007a6db64a2": [
     "src/renderer/src/HibiSettings.tsx"
   ],
   "afea9e504cf0": [
     "src/main/index.ts"
   ],
-  "c7713db0285d": [
+  "9449a589da8c": [
     "src/renderer/src/recovery-offer.tsx"
   ],
-  "3efddb2ffbcb": [
+  "a8dc7f1608c1": [
     "src/renderer/src/recovery-offer.tsx"
   ],
   "3901114f50bd": [
@@ -3529,8 +3639,14 @@
   "3a36f3990be4": [
     "src/main/analysis.ts"
   ],
+  "6fd239e27996": [
+    "src/main/app-icon.ts"
+  ],
   "440c06b497b1": [
     "src/main/file-associations.ts"
+  ],
+  "f50415d21b7a": [
+    "src/main/autosave-preferences.ts"
   ],
   "2296b7344bc6": [
     "src/renderer/src/document-runtime.ts"
@@ -3838,7 +3954,7 @@
     "src/addons/math/hibi-addon.json"
   ],
   "eed0e6220f2f": [
-    "src/addons/math/grammar.ts"
+    "src/addons/math/flavor-info.ts"
   ],
   "52a6b0babfd5": [
     "src/addons/math/PackageSettings.tsx"
@@ -3887,6 +4003,7 @@
   ],
   "dbcd5e7bb7a0": [
     "src/addons/documentation/ExportDialog.tsx",
+    "src/renderer/src/AppIconSettings.tsx",
     "src/ui/ColorschemeSettings.tsx"
   ],
   "adb21012075d": [
@@ -3940,6 +4057,9 @@
   ],
   "8a6bdb6b18da": [
     "src/addons/diagnostics/Settings.tsx"
+  ],
+  "0849033411ce": [
+    "src/renderer/src/AddonGarden.tsx"
   ],
   "97c2e8aeeafb": [
     "src/renderer/src/AddonSettings.tsx"
@@ -4120,7 +4240,7 @@
   "07fea37695a6": [
     "src/ui/ColorschemeSettings.tsx"
   ],
-  "ad472f1d4d49": [
+  "553df30394df": [
     "src/addons/diagnostics/Settings.tsx"
   ],
   "d48500aea832": [
@@ -4385,7 +4505,7 @@
   "7cfcab74d09c": [
     "src/addons/tags/Panel.tsx"
   ],
-  "a9cbcf68a682": [
+  "2b3b1490122e": [
     "src/renderer/src/ModalEditingSettings.tsx"
   ],
   "9bcbbaba55f2": [
@@ -4681,6 +4801,9 @@
   "7693e6fba57c": [
     "src/addons/graph/Panel.tsx"
   ],
+  "eb2763638c78": [
+    "src/renderer/src/SettingsScreen.tsx"
+  ],
   "84040f5486e6": [
     "src/renderer/src/addon-storage.ts"
   ],
@@ -4790,6 +4913,9 @@
   ],
   "af90f4f262f1": [
     "src/addons/obsidian/native.ts"
+  ],
+  "b29f86c9c00f": [
+    "src/renderer/src/workspace-menu.ts"
   ],
   "50f9f5351a9f": [
     "src/renderer/src/RecoverySettings.tsx"
@@ -4950,15 +5076,17 @@
   "a60049212757": [
     "src/renderer/src/RecoverySettings.tsx"
   ],
+  "304c9a8ca099": [
+    "src/main/media.ts"
+  ],
   "da06be9ad96a": [
     "src/renderer/src/main.tsx"
   ],
   "591ae64cac49": [
     "src/renderer/src/AddonSettings.tsx"
   ],
-  "83d7f25d200b": [
-    "src/main/media.ts",
-    "src/preload/index.ts"
+  "f9d76c74c2ef": [
+    "src/main/media.ts"
   ],
   "62fa5a5b0d3c": [
     "src/renderer/src/DependencySettings.tsx"
@@ -5372,6 +5500,9 @@
     "src/renderer/src/WorkspaceSidebar.tsx",
     "src/renderer/src/main.tsx"
   ],
+  "ce1d62a8f785": [
+    "src/renderer/src/AddonGarden.tsx"
+  ],
   "1651031bf58d": [
     "src/addons/mcp-server/Settings.tsx"
   ],
@@ -5488,6 +5619,9 @@
     "src/addons/_shared/format-renderer.tsx",
     "src/addons/_shared/local-preview.tsx"
   ],
+  "3a65c0c0592e": [
+    "src/renderer/src/SettingsScreen.tsx"
+  ],
   "bcd1518b89a0": [
     "src/renderer/src/UndoHistorySettings.tsx"
   ],
@@ -5501,7 +5635,7 @@
   "97b7a53b9210": [
     "src/main/sideload.ts"
   ],
-  "d32315af8e33": [
+  "3e56772d96e5": [
     "src/addons/mcp-server/tools.ts"
   ],
   "6beb76e49302": [
@@ -5548,6 +5682,9 @@
   ],
   "33d638b90b19": [
     "src/renderer/src/AddonInstallChooser.tsx"
+  ],
+  "daee7606b339": [
+    "src/renderer/src/AppIconSettings.tsx"
   ],
   "645982c52b7c": [
     "src/ui/SettingsFilter.tsx"
@@ -5759,11 +5896,17 @@
   "1a0ec19679a9": [
     "src/renderer/src/HotkeyRow.tsx"
   ],
+  "8da8acc5ba77": [
+    "src/shared/svg-icon.ts"
+  ],
   "dbb4cb54de95": [
     "src/renderer/src/document-target-edits.ts"
   ],
   "4b77ec6e263f": [
     "src/main/workspace-actions.ts"
+  ],
+  "e7820342a138": [
+    "src/main/document.ts"
   ],
   "4c5e2f1569fd": [
     "src/renderer/src/WorkspaceSettings.tsx"
@@ -5822,10 +5965,10 @@
     "src/addons/documentation/ExportDialog.tsx"
   ],
   "00ff7398c308": [
-    "src/renderer/src/CommandPalette.tsx"
+    "src/renderer/src/PaletteFrame.tsx"
   ],
   "baad3d0583e1": [
-    "src/renderer/src/CommandPalette.tsx"
+    "src/renderer/src/PaletteFrame.tsx"
   ],
   "ea582e69cce7": [
     "src/site/main.tsx"
@@ -5833,7 +5976,7 @@
   "0a57174b2c85": [
     "src/addons/math/PackageSettings.tsx"
   ],
-  "323568a5283e": [
+  "6a28e3f0540b": [
     "src/addons/mcp-server/tools.ts"
   ],
   "32392c06e0d5": [
@@ -5982,6 +6125,15 @@
   "e47e29a3dcf7": [
     "src/addons/discord-presence/Settings.tsx"
   ],
+  "b390c3cc030e": [
+    "src/renderer/src/workspace-menu.ts"
+  ],
+  "c2a9c77acf9b": [
+    "src/renderer/src/workspace-menu.ts"
+  ],
+  "da478765741e": [
+    "src/renderer/src/workspace-menu.ts"
+  ],
   "d939dc73e46c": [
     "src/renderer/src/ToolbarSettings.tsx"
   ],
@@ -6033,6 +6185,15 @@
   "ce74a584813a": [
     "src/renderer/src/AddonGarden.tsx"
   ],
+  "c401deae4220": [
+    "src/renderer/src/AppIconSettings.tsx"
+  ],
+  "1d669246db8c": [
+    "src/renderer/src/AppIconSettings.tsx"
+  ],
+  "affbe70b4282": [
+    "src/renderer/src/AppIconSettings.tsx"
+  ],
   "efca80330d7b": [
     "src/renderer/src/Introduction.tsx",
     "src/renderer/src/SettingsScreen.tsx"
@@ -6058,7 +6219,7 @@
   "fb87b8dba88b": [
     "src/addons/slash-commands/hibi-addon.json"
   ],
-  "1519597c4e0b": [
+  "40f92b45769a": [
     "src/addons/diagnostics/Settings.tsx"
   ],
   "d4b1fc3b83ed": [
@@ -6222,6 +6383,7 @@
     "src/renderer/src/SettingsScreen.tsx"
   ],
   "aa9997bb1d8c": [
+    "src/renderer/src/TabSplitDrop.tsx",
     "src/renderer/src/main.tsx"
   ],
   "de838855e4a6": [
@@ -6625,6 +6787,9 @@
   ],
   "50698b350cc8": [
     "src/main/workspace-obsidian-links.ts"
+  ],
+  "dd78e6f543df": [
+    "src/renderer/src/main.tsx"
   ],
   "2ea18168d79b": [
     "src/renderer/src/addons.ts"
@@ -7134,6 +7299,9 @@
     "src/addons/documentation/site-worker.ts",
     "src/main/workspace.ts"
   ],
+  "5b6568ea2b46": [
+    "src/main/workspace-actions.ts"
+  ],
   "bcfba9ceabd5": [
     "src/main/workspace-actions.ts"
   ],
@@ -7210,6 +7378,9 @@
   "39ee7c38435d": [
     "src/addons/dictionary/SideView.tsx"
   ],
+  "9f5de79e4a92": [
+    "src/main/document.ts"
+  ],
   "7a689ecd9070": [
     "src/addons/obsidian/api/file-manager/index.ts"
   ],
@@ -7230,6 +7401,15 @@
   ],
   "829dec5a5772": [
     "src/addons/_shared/FormatPdf.tsx"
+  ],
+  "ab256f4fab86": [
+    "src/shared/svg-icon.ts"
+  ],
+  "c4f9175519e3": [
+    "src/shared/svg-icon.ts"
+  ],
+  "5bf5359fea20": [
+    "src/shared/svg-icon.ts"
   ],
   "b29376d8e035": [
     "src/main/links.ts"
@@ -7505,6 +7685,9 @@
   ],
   "926ea461092b": [
     "src/addons/git/native.ts"
+  ],
+  "4cfdc951ca91": [
+    "src/shared/svg-icon.ts"
   ],
   "783dfd9ea6ae": [
     "src/main/document.ts"
@@ -7799,7 +7982,7 @@
   "118e5f47a496": [
     "src/addons/obsidian/api/vault/native.ts"
   ],
-  "d1390befc2e8": [
+  "770c21f86386": [
     "src/renderer/src/main.tsx"
   ],
   "ed9998517628": [
@@ -7855,6 +8038,9 @@
   ],
   "1c59a85f5059": [
     "src/addons/quick-note/native.ts"
+  ],
+  "0f20ddcc3111": [
+    "src/shared/app-icon.ts"
   ],
   "2b065c7c9ce4": [
     "src/renderer/src/Introduction.tsx"
@@ -8079,15 +8265,6 @@
     "src/addons/ui-preview/hibi-addon.json",
     "src/addons/ui-preview/index.tsx"
   ],
-  "764ccc9c6651": [
-    "src/renderer/src/ImageViewer.tsx"
-  ],
-  "eecd4c4fc8ee": [
-    "src/renderer/src/addons.ts"
-  ],
-  "bfad72df7714": [
-    "src/renderer/src/addons.ts"
-  ],
   "14d33bd014e6": [
     "src/renderer/src/HotkeyRow.tsx"
   ],
@@ -8097,6 +8274,12 @@
   "ca1844969742": [
     "src/addons/diagnostics/Settings.tsx",
     "src/addons/ui-preview/index.tsx"
+  ],
+  "02f843261112": [
+    "src/addons/text-extras/index.ts"
+  ],
+  "ee1ebbfbf4d4": [
+    "src/addons/text-extras/index.ts"
   ],
   "a8283ade3185": [
     "src/main/index.ts",
@@ -8114,6 +8297,7 @@
     "src/renderer/src/AddonSettings.tsx"
   ],
   "f981cf355235": [
+    "src/renderer/src/AddonGarden.tsx",
     "src/renderer/src/AddonSettings.tsx"
   ],
   "7786cacd2ef2": [
@@ -8169,10 +8353,12 @@
     "src/renderer/src/RecoveryScreen.tsx"
   ],
   "9daf8e05c684": [
-    "src/renderer/src/AddonInstallChooser.tsx",
-    "src/renderer/src/AddonSettings.tsx"
+    "src/renderer/src/AddonInstallChooser.tsx"
   ],
   "6a977a979919": [
+    "src/renderer/src/AddonSettings.tsx"
+  ],
+  "1b2d56c73117": [
     "src/renderer/src/AddonSettings.tsx"
   ],
   "033f86f90810": [
@@ -8370,6 +8556,9 @@
   "dd167905de0d": [
     "src/renderer/src/HibiSettings.tsx"
   ],
+  "09fe0b214ac3": [
+    "src/renderer/src/AddonGarden.tsx"
+  ],
   "dcc839a4015c": [
     "src/main/index.ts"
   ],
@@ -8554,7 +8743,7 @@
     "src/addons/markdown/hibi-addon.json"
   ],
   "6e038946c2ae": [
-    "src/addons/mermaid/index.tsx"
+    "src/addons/mermaid/PreviewDiagram.tsx"
   ],
   "2cfece6a285e": [
     "src/addons/typst/hibi-addon.json"
@@ -8589,9 +8778,6 @@
   "8a0497a74dfc": [
     "src/addons/discord-presence/rpc.ts"
   ],
-  "b3afd9209200": [
-    "src/main/document.ts"
-  ],
   "05093a331f0b": [
     "src/main/local-diagnostics/runtime.ts"
   ],
@@ -8611,10 +8797,15 @@
     "src/renderer/src/SettingsScreen.tsx"
   ],
   "0e47f09a748f": [
-    "src/addons/graph/Canvas.tsx"
+    "src/addons/graph/Canvas.tsx",
+    "src/addons/mermaid/PreviewDiagram.tsx"
   ],
   "bc7b631a689b": [
-    "src/addons/graph/Canvas.tsx"
+    "src/addons/graph/Canvas.tsx",
+    "src/addons/mermaid/PreviewDiagram.tsx"
+  ],
+  "8962e21e6e33": [
+    "src/addons/text-extras/index.ts"
   ],
   "89b0f77ce276": [
     "src/renderer/src/markdown-syntax.ts"
@@ -8726,6 +8917,9 @@
     "src/main/addon-windows.ts",
     "src/preload/analysis.ts"
   ],
+  "96b34a417288": [
+    "src/main/app-icon.ts"
+  ],
   "a6375ee99716": [
     "src/addons/vim/Settings.tsx"
   ],
@@ -8760,7 +8954,7 @@
     "src/addons/graph/Panel.tsx",
     "src/renderer/src/ToolbarSettings.tsx"
   ],
-  "03b0f1b66a14": [
+  "b2e24e99d6c0": [
     "src/addons/mcp-server/types.ts"
   ],
   "026c3a7db7ce": [
@@ -8884,6 +9078,9 @@
   "229213386c16": [
     "src/renderer/src/main.tsx"
   ],
+  "fb2ba637fdbc": [
+    "src/main/document.ts"
+  ],
   "6e73ea811fa6": [
     "src/renderer/src/addons.ts"
   ],
@@ -8907,6 +9104,9 @@
   ],
   "3853dee11967": [
     "src/renderer/src/markdown-syntax.ts"
+  ],
+  "1643cab690e6": [
+    "src/main/app-icon.ts"
   ],
   "b2fe97e14407": [
     "src/renderer/src/addons.ts"
@@ -8937,6 +9137,9 @@
     "src/renderer/src/FormatsSettings.tsx",
     "src/renderer/src/main.tsx"
   ],
+  "d6691ac93edb": [
+    "src/renderer/src/AddonGarden.tsx"
+  ],
   "a10bf03bcf08": [
     "src/renderer/src/DependencySettings.tsx"
   ],
@@ -8961,10 +9164,10 @@
   "46dbf485989a": [
     "src/addons/graph/Canvas.tsx"
   ],
-  "9bf22c3ffed2": [
+  "f97391360763": [
     "src/addons/word-count/index.ts"
   ],
-  "da55d16fc16f": [
+  "a17134d5421b": [
     "src/addons/text-extras/flavor-info.ts"
   ],
   "3ca172ad5570": [

@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
-import { execFile, spawnSync } from 'node:child_process'
+import { execFile, execFileSync, spawnSync } from 'node:child_process'
+import { relative } from 'node:path'
 import { createInterface } from 'node:readline'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { _electron } from 'playwright'
 import './file-limit.mjs'
+import { hookLaunch } from './electron-hooks.mjs'
+import { windowsNative } from './windows-native.mjs'
 
 export { after, before } from './electron-hooks.mjs'
 
@@ -12,20 +16,6 @@ const execute = promisify(execFile)
 
 const pageErrors = []
 const expectedPageErrors = new Set()
-/**
- * Autosave is on unless turned off. A test that holds unsaved text for longer
- * than its delay and isn't about autosave turns it off, as a person would.
- */
-export async function autosaveOff(app, page) {
-  await page.evaluate(() =>
-    localStorage.setItem(
-      'hibi:autosave',
-      JSON.stringify({ enabled: false, delay: 2000 }),
-    ),
-  )
-  await page.reload()
-  await waitForFormattedEditor(app, page)
-}
 /** Lets this test's renderer throw errors matching `pattern`, and fails it if none is thrown. */
 export function expectPageError(t, pattern) {
   const entry = { pattern, seen: false }
@@ -64,10 +54,119 @@ if (/\.test\.m?js$/.test(process.argv[1] ?? '')) {
   test.after(reportLeftover)
   // A file's own after hooks run later still, and can bring a throw of their own.
   process.on('exit', reportLeftover)
+  test.beforeEach(enterTest)
+  test.afterEach(orphanPendingLaunches)
+  test.after(closeOrphanedLaunches)
 }
 
-export async function snapshotElectronProcesses(pid) {
-  if (process.platform === 'win32') return
+// A test that times out keeps running after node:test has moved on. An app it
+// was still launching then would keep the file from ever exiting. Each launch
+// belongs to the test running when it started, and a file runs one test at a
+// time, inside its parents. A launch still pending when its test ends is
+// closed when it settles; a subtest ending leaves its parent's launch alone.
+// (A parent that times out ends its unfinished subtests first.)
+const orphanable = new Set()
+const running = []
+let hooksRan = false
+function enterTest(t) {
+  running.push(t.fullName)
+}
+function orphanPendingLaunches(t) {
+  const index = running.lastIndexOf(t.fullName)
+  if (index >= 0) running.splice(index, 1)
+  for (const launch of orphanable)
+    if (launch.owner === t.fullName) launch.orphaned = true
+}
+async function closeOrphanedLaunches() {
+  hooksRan = true
+  await Promise.all(
+    [...orphanable].map(async (launch) => {
+      let timer
+      const settled = await Promise.race([
+        launch.closed.then(() => true),
+        new Promise((resolve) => {
+          timer = setTimeout(resolve, 30000, false)
+        }),
+      ])
+      clearTimeout(timer)
+      if (!settled && launch.child) stopElectronTree(launch.child)
+    }),
+  )
+}
+
+// Windows has no ps or lsof: the tree comes from Win32_Process, and which of
+// its processes hold a profile file from the Restart Manager.
+async function snapshotWindowsProcesses(pid, profile) {
+  const look = windowsNative(
+    'Get-CimInstance Win32_Process | ForEach-Object { "process`t$($_.ProcessId)`t$($_.ParentProcessId)`t$($_.Name)`t$($_.CommandLine)" }; if ($env:HIBI_PROFILE) { [HibiTestWindows]::Holders($env:HIBI_PROFILE) }',
+    { HIBI_PROFILE: profile ?? '' },
+  )
+  let timer
+  const text = await Promise.race([
+    look.output,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        look.child.kill()
+        reject(new Error('powershell.exe took over 30 s'))
+      }, 30000)
+    }),
+  ]).finally(() => clearTimeout(timer))
+  const processes = new Map()
+  const holders = []
+  for (const line of text.split(/\r?\n/)) {
+    const [kind, ...fields] = line.split('\t')
+    if (kind === 'process') {
+      const [id, parent, name, ...command] = fields
+      processes.set(Number(id), {
+        parent: Number(parent),
+        name,
+        command: command.join('\t'),
+      })
+    } else if (fields.length === 1)
+      holders.push({ pid: Number(kind), path: fields[0] })
+  }
+  const ids = new Set([pid])
+  for (let size = 0; size !== ids.size; ) {
+    size = ids.size
+    for (const [id, row] of processes) if (ids.has(row.parent)) ids.add(id)
+  }
+  const tree = [...ids].filter((id) => processes.has(id)).slice(0, 20)
+  console.error(
+    `electron-shutdown-processes (pid ppid name command):\n${
+      tree
+        .map((id) => {
+          const { parent, name, command } = processes.get(id)
+          return `${id} ${parent} ${name} ${command}`.slice(0, 200)
+        })
+        .join('\n') || 'process tree already exited'
+    }`,
+  )
+  if (profile)
+    console.error(
+      `electron-shutdown-profile-files:\n${
+        [
+          ...new Set(
+            holders
+              .filter((holder) => ids.has(holder.pid))
+              .map(
+                ({ pid, path }) =>
+                  `${processes.get(pid)?.name} ${pid} ${relative(profile, path).replaceAll('\\', '/')}`,
+              ),
+          ),
+        ]
+          .slice(0, 25)
+          .join('\n') || 'none open'
+      }`,
+    )
+}
+
+export async function snapshotElectronProcesses(pid, profile) {
+  if (process.platform === 'win32')
+    return snapshotWindowsProcesses(pid, profile).catch((error) => {
+      console.error(
+        `electron-shutdown-snapshot unavailable: ${String(error.message).slice(0, 240)}`,
+      )
+    })
   const options = {
     encoding: 'utf8',
     timeout: 2000,
@@ -138,6 +237,31 @@ export async function snapshotElectronProcesses(pid) {
         .join('\n')
         .slice(0, 2000)}`,
     )
+    // A store still being written names what shutdown waits for. Two of
+    // Electron's own can still do it, and neither can be turned off: `Extension
+    // State/` (opened even with no extension loaded) and
+    // `Code Cache/electron-preload/` (written once per profile and preload, so on
+    // every launch of a fresh test profile). The app turns off the web-only ones.
+    if (profile)
+      console.error(
+        `electron-shutdown-profile-files:\n${
+          [
+            ...new Set(
+              files.stdout
+                .split('\n')
+                .filter(
+                  (line) => /\bREG\b/.test(line) && line.includes(profile),
+                )
+                .map((line) => {
+                  const [command, id] = line.trim().split(/\s+/)
+                  return `${command} ${id} ${line.slice(line.indexOf(profile) + profile.length + 1)}`
+                }),
+            ),
+          ]
+            .slice(0, 25)
+            .join('\n') || 'none open'
+        }`,
+      )
   } catch (error) {
     console.error(
       `electron-shutdown-snapshot unavailable: ${String(error.message).slice(0, 240)}`,
@@ -287,6 +411,35 @@ export function waitForElectronShutdown(
   )
 }
 
+/**
+ * Every process's command line, with what stops it: its process group, or on
+ * Windows, which has no groups, its process id.
+ */
+export function processCommandLines() {
+  if (process.platform !== 'win32')
+    return execFileSync('ps', ['-axo', 'pgid=,command='], { encoding: 'utf8' })
+      .split('\n')
+      .flatMap((line) => {
+        const match = line.match(/^\s*(\d+)\s+(.*)$/)
+        return match ? [{ id: Number(match[1]), command: match[2] }] : []
+      })
+  const rows = execFileSync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId)`t$($_.CommandLine)" }',
+    ],
+    { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
+  )
+  return rows.split(/\r?\n/).flatMap((line) => {
+    const tab = line.indexOf('\t')
+    if (tab < 1) return []
+    return [{ id: Number(line.slice(0, tab)), command: line.slice(tab + 1) }]
+  })
+}
+
 export function stopElectronTree(child) {
   if (process.platform === 'win32') {
     if (child.exitCode !== null || child.signalCode !== null) return
@@ -323,7 +476,30 @@ export const electronGpuArgs =
     ? ['--use-gl=angle', '--use-angle=swiftshader']
     : []
 export const electron = {
-  async launch({ diagnostics = true, ...options }) {
+  /**
+   * Autosave starts off, so an edited note stays unsaved however slow the run.
+   * A test about autosave, or about what it saves, launches with `autosave: true`.
+   */
+  launch(options) {
+    const launch = { owner: running.at(-1) }
+    const launching = electron.launchApp(options, launch)
+    if (hookLaunch.getStore()) return launching
+    orphanable.add(launch)
+    launch.closed = launching
+      .then(
+        async (application) => {
+          if (launch.orphaned || hooksRan)
+            await application.close().catch(() => {})
+        },
+        () => {},
+      )
+      .finally(() => orphanable.delete(launch))
+    return launching
+  },
+  async launchApp(
+    { diagnostics = true, autosave = false, ...options },
+    launch,
+  ) {
     const application = await _electron.launch({
       ...options,
       env: {
@@ -333,8 +509,23 @@ export const electron = {
         ).href,
         ...(options.env ?? process.env),
       },
-      args: [...options.args, '--hibi-test', ...electronGpuArgs],
+      args: [
+        ...(autosave
+          ? []
+          : [
+              '-r',
+              fileURLToPath(
+                new URL('./fixtures/autosave-off.cjs', import.meta.url),
+              ),
+            ]),
+        ...options.args,
+        '--hibi-test',
+        ...electronGpuArgs,
+      ],
     })
+    // Playwright disposes the process handle once the app has exited.
+    const launched = application.process()
+    launch.child = launched
     const observeStartup = (page) => {
       if (page.hibiStartupTrace) return
       const requests = new Map()
@@ -382,14 +573,11 @@ export const electron = {
     for (const page of application.windows?.() ?? []) observeStartup(page)
     let quit = false
     let onQuit
-    forwardElectronDiagnostics(application.process().stderr).on(
-      'line',
-      (line) => {
-        if (line !== 'electron-main-quit') return
-        quit = true
-        onQuit?.()
-      },
-    )
+    forwardElectronDiagnostics(launched.stderr).on('line', (line) => {
+      if (line !== 'electron-main-quit') return
+      quit = true
+      onQuit?.()
+    })
     // A page that stopped answering never answers a detach either.
     const context = application.context?.()
     if (context?.newCDPSession) {
@@ -431,7 +619,7 @@ export const electron = {
       clearTimeout(slowStartTimer)
       // A failed startup wait closes the app; let its report finish first.
       await slowStart
-      const child = application.process()
+      const child = launched
       let timer, diagnosticTimer
       try {
         diagnosticTimer = setTimeout(() => {
@@ -492,11 +680,20 @@ export const electron = {
             // waits up to 10 s for the network service alone.
             onQuit = () => {
               clearTimeout(timer)
-              timer = setTimeout(() => {
+              timer = setTimeout(async () => {
                 console.error(
                   'electron-shutdown-after-quit: still running 15 s after quit; stopping it',
                 )
                 stopped = true
+                // Say what is still running, and in which store, before it goes.
+                await snapshotElectronProcesses(
+                  child.pid,
+                  child.spawnargs
+                    ?.find((arg) => arg.startsWith('--user-data-dir='))
+                    ?.slice('--user-data-dir='.length)
+                    .replace(/^\/private(?=\/)/, ''),
+                ).catch(() => {})
+                if (child.exitCode !== null || child.signalCode !== null) return
                 timer = setTimeout(() => {
                   reject(
                     new Error(
@@ -549,11 +746,12 @@ export const electron = {
         app.once('quit', () => console.error('electron-main-quit')),
       )
     }
-    if (showTestWindows) {
+    // Names the quit phase a slow shutdown stopped in.
+    if (diagnostics || showTestWindows) {
       // The inspector may already be closed; keep only validated stdout events.
       let detachQuitTrace
       try {
-        const child = application.process()
+        const child = launched
         const prefix = 'hibi-test-quit '
         const events = [
           'armed',
@@ -811,6 +1009,8 @@ export const electron = {
           write('armed')
         } catch {}
       })
+    }
+    if (showTestWindows) {
       await application.evaluate(showElectronTestWindows)
       const reportSlowStart = async () => {
         try {

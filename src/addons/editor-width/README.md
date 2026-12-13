@@ -10,7 +10,7 @@ Open **Editor width** in Settings to change **Minimum width**, **Maximum width**
 
 Turn off **Show width slider** or **Show width toggle** in the addon settings to hide either control independently. Hiding a control keeps the width cap and your saved width unchanged. Run **Toggle editor width** from the command palette to turn the cap on or off, even with both controls hidden. Assign this command a shortcut under **Settings → Hotkeys**.
 
-Pixel widths stay fixed when you resize a sidebar; the editor only becomes narrower when the available pane cannot fit it. Relative units follow CSS sizing: for example, `%` follows the pane width and `vw` follows the window width.
+Pixel widths stay fixed when you resize a sidebar. The editor only becomes narrower when the available pane cannot fit it. Relative units follow CSS sizing: for example, `%` follows the pane width and `vw` follows the window width.
 
 Hibi remembers the width, limits, unit, and cap state on this device and applies them to all documents. Disabling the addon restores the usual full width. Both controls follow your status bar visibility setting under **Settings → Appearance**.
 

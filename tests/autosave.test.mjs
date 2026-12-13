@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict'
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
@@ -7,6 +14,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import {
   electron,
   openInDocumentEditor,
+  waitForAppState,
   waitForDocumentEditor,
   waitForFormattedEditor,
 } from './electron.mjs'
@@ -22,6 +30,7 @@ test('autosave keeps a dirty tab scheduled after focus moves to another tab', {
   await writeFile(a, 'a')
   await writeFile(b, 'b')
   const app = await electron.launch({
+    autosave: true,
     args: [resolve('.'), `--user-data-dir=${profile}`],
   })
   t.after(async () => {
@@ -120,9 +129,11 @@ test('autosave preserves later edits, pauses on external changes, and never prom
   const file = join(profile, 'note.md')
   await writeFile(file, 'original')
   const app = await electron.launch({
+    autosave: true,
     args: [resolve('.'), `--user-data-dir=${profile}`],
   })
   t.after(async () => {
+    await app.firstWindow().then((page) => page.clock.resume())
     await app.evaluate(({ dialog }) => {
       dialog.showMessageBox = async () => ({ response: 1 })
     })
@@ -130,6 +141,7 @@ test('autosave preserves later edits, pauses on external changes, and never prom
     await rm(profile, { recursive: true, force: true })
   })
   const page = await app.firstWindow()
+  await page.clock.install()
   await waitForFormattedEditor(app, page)
   page.setDefaultTimeout(6500)
   const rich = page.getByRole('textbox', { name: /document editor/i })
@@ -171,13 +183,66 @@ test('autosave preserves later edits, pauses on external changes, and never prom
   await app.evaluate(({ ipcMain }) => {
     const save = ipcMain._invokeHandlers.get('document:autosave')
     ipcMain.removeHandler('document:autosave')
+    const held = new Promise((resolve) => {
+      globalThis.releaseFirstSave = resolve
+    })
     ipcMain.handle('document:autosave', async (...args) => {
+      const started = performance.now()
+      globalThis.attempt = null
       const result = await save(...args)
-      globalThis.firstSaved = result.document?.markdown
-      await new Promise((resolve) => setTimeout(resolve, 500))
+      // The first save is held until typing during it is done.
+      if (globalThis.firstSaved === undefined) {
+        globalThis.firstSaved = result.document?.markdown
+        await held
+      }
+      globalThis.attempt = performance.now() - started
       return result
     })
   })
+  await page.evaluate(() => {
+    const save = window.hibi.autosaveDocument
+    window.autosaveRuns = []
+    window.hibi.autosaveDocument = (...args) => {
+      const started = performance.now()
+      const run = save(...args).finally(() => {
+        window.autosaveElapsed = performance.now() - started
+      })
+      window.autosaveRuns.push(run)
+      return run
+    }
+  })
+  // A note rests ten times its last attempt's length before the next, and
+  // slow disks make attempts long; the pill says what it waited on.
+  const rested = async () => {
+    const deadline = performance.now() + 6500
+    let attempt = await app.evaluate(() => globalThis.attempt)
+    while (attempt === null && performance.now() < deadline) {
+      await delay(20)
+      attempt = await app.evaluate(() => globalThis.attempt)
+    }
+    assert.notEqual(attempt, null, 'the last autosave attempt never ended')
+    // Finish the renderer callback before advancing its rest: main's reply
+    // precedes that bookkeeping, and a held save makes wall-clock waits unbounded.
+    await page.evaluate(() => Promise.all(window.autosaveRuns))
+    const elapsed = await page.evaluate(() => window.autosaveElapsed)
+    await page.clock.fastForward(10 * elapsed + 1000 + 2000)
+    return { timeout: Math.max(6500, 10 * attempt + 1000 + 2000) }
+  }
+  const pillIs = async (text) => {
+    const options = await rested()
+    try {
+      await page.waitForFunction(
+        (text) =>
+          document.querySelector('[data-status-id="autosave"]').textContent ===
+          text,
+        text,
+        options,
+      )
+    } catch (error) {
+      error.message += ` (pill ${JSON.stringify(await pill.innerText())}, tooltip ${JSON.stringify(await pill.getAttribute('data-tooltip'))}, last attempt ${Math.round(await app.evaluate(() => globalThis.attempt))} ms, file ${JSON.stringify(await readFile(file, 'utf8'))})`
+      throw error
+    }
+  }
   await replaceRichText(page, rich, 'first automatic save')
   await waitForAsync(
     page,
@@ -186,22 +251,21 @@ test('autosave preserves later edits, pauses on external changes, and never prom
       'first automatic save',
   )
   await replaceRichText(page, rich, 'keep typing during save')
-  await waitForAsync(page, async () => !(await window.hibi.getDocument()).dirty)
-  await page.waitForFunction(
-    () =>
-      document.querySelector('[data-status-id="autosave"]').textContent ===
-      'Autosave · saved',
+  assert.equal(await app.evaluate(() => globalThis.attempt), null)
+  await app.evaluate(() => globalThis.releaseFirstSave())
+  await waitForAsync(
+    page,
+    async () => !(await window.hibi.getDocument()).dirty,
+    undefined,
+    await rested(),
   )
+  await pillIs('Autosave · saved')
   assert.equal(await rich.innerText(), 'keep typing during save')
   assert.equal(await readFile(file, 'utf8'), 'keep typing during save')
   assert.ok((await page.evaluate(() => window.hibi.listVersions())).length >= 3)
   await writeFile(file, 'external edit')
   await replaceRichText(page, rich, 'local edit')
-  await page.waitForFunction(
-    () =>
-      document.querySelector('[data-status-id="autosave"]').textContent ===
-      'Autosave · paused',
-  )
+  await pillIs('Autosave · paused')
   assert.equal(await app.evaluate(() => globalThis.dialogsShown), 0)
   assert.equal(await readFile(file, 'utf8'), 'external edit')
   assert.equal(
@@ -221,7 +285,12 @@ test('autosave preserves later edits, pauses on external changes, and never prom
         ?.getAttribute('contenteditable') === 'true',
   )
   await replaceRichText(page, rich, 'autosave resumes')
-  await waitForAsync(page, async () => !(await window.hibi.getDocument()).dirty)
+  await waitForAsync(
+    page,
+    async () => !(await window.hibi.getDocument()).dirty,
+    undefined,
+    await rested(),
+  )
   assert.equal(await readFile(file, 'utf8'), 'autosave resumes')
   await page.reload()
   await rich.waitFor()
@@ -245,6 +314,7 @@ test('autosave waits while an input method composes, then saves the committed te
   const file = join(profile, 'note.md')
   await writeFile(file, 'x')
   const app = await electron.launch({
+    autosave: true,
     args: [resolve('.'), `--user-data-dir=${profile}`],
   })
   t.after(async () => {
@@ -377,6 +447,7 @@ async function openNote(t, text = 'original') {
   const file = join(profile, 'note.md')
   await writeFile(file, text)
   const app = await electron.launch({
+    autosave: true,
     args: [resolve('.'), `--user-data-dir=${profile}`],
   })
   t.after(async () => {
@@ -402,6 +473,30 @@ async function openNote(t, text = 'original') {
   const rich = page.getByRole('textbox', { name: /document editor/i })
   const pill = page.locator('[data-status-id="autosave"]')
   return { app, page, rich, pill, file, profile }
+}
+
+/**
+ * Runs the page clock, then waits for the attempts it started. A rest is ten
+ * times the attempt on the page's clock: time the test runs while an attempt
+ * is under way would make that note rest instead.
+ */
+async function attemptClock(page) {
+  await page.evaluate(() => {
+    const save = window.hibi.autosaveDocument
+    globalThis.autosaving = 0
+    window.hibi.autosaveDocument = async (...args) => {
+      globalThis.autosaving++
+      try {
+        return await save(...args)
+      } finally {
+        globalThis.autosaving--
+      }
+    }
+  })
+  return async (ms) => {
+    await page.clock.runFor(ms)
+    await waitForAsync(page, () => globalThis.autosaving === 0)
+  }
 }
 
 test('a note nobody set autosave for saves itself, and never over another program’s text', {
@@ -430,6 +525,85 @@ test('a note nobody set autosave for saves itself, and never over another progra
   )
   await replaceRichText(page, rich, 'a draft')
   await pill.getByText('Autosave · save first').waitFor()
+})
+
+test('a new workspace note autosaves once its first save creates the file', {
+  timeout: 60000,
+}, async (t) => {
+  const profile = await mkdtemp(join(tmpdir(), 'hibi-autosave-workspace-'))
+  const root = join(profile, 'notes')
+  await mkdir(root)
+  const app = await electron.launch({
+    autosave: true,
+    args: [resolve('.'), `--user-data-dir=${profile}`],
+  })
+  t.after(async () => {
+    await app.evaluate(({ dialog }) => {
+      dialog.showMessageBox = async () => ({ response: 1 })
+    })
+    await app.close()
+    await rm(profile, { recursive: true, force: true })
+  })
+  await app.evaluate(({ dialog }, root) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [root] })
+  }, root)
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(8000)
+  await waitForFormattedEditor(app, page)
+  const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+  await pressShortcut(app, `${mod}+Shift+o`)
+  await waitForAppState(page, async () => !!(await window.hibi.getWorkspace()))
+  await page.getByRole('button', { name: /new workspace file/i }).click()
+  const rename = page.getByRole('textbox', { name: /rename item/i })
+  await rename.fill('plan.md')
+  await rename.press('Enter')
+  await rename.waitFor({ state: 'hidden' })
+  await waitForDocumentEditor(app, page)
+  const rich = page.getByRole('textbox', { name: /document editor/i })
+  const pill = page.locator('[data-status-id="autosave"]')
+  const file = join(root, 'plan.md')
+  await replaceRichText(page, rich, 'first words')
+  await pill.getByText('Autosave · save first').waitFor()
+  await assert.rejects(readFile(file, 'utf8'), { code: 'ENOENT' })
+
+  await pressShortcut(app, `${mod}+s`)
+  await waitForAsync(page, async () => !(await window.hibi.getDocument()).dirty)
+  assert.equal(await readFile(file, 'utf8'), 'first words')
+  await replaceRichText(page, rich, 'later words')
+  await waitForAsync(page, async () => !(await window.hibi.getDocument()).dirty)
+  assert.equal(await readFile(file, 'utf8'), 'later words')
+  await pill.getByText('Autosave · saved').waitFor()
+})
+
+test('a paused note still says autosave is paused after another tab was shown', {
+  timeout: 60000,
+}, async (t) => {
+  const { app, page, rich, pill, file, profile } = await openNote(t)
+  await pill.getByText('Autosave · saved').waitFor()
+  await writeFile(file, 'another program wrote this')
+  await replaceRichText(page, rich, 'my next words')
+  await pill.getByText('Autosave · paused').waitFor()
+  const other = join(profile, 'other.md')
+  await writeFile(other, 'other')
+  await app.evaluate(({ dialog }, other) => {
+    dialog.showOpenDialog = async () => ({
+      canceled: false,
+      filePaths: [other],
+    })
+    // Coming back, keep the edits instead of replacing the other program's text.
+    dialog.showMessageBox = async () => ({ response: 1 })
+  }, other)
+  await clickMenu(app, 'Open…')
+  // Main names other.md before the window shows it, and the click back needs it shown.
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[aria-label="Document editor"]')?.textContent ===
+      'other',
+  )
+  await openInDocumentEditor(app, page, () =>
+    page.getByRole('tab', { name: 'note.md' }).click(),
+  )
+  await pill.getByText('Autosave · paused').waitFor()
 })
 
 test('autosave turned off stays off across a launch', {
@@ -478,6 +652,15 @@ test('a note whose save took long rests ten times as long before the next', {
   })
   await page.clock.install()
   await page.clock.pauseAt(Date.now() + 60000)
+  await page.evaluate(() => {
+    const save = window.hibi.autosaveDocument
+    window.autosaveRuns = []
+    window.hibi.autosaveDocument = (...args) => {
+      const run = save(...args)
+      window.autosaveRuns.push(run)
+      return run
+    }
+  })
   const saved = async (text) => {
     const deadline = performance.now() + 5000
     while (performance.now() < deadline) {
@@ -501,6 +684,9 @@ test('a note whose save took long rests ten times as long before the next', {
       page,
       async () => !(await window.hibi.getDocument()).dirty,
     )
+    // The rest starts when the renderer handles main's reply, which can come
+    // after the file is written: advancing the clock first would start it late.
+    await page.evaluate(() => Promise.all(window.autosaveRuns))
     await replaceRichText(page, rich, 'second')
     await waitForAsync(
       page,
@@ -562,6 +748,44 @@ test('a read-only note is left alone and says so, until it can be written', {
   assert.equal(await readFile(file, 'utf8'), 'typed by accident')
   await page.locator('.toast').waitFor({ state: 'detached' })
 })
+
+// A full disk cannot be made on a CI runner, so the save's copy is refused as
+// the system would refuse it there, and a folder Hibi cannot write to the same way.
+for (const [code, place, why] of [
+  ['EACCES', 'in a folder Hibi cannot write to', /permission/],
+  ['ENOSPC', 'on a full disk', /disk is full/],
+])
+  test(`a note ${place} stays unchanged, and autosave says why in words`, {
+    timeout: 60000,
+    skip:
+      process.platform === 'win32' &&
+      code === 'EACCES' &&
+      'Windows reports a refused copy as a note another program holds',
+  }, async (t) => {
+    const { app, page, rich, pill, file } = await openNote(t)
+    await pill.getByText('Autosave · saved').waitFor()
+    await app.evaluate((_, code) => {
+      const promises = process.getBuiltinModule('node:fs/promises')
+      const { open } = promises
+      promises.open = async (...args) => {
+        const path = String(args[0])
+        if (/\.note\.md\..*\.tmp$/.test(path))
+          throw Object.assign(new Error(`${code}: refused, open '${path}'`), {
+            code,
+          })
+        return open(...args)
+      }
+      process.getBuiltinModule('node:module').syncBuiltinESMExports()
+    }, code)
+    await replaceRichText(page, rich, 'typed with nowhere to go')
+    await pill.getByText('Autosave · paused').waitFor()
+    const reason = await pill.getAttribute('data-tooltip')
+    assert.match(reason, /note\.md/)
+    assert.match(reason, why)
+    // No system error code, IPC wrapper or temporary file path.
+    assert.doesNotMatch(reason, new RegExp(`${code}|remote method|\\.tmp`))
+    assert.equal(await readFile(file, 'utf8'), 'original')
+  })
 
 test('text a program writes while autosave fills its copy stays, and autosave pauses', {
   timeout: 60000,
@@ -626,6 +850,7 @@ test('a resting note gets its turn while another note is typed in', {
   await waitForDocumentEditor(app, page)
   await page.getByRole('tab', { name: 'note.md' }).click()
   await waitForDocumentEditor(app, page)
+  const runBetweenAttempts = await attemptClock(page)
   await page.clock.install()
   await page.clock.pauseAt(Date.now() + 60000)
   await replaceRichText(page, rich, 'slow one')
@@ -655,13 +880,122 @@ test('a resting note gets its turn while another note is typed in', {
       async (text) => (await window.hibi.getDocument()).markdown === text,
       `quick ${turn}`,
     )
-    await page.clock.runFor(2500)
-    await delay(100)
-    await page.clock.runFor(2500)
+    await runBetweenAttempts(2500)
+    await runBetweenAttempts(2500)
     assert.equal(await saved(quick, `quick ${turn}`), true)
     if ((await readFile(file, 'utf8')) === 'slow two') return
   }
   assert.fail(`after 30 s: ${await readFile(file, 'utf8')}`)
+})
+
+test('a rested note due while the note before it saves goes next, though that note was typed in again', {
+  timeout: 60000,
+}, async (t) => {
+  const { app, page, rich, file: quick, profile } = await openNote(t, 'quick')
+  const slow = join(profile, 'slow.md')
+  await writeFile(slow, 'slow')
+  const tabId = () =>
+    page.evaluate(async () => (await window.hibi.getDocument()).tabId)
+  const quickTab = await tabId()
+  await app.evaluate(({ dialog }, slow) => {
+    dialog.showOpenDialog = async () => ({
+      canceled: false,
+      filePaths: [slow],
+    })
+  }, slow)
+  await clickMenu(app, 'Open…')
+  await waitForAsync(
+    page,
+    async () => (await window.hibi.getDocument()).name === 'slow.md',
+  )
+  await waitForDocumentEditor(app, page)
+  const slowTab = await tabId()
+  // The slow note's first save takes a second of page time; quick saves can
+  // be held before they answer. Each written slow note is counted.
+  await app.evaluate(
+    ({ ipcMain }, { quickTab, slowTab }) => {
+      const save = ipcMain._invokeHandlers.get('document:autosave')
+      let first = true
+      globalThis.slowSaves = 0
+      ipcMain._invokeHandlers.set('document:autosave', async (...args) => {
+        if (args[1] === slowTab && first) {
+          first = false
+          await new Promise((release) => {
+            globalThis.releaseSlow = release
+          })
+        }
+        const result = await save(...args)
+        if (args[1] === slowTab && result?.status === 'saved')
+          globalThis.slowSaves++
+        if (args[1] === quickTab && globalThis.holdQuick)
+          await new Promise((release) => {
+            globalThis.releaseQuick = release
+          })
+        return result
+      })
+    },
+    { quickTab, slowTab },
+  )
+  const slowSaves = () => app.evaluate(() => globalThis.slowSaves)
+  const typed = async (text) => {
+    await replaceRichText(page, rich, text)
+    await waitForAsync(
+      page,
+      async (text) => (await window.hibi.getDocument()).markdown === text,
+      text,
+    )
+  }
+  const runBetweenAttempts = await attemptClock(page)
+  await page.clock.install()
+  await page.clock.pauseAt(Date.now() + 60000)
+  try {
+    await typed('slow one')
+    await page.clock.runFor(2000)
+    await waitForAsync(app, () => !!globalThis.releaseSlow)
+    await page.clock.runFor(1000)
+    await app.evaluate(() => globalThis.releaseSlow())
+    await waitForAsync(page, () => globalThis.autosaving === 0)
+    assert.equal(await slowSaves(), 1)
+    // Due ten seconds after its first save ended, when the quick note's save
+    // has just begun.
+    await typed('slow two')
+    await page.getByRole('tab', { name: 'note.md' }).click()
+    // The editor that shows the note waits on the page clock too.
+    await runBetweenAttempts(7999)
+    await waitForDocumentEditor(app, page)
+    assert.equal(
+      await slowSaves(),
+      1,
+      'the slow note saved before its rest ended',
+    )
+    await app.evaluate(() => {
+      globalThis.holdQuick = true
+    })
+    await typed('quick one')
+    await page.clock.runFor(2001)
+    await waitForAsync(app, () => !!globalThis.releaseQuick)
+    assert.equal(await slowSaves(), 1)
+    await typed('quick two')
+    await app.evaluate(() => {
+      globalThis.holdQuick = false
+      globalThis.releaseQuick()
+    })
+    await waitForAsync(page, () => globalThis.autosaving === 0)
+    await runBetweenAttempts(2000)
+    assert.equal(
+      await slowSaves(),
+      2,
+      'the slow note waited behind the note before it again',
+    )
+    assert.equal(await readFile(slow, 'utf8'), 'slow two')
+    assert.equal(await readFile(quick, 'utf8'), 'quick one')
+  } finally {
+    await app.evaluate(() => {
+      globalThis.holdQuick = false
+      globalThis.releaseQuick?.()
+      globalThis.releaseSlow?.()
+    })
+  }
 })
 
 test('an attempt that hung for an hour does not stop autosave for ten', {
@@ -681,6 +1015,7 @@ test('an attempt that hung for an hour does not stop autosave for ten', {
       return save(...args)
     })
   })
+  const runBetweenAttempts = await attemptClock(page)
   await page.clock.install()
   await page.clock.pauseAt(Date.now() + 60000)
   const typed = async (text) => {
@@ -697,8 +1032,11 @@ test('an attempt that hung for an hour does not stop autosave for ten', {
   await page.clock.runFor(60 * 60 * 1000)
   await app.evaluate(() => globalThis.releaseHung())
   await waitForAsync(page, async () => !(await window.hibi.getDocument()).dirty)
+  // Main reports the note saved before the page hears back: the rest starts
+  // only when it does.
+  await waitForAsync(page, () => globalThis.autosaving === 0)
   await typed('after the hang')
-  await page.clock.runFor(5 * 60 * 1000)
+  await runBetweenAttempts(5 * 60 * 1000)
   await waitForAsync(page, async () => !(await window.hibi.getDocument()).dirty)
   assert.equal(await readFile(file, 'utf8'), 'after the hang')
 })

@@ -653,3 +653,139 @@ test('split panes keep both editors mounted, edit both files, and share one docu
     /line 99/,
   )
 })
+
+test('a tab dragged onto the right half of the editor opens beside the note shown, and the left half takes no drop', {
+  timeout: 60000,
+}, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hibi-split-drag-'))
+  const a = join(root, 'a.md')
+  const b = join(root, 'b.md')
+  await writeFile(a, 'original a')
+  await writeFile(b, 'original b')
+  const app = await electron.launch({
+    args: [resolve('.'), `--user-data-dir=${join(root, 'profile')}`],
+  })
+  t.after(async () => {
+    await app.close()
+    await rm(root, { recursive: true, force: true })
+  })
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(7500)
+  await waitForFormattedEditor(app, page)
+  const open = async (file) => {
+    await app.evaluate(({ dialog }, path) => {
+      dialog.showOpenDialog = async () => ({
+        canceled: false,
+        filePaths: [path],
+      })
+    }, file)
+    await clickMenu(app, 'Open…')
+    await waitForAsync(
+      page,
+      async (name) => (await window.hibi.getDocument()).name === name,
+      basename(file),
+    )
+  }
+  await open(a)
+  await open(b)
+  await page.getByRole('tab', { name: /^a\.md/ }).click()
+  await page.getByRole('tab', { name: /^a\.md/, selected: true }).waitFor()
+  await waitForAsync(
+    page,
+    async () => (await window.hibi.getDocument()).name === 'a.md',
+  )
+  const surface = await page.locator('.editor-surface').boundingBox()
+  // Holds tab b over the editor at a share of its width and height.
+  const hold = async (across, down) => {
+    const tab = await page.getByRole('tab', { name: /^b\.md/ }).boundingBox()
+    await page.mouse.move(tab.x + tab.width / 2, tab.y + tab.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(
+      surface.x + surface.width * across,
+      surface.y + surface.height * down,
+      { steps: 8 },
+    )
+  }
+  const zone = page.locator('.tab-split-drop')
+  const lit = page.locator('.tab-split-drop[data-over="true"]')
+  const editing = (name) =>
+    page.getByRole('region', { name: `Editing ${name}`, exact: true })
+  await hold(0.25, 0.5)
+  await zone.waitFor()
+  assert.equal(await lit.count(), 0)
+  await page.mouse.up()
+  assert.equal(await editing('b.md').count(), 0)
+  const shown = await page.evaluate(() => window.hibi.getDocument())
+  assert.deepEqual([shown.name, shown.markdown], ['a.md', 'original a'])
+  // The zone stays lit as the drag crosses its label, in the middle.
+  await hold(0.75, 0.25)
+  await lit.waitFor()
+  await page.mouse.move(
+    surface.x + surface.width * 0.75,
+    surface.y + surface.height * 0.5,
+    { steps: 4 },
+  )
+  assert.equal(await lit.count(), 1)
+  await page.mouse.up()
+  await editing('b.md').waitFor()
+  await editing('a.md').waitFor()
+  const [left, right] = await Promise.all(
+    ['a.md', 'b.md'].map((name) => editing(name).boundingBox()),
+  )
+  assert.ok(left.x < right.x)
+  assert.equal(await zone.count(), 0)
+  // A tab closed mid-drag has left the page; its end still takes the zone
+  // away. In a narrow window the zone stays on the editor's right half.
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].setContentSize(680, 600),
+  )
+  await page.waitForFunction(() => innerWidth <= 700)
+  const narrow = await page.locator('.editor-surface').boundingBox()
+  await page.evaluate(() => {
+    const tab = document.createElement('div')
+    document.body.append(tab)
+    const data = new DataTransfer()
+    data.setData('application/x-hibi-tab', 'closed')
+    tab.dispatchEvent(
+      new DragEvent('dragstart', { dataTransfer: data, bubbles: true }),
+    )
+    tab.remove()
+    window.closedTab = tab
+  })
+  await zone.waitFor()
+  const placed = await zone.boundingBox()
+  assert.deepEqual(
+    [placed.x, placed.y, placed.width, placed.height].map(Math.round),
+    [
+      narrow.x + narrow.width / 2,
+      narrow.y,
+      narrow.width / 2,
+      narrow.height,
+    ].map(Math.round),
+  )
+  await page.evaluate(() =>
+    window.closedTab.dispatchEvent(new DragEvent('dragend')),
+  )
+  await zone.waitFor({ state: 'detached' })
+  // macOS can refuse a drag with no dragend at all; the next pointer move,
+  // or a click without one, ends the zone.
+  const refusedDrag = () =>
+    page.evaluate(() => {
+      const data = new DataTransfer()
+      data.setData('application/x-hibi-tab', 'refused')
+      document.body.dispatchEvent(
+        new DragEvent('dragstart', { dataTransfer: data, bubbles: true }),
+      )
+    })
+  await refusedDrag()
+  await zone.waitFor()
+  await page.mouse.move(narrow.x + 20, narrow.y + 20)
+  await zone.waitFor({ state: 'detached' })
+  // A press without a move, over the zone, ends it before the release.
+  await page.mouse.move(narrow.x + narrow.width * 0.75, narrow.y + 20)
+  await refusedDrag()
+  await zone.waitFor()
+  await page.mouse.down()
+  await zone.waitFor({ state: 'detached' })
+  await page.mouse.up()
+})

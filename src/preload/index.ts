@@ -7,6 +7,8 @@ import { ADDON_TRUST_CHANNELS } from '../shared/addon-trust'
 import { ADDON_WINDOW_CHANNELS } from '../shared/addon-windows'
 import { admittedOperations } from '../shared/admitted-operations'
 import { ANALYSIS_CHANNELS } from '../shared/analysis'
+import { APP_ICON_CHANNELS } from '../shared/app-icon'
+import { AUTOSAVE_PREFERENCES_CHANNEL } from '../shared/autosave-preferences'
 import { BACKGROUND_CHANNELS } from '../shared/background'
 import { CLIPBOARD_CHANNELS } from '../shared/clipboard'
 import { APPEARANCE_CHANNEL } from '../shared/colorschemes'
@@ -35,6 +37,7 @@ import { HOTKEY_CHANNELS } from '../shared/hotkeys'
 import { IMPORT_CHANNELS } from '../shared/imports'
 import { DIAGNOSTIC_CHANNEL } from '../shared/local-diagnostics'
 import { MEDIA_CHANNELS } from '../shared/media'
+import { NOTE_PLACE_CHANNELS } from '../shared/note-place'
 import { RECOVERY_CHANNELS } from '../shared/recovery'
 import { SELECTED_TEXT_CHANNELS } from '../shared/selected-text'
 import { SIDELOAD_CHANNELS } from '../shared/sideload'
@@ -264,7 +267,20 @@ if (process.isMainFrame) {
   for (const pending of [startupDocument, startupAddons, startupKnown])
     void pending.catch(() => {})
   let backgroundSettingsReady = false
+  function autosavePreferences(operation: 'get' | 'set', value: unknown) {
+    const result = transport.sendSync(
+      AUTOSAVE_PREFERENCES_CHANNEL,
+      operation,
+      value,
+    )
+    if (result.error) throw new Error(result.error)
+    return result.preferences
+  }
   expose('hibiTransport', {
+    getAutosavePreferences: (legacy) => autosavePreferences('get', legacy),
+    setAutosavePreferences: (next) => {
+      autosavePreferences('set', next)
+    },
     openDocumentTransfer: (tabId) =>
       transport.invoke(DOCUMENT_CHANNELS.transferOpen, tabId),
     readDocumentTransfer: (request) =>
@@ -405,25 +421,19 @@ if (process.isMainFrame) {
         ipcRenderer.removeListener(DOCUMENT_CHANNELS.requestRemote, listener)
       }
     },
-    attachMedia: async (files, revision) =>
-      ipcRenderer.invoke(
-        MEDIA_CHANNELS.attach,
-        files === null
-          ? null
-          : await Promise.all(
-              files.map(async (file) => {
-                const path = webUtils.getPathForFile(file)
-                if (path) return path
-                if (file.size > 16 * 1024 * 1024)
-                  throw new Error('Paste an image smaller than 16 MiB.')
-                return {
-                  name: file.name,
-                  bytes: new Uint8Array(await file.arrayBuffer()),
-                }
-              }),
-            ),
-        revision,
-      ),
+    attachMedia: async (files, revision) => {
+      // A pasted screenshot has no file on disk, so its bytes go instead.
+      const sources =
+        files &&
+        (await Promise.all(
+          files.map(async (file) => {
+            const path = webUtils.getPathForFile(file)
+            if (path) return path
+            return { bytes: new Uint8Array(await file.arrayBuffer()) }
+          }),
+        ))
+      return ipcRenderer.invoke(MEDIA_CHANNELS.attach, sources, revision)
+    },
     formatDocumentLink: (href, label) =>
       ipcRenderer.invoke(MEDIA_CHANNELS.formatLink, href, label),
     readDocumentMedia: (source, revision) =>
@@ -499,6 +509,8 @@ if (process.isMainFrame) {
     listVersions: () => ipcRenderer.invoke(HISTORY_CHANNELS.list),
     previewVersion: (id) => ipcRenderer.invoke(HISTORY_CHANNELS.preview, id),
     restoreVersion: (id) => ipcRenderer.invoke(HISTORY_CHANNELS.restore, id),
+    rememberNotePlace: (tabId, place) =>
+      ipcRenderer.invoke(NOTE_PLACE_CHANNELS.remember, tabId, place),
     storeUndoHistory: (tabId, history) =>
       ipcRenderer.invoke(UNDO_HISTORY_CHANNELS.store, tabId, history),
     readUndoHistory: (tabId, version) =>
@@ -546,6 +558,10 @@ if (process.isMainFrame) {
       ),
     setAppearance: (appearance) =>
       ipcRenderer.invoke(APPEARANCE_CHANNEL, appearance),
+    getAppIcon: () => ipcRenderer.invoke(APP_ICON_CHANNELS.get),
+    setAppIcon: (mode) => ipcRenderer.invoke(APP_ICON_CHANNELS.set, mode),
+    chooseAppIcon: () => ipcRenderer.invoke(APP_ICON_CHANNELS.choose),
+    resetAppIcon: () => ipcRenderer.invoke(APP_ICON_CHANNELS.reset),
     getHideWindowControls: () =>
       ipcRenderer.invoke(WINDOW_CONTROLS_CHANNELS.get),
     setHideWindowControls: (hidden) =>
@@ -694,6 +710,8 @@ if (process.isMainFrame) {
       ipcRenderer.invoke(WORKSPACE_CHANNELS.index, verifyAll),
     workspaceAction: (action, includeEntries = true) =>
       ipcRenderer.invoke(WORKSPACE_CHANNELS.action, action, includeEntries),
+    revealWorkspaceEntry: (path, target) =>
+      ipcRenderer.invoke(WORKSPACE_CHANNELS.reveal, path, target),
     openWorkspace: (includeEntries = true) =>
       ipcRenderer.invoke(WORKSPACE_CHANNELS.open, includeEntries),
     refreshWorkspace: (includeEntries = true) =>

@@ -1,6 +1,14 @@
-import { randomUUID } from 'node:crypto'
-import { constants } from 'node:fs'
-import { copyFile, link, open, rename, stat, unlink } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { constants, type Stats } from 'node:fs'
+import {
+  copyFile,
+  link,
+  open,
+  readdir,
+  rename,
+  stat,
+  unlink,
+} from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { SourceSnapshot } from '../shared/source-buffer'
 import { fileHeldOpen, retryRename } from './atomic-rename.ts'
@@ -29,6 +37,25 @@ export const markedReadOnly = (path: string) =>
     ),
     { code: 'EREADONLY' },
   )
+
+/** Keeps the error's code: callers tell held notes and conflicts apart by it. */
+function refusedNoteWrite(path: string, error: unknown): unknown {
+  const code = (error as NodeJS.ErrnoException)?.code ?? ''
+  const denied = ['EACCES', 'EPERM', 'EROFS'].includes(code)
+  const full = ['ENOSPC', 'EDQUOT'].includes(code)
+  // Windows reports a note another program holds with these codes, and its callers say so.
+  if (fileHeldOpen(error) || (!denied && !full)) return error
+  const name = basename(path)
+  return Object.assign(
+    new Error(
+      denied
+        ? `Could not save ${name} because Hibi does not have permission to change files in its folder, or the folder is read-only. Your text is still here and nothing was saved. Save it in a folder Hibi can write to.`
+        : `Could not save ${name} because its disk is full. Your text is still here and nothing was saved. Free up space and save again.`,
+      { cause: error },
+    ),
+    { code },
+  )
+}
 
 export function validateMarkdown(value: unknown): asserts value is string {
   if (typeof value !== 'string')
@@ -139,6 +166,7 @@ export async function writeMarkdown(
   canCommit?: () => boolean,
   renameDelays?: readonly number[],
   onRefused?: () => void,
+  expected?: Stats | null,
 ): Promise<void> {
   if (typeof markdown === 'string') validateMarkdown(markdown)
   await writeText(
@@ -148,7 +176,10 @@ export async function writeMarkdown(
     canCommit,
     renameDelays,
     onRefused,
-  )
+    expected,
+  ).catch((error: unknown) => {
+    throw refusedNoteWrite(path, error)
+  })
   // A recovery copy goes after a save: the rename has to last a power cut first.
   await syncFolder(dirname(path))
 }
@@ -187,6 +218,34 @@ export async function* writeChunks(
   if (used) yield buffer.subarray(0, used)
 }
 
+function saveCopyPrefix(path: string): string {
+  const name = basename(path)
+  const prefix = `.${name}.`
+  const suffixBytes = 36 + '.tmp'.length
+  if (Buffer.byteLength(prefix) + suffixBytes <= 255) return prefix
+  const hash = createHash('sha256').update(name).digest('hex')
+  return `.hibi-${hash}-`
+}
+
+/**
+ * Removes the copies that writes of this file filled and never renamed, as
+ * when Hibi stopped mid-save. A running write's copy has the same form of name,
+ * so call it only where no write of the file can start, as under the
+ * file-operation lock.
+ */
+export async function removeUnfinishedCopies(path: string): Promise<void> {
+  const folder = dirname(path)
+  const prefix = saveCopyPrefix(path)
+  const copies = (await readdir(folder)).filter(
+    (name) =>
+      name.startsWith(prefix) &&
+      /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp$/.test(
+        name.slice(prefix.length),
+      ),
+  )
+  await Promise.all(copies.map((name) => unlink(join(folder, name))))
+}
+
 export async function writeText(
   path: string,
   text: string | Uint8Array | Iterable<Uint8Array> | AsyncIterable<Uint8Array>,
@@ -194,12 +253,16 @@ export async function writeText(
   canCommit?: () => boolean,
   renameDelays?: readonly number[],
   onRefused?: () => void,
+  expected?: Stats | null,
 ): Promise<void> {
-  const temp = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`)
-  const existing = await stat(path).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== 'ENOENT') throw error
-    return null
-  })
+  const temp = join(dirname(path), `${saveCopyPrefix(path)}${randomUUID()}.tmp`)
+  const existing =
+    expected === undefined
+      ? await stat(path).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') throw error
+          return null
+        })
+      : expected
   let release: (() => void) | undefined
   try {
     const file = await open(temp, 'wx', existing?.mode ?? 0o600)
@@ -253,7 +316,7 @@ export async function writeText(
             { code: 'ECHANGED' },
           )
       }
-      if (renameDelays) await unchangedOutside()
+      if (renameDelays || expected !== undefined) await unchangedOutside()
       await retryRename(
         () => {
           checkCommit()
@@ -264,11 +327,12 @@ export async function writeText(
             throw error
           })
         },
-        renameDelays &&
-          (async () => {
-            onRefused?.()
-            await unchangedOutside()
-          }),
+        renameDelays || expected !== undefined
+          ? async () => {
+              onRefused?.()
+              await unchangedOutside()
+            }
+          : undefined,
         undefined,
         renameDelays,
       )

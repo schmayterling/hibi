@@ -93,9 +93,12 @@ export function cellFixes(text: string, closed: boolean): TableChange[] {
 export function alignments(text: string): TableAlignment[] {
   return parseRow(text).cells.map(({ from, to }) => {
     const cell = text.slice(from, to)
-    const left = cell.startsWith(':'),
-      right = cell.length > 1 && cell.endsWith(':')
-    return left && right ? 'center' : left ? 'left' : right ? 'right' : null
+    const left = cell.startsWith(':')
+    const right = cell.length > 1 && cell.endsWith(':')
+    if (left && right) return 'center'
+    if (left) return 'left'
+    if (right) return 'right'
+    return null
   })
 }
 

@@ -59,9 +59,13 @@ test('production entry keeps editor implementations behind demand imports', asyn
     .join('\n')
   assert.doesNotMatch(
     initial,
-    /src\/renderer\/src\/(?:Editor|SourceEditor|FormatEditor)\.tsx|src\/renderer\/src\/document-media\.ts/,
+    /src\/renderer\/src\/(?:Editor|SourceEditor|FormatEditor|CommandPalette)\.tsx|src\/renderer\/src\/document-media\.ts/,
   )
   assert.doesNotMatch(initial, /node_modules\/@tiptap\//)
+  assert.doesNotMatch(
+    initial,
+    /src\/addons\/(?:math|text-extras)\/grammar\.ts|src\/shared\/marked-inline-start\.ts/,
+  )
   assert.doesNotMatch(
     initial,
     /src\/shared\/marked-(?:blocks|leaf-blocks|footnotes)\.ts/,
@@ -87,6 +91,11 @@ test('production entry keeps editor implementations behind demand imports', asyn
   assert.ok(
     chunks.some((chunk) =>
       chunk.modules.includes('src/renderer/src/FormatEditor.tsx'),
+    ),
+  )
+  assert.ok(
+    chunks.some((chunk) =>
+      chunk.modules.includes('src/renderer/src/CommandPalette.tsx'),
     ),
   )
 })
@@ -186,6 +195,8 @@ test('startup catalog stays within the main byte budget and leaves notices and a
   // 1,332 bytes (paired catalog omission: 694,891 -> 696,223; identical initial module sets).
   // Plugin code stays lazy, including the services registered by other lanes.
   const obsidianPluginCatalogBytes = 1332
+  // Reopening a saved note where it was left, from the place its tab last
+  // reported and sent before the tab closes or Hibi quits, adds 752 (#699).
   const bytes = initial.reduce((sum, chunk) => sum + chunk.bytes, 0)
   assert.ok(
     bytes <=
@@ -233,6 +244,7 @@ test('startup catalog stays within the main byte budget and leaves notices and a
         40 +
         1207 +
         227 +
+        752 +
         291 +
         obsidianPluginCatalogBytes,
     `startup catalog grew to ${bytes} bytes`,
@@ -442,6 +454,20 @@ test('blank startup leaves disabled runtimes and closed settings unloaded and so
       childList: true,
     })
   })
+  // The palette stays off the startup path but loads once the window is idle,
+  // so keys typed right after its shortcut reach its search field.
+  const paletteChunk = chunks.find((chunk) =>
+    chunk.modules.includes('src/renderer/src/CommandPalette.tsx'),
+  ).file
+  if (!files.has(paletteChunk))
+    await new Promise((resolve) => {
+      const parsed = ({ url }) => {
+        if (url !== `app://hibi/${paletteChunk}`) return
+        session.off('Debugger.scriptParsed', parsed)
+        resolve()
+      }
+      session.on('Debugger.scriptParsed', parsed)
+    })
   await pressShortcut(
     app,
     process.platform === 'darwin' ? 'Meta+k' : 'Control+k',

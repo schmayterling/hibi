@@ -158,6 +158,32 @@ test('a kept place follows its pane to a new id, and back when no view took it',
   f.session.dispose()
 })
 
+test('where a note was left goes to the first view, which gets it only if notes reopen there', () => {
+  const left = { anchor: 500, head: 502, top: 400, margin: -5, units: 5000 }
+  const reopened = fixture('line\n'.repeat(1000))
+  reopened.session.openingPlace = left
+  const place = createSourceSession(reopened.session, 'source').place(true)
+  assert.deepEqual(
+    {
+      anchor: place?.selection.main.anchor,
+      head: place?.selection.main.head,
+      top: place?.top,
+      margin: place?.margin,
+    },
+    { anchor: 500, head: 502, top: 400, margin: -5 },
+  )
+  reopened.session.dispose()
+
+  // With the setting off, the first view opens at the start, and a view
+  // after the setting is turned on does not jump to the old place.
+  const off = fixture('line\n'.repeat(1000))
+  off.session.openingPlace = left
+  assert.equal(createSourceSession(off.session, 'source').place(false), null)
+  assert.equal(createSourceSession(off.session, 'source').place(true), null)
+  assert.deepEqual(off.errors, [])
+  off.session.dispose()
+})
+
 test('addon admission uses exact ranges and rejects native vetoes without flattening', () => {
   for (const extensions of [
     [],

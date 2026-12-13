@@ -79,7 +79,7 @@ test('images open in the viewer, stay unchanged on save, and explain failures', 
   await open(fake)
   await page
     .getByRole('status')
-    .filter({ hasText: 'Unable to display image' })
+    .filter({ hasText: 'Could not display this image' })
     .waitFor()
   assert.equal(await page.locator('.image-viewer img').count(), 0)
 
@@ -187,7 +187,7 @@ test('broken, empty and unsupported images fail visibly', {
   const status = page
     .locator('.image-viewer')
     .getByRole('status')
-    .filter({ hasText: 'Unable to display image' })
+    .filter({ hasText: 'Could not display this image' })
   for (const [name, bytes] of Object.entries(broken)) {
     await writeFile(join(temp, name), bytes)
     // A valid image first, so the message can only come from the next file.

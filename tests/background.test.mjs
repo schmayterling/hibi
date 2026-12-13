@@ -49,7 +49,7 @@ async function adapter(t, platform = 'darwin', packaged = false) {
             contents: `
               import * as fs from 'node:fs/promises';
               import { state } from 'electron';
-              export const { copyFile, link, stat, unlink } = fs;
+              export const { copyFile, link, readdir, stat, unlink } = fs;
               export const open = async (...args) => {
                 const file = await fs.open(...args);
                 const write = file.writeFile.bind(file);

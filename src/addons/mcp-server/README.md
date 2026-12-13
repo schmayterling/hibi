@@ -29,10 +29,10 @@ Authorization: Bearer <access token>
 
 - `list_documents` lists the documents in the open workspace, or in one of its folders.
 - `read_document` returns the text of a document, given its path in the workspace.
-- `search_documents` finds documents whose path or text contains the given text, ignoring case, and shows up to three matching lines from each. Pass `nextCursor` back as `cursor`, with the same query, to continue through all results. Use a client-unique `searchId` to cancel its previous query; add `cancel: true` to stop it. Continuations expire after 15 minutes without use or when saved files change. Unsaved edits use the snapshot captured when the search began.
+- `search_documents` finds documents whose path or text contains the given text, ignoring case, and shows up to three matching lines from each. Pass `nextCursor` back as `cursor`, with the same query, to continue through all results. Use a client-unique `searchId` to cancel its previous query, and add `cancel: true` to stop it. Continuations expire after 15 minutes without use or when saved files change. Unsaved edits use the snapshot captured when the search began.
 - `get_active_document` returns the name and text of the document open in the editor.
 
-Document reads return up to 1 MiB. Search indexes the whole workspace progressively, includes unsaved edits, and has no document or text-size ceiling. Each call scans for up to about 250 ms or until it finds matching documents. An empty page with `nextCursor` means the scan is still running; continue with that cursor. Pages contain at most 100 results. Restart without a cursor when `stale: true` is returned or an invalid cursor is rejected. If `truncated: true` is returned without a cursor or `stale`, the search finished with some sources unavailable.
+Document reads return up to 1 MiB. Search indexes the whole workspace progressively, includes unsaved edits, and has no document or text-size ceiling. Each call scans for up to about 250 ms or until it finds matching documents. An empty page with `nextCursor` means the scan is still running. Continue with that cursor. Pages contain at most 100 results. Restart without a cursor when `stale: true` is returned or an invalid cursor is rejected. If `truncated: true` is returned without a cursor or `stale`, the search finished with some sources unavailable.
 
 ## Allow edits
 
@@ -49,8 +49,8 @@ Edits to a document open in a tab appear as unsaved changes, so you can review, 
 
 The server accepts connections from this computer only, at `127.0.0.1`. Every request must include the access token, so other programs cannot connect without it.
 
-While **Allow edits** is off, the tools are read-only and never create, edit, move, or delete files. When it is on, connected clients can create, edit, move, and trash documents in the workspace without asking each time; documents are trashed, never deleted permanently. The tools can read the workspace open in Hibi and the document open in the editor, even if that document is outside the workspace or has never been saved. Files that the workspace hides or ignores are not available. Unsaved edits are included in what the tools read.
+While **Allow edits** is off, the tools are read-only and never create, edit, move, or delete files. When it is on, connected clients can create, edit, move, and trash documents in the workspace without asking each time. Documents are trashed, never deleted permanently. The tools can read the workspace open in Hibi and the document open in the editor, even if that document is outside the workspace or has never been saved. Files that the workspace hides or ignores are not available. Unsaved edits are included in what the tools read.
 
-Hibi must be running for clients to connect. Disabling the addon stops the server. Regenerating the access token disconnects every client that uses the old token; run the setup command again or update the header in each client.
+Hibi must be running for clients to connect. Disabling the addon stops the server. Regenerating the access token disconnects every client that uses the old token. Run the setup command again or update the header in each client.
 
 The setup command and token give access to your workspace's contents. Keep them private.

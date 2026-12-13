@@ -72,7 +72,7 @@ import { addonRegistry } from './addon-registry'
 import { addonViews } from './addon-views'
 import { addons, useAddons, useEditorAddons } from './addons'
 import { useAutosave } from './autosave'
-import { CommandPalette, type PaletteCommand } from './CommandPalette'
+import type { PaletteCommand } from './CommandPalette'
 import { colorschemes } from './colorschemes'
 import {
   documentFormats,
@@ -105,17 +105,20 @@ import { LoadingScreen } from './LoadingScreen'
 import { LikelyAddonError, likelyAddonsNotices } from './likely-addons'
 import { installRendererDiagnostics } from './local-diagnostics'
 import { transformMarkdown } from './markdown-projection'
+import { sendNotePlaces } from './note-places'
 import {
   type OutlineHeading,
   type OutlineRequest,
   OutlineSidebar,
 } from './OutlineSidebar'
+import { PaletteFrame } from './PaletteFrame'
 import { RecoveryBoundary } from './RecoveryBoundary'
 import { StartupPlaceholder } from './StartupPlaceholder'
 import { StatusBar, type StatusBarVisibility } from './StatusBar'
 import { settingsCategories } from './settings-categories'
 import { settingsPages } from './settings-pages'
 import { sourceView } from './source-view'
+import { TabSplitDrop } from './TabSplitDrop'
 import { Titlebar } from './Titlebar'
 import { toolbar } from './toolbar'
 import { viewNotifications } from './view-notifications'
@@ -128,7 +131,12 @@ startupMark('renderer-entry')
 const stopLocalDiagnostics = installRendererDiagnostics(window.hibiDiagnostics)
 import.meta.hot?.dispose(stopLocalDiagnostics)
 // Registered here, not where the runtime loads: harness pages load it without the preload.
-window.hibi.onUndoHistoryFlush(flushUndoHistory)
+// Before tabs close or Hibi quits, main asks for what the editor has not sent:
+// undo histories and where notes were left. Both finish, even if one fails,
+// before main hears they were sent.
+window.hibi.onUndoHistoryFlush(async () => {
+  await Promise.allSettled([flushUndoHistory(), sendNotePlaces()])
+})
 // Only the app writes default-view, so its absence marks a profile's first launch.
 // The introduction stays pending until a launch without files can show it.
 if (localStorage.getItem('introduction') === null)
@@ -151,6 +159,8 @@ const History = lazy(() =>
     default: module.History,
   })),
 )
+let paletteModule: Promise<typeof import('./CommandPalette')> | undefined
+const loadPalette = () => (paletteModule ??= import('./CommandPalette'))
 const BacklinksSidebar = lazy(() =>
   import('./BacklinksSidebar').then((module) => ({
     default: module.BacklinksSidebar,
@@ -642,6 +652,38 @@ function App() {
     history.navigating = false
   }, [settingsOpen, settingsCategory])
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [PaletteBody, setPaletteBody] =
+    useState<typeof import('./CommandPalette').PaletteBody>()
+  useEffect(() => {
+    if (PaletteBody) return
+    let active = true
+    const load = () => {
+      const module = loadPalette()
+      module.then(
+        ({ PaletteBody }) => {
+          if (active) setPaletteBody(() => PaletteBody)
+        },
+        () => {
+          // Not cached, so the next open tries again.
+          if (paletteModule === module) paletteModule = undefined
+          if (!active || !paletteOpen) return
+          setPaletteOpen(false)
+          toasts.show({
+            message: 'The command palette could not load. Try again.',
+            variant: 'error',
+          })
+        },
+      )
+    }
+    // Off the startup path, but loaded once the window is idle.
+    let idle = 0
+    if (paletteOpen) load()
+    else idle = requestIdleCallback(load)
+    return () => {
+      active = false
+      if (idle) cancelIdleCallback(idle)
+    }
+  }, [paletteOpen, PaletteBody, toasts])
   const [introductionOpen, setIntroductionOpen] = useState<
     'automatic' | 'manual' | null
   >(null)
@@ -1131,10 +1173,9 @@ function App() {
       content: () =>
         workspace.obsidian?.externalAddons ? (
           <p>
-            This vault uses community plugins. Hibi does not run Obsidian
-            plugins. Enable a relevant Hibi addon for plugin-specific content
-            when available; that content may still need its original plugin in
-            Obsidian.
+            This vault uses community plugins, which Hibi does not run. Notes
+            with plugin content may need a matching Hibi addon, and some of that
+            content shows only in Obsidian.
           </p>
         ) : null,
       footer: ({ close }) => (
@@ -1934,12 +1975,31 @@ function App() {
     }
   }
 
-  async function splitDocumentTab(id: string) {
+  async function openFileToRight(path: string, target?: WorkspaceTarget) {
+    const shown = currentDocument.current
+    const split = splitTabsRef.current
+    if (!(await openFile(path, undefined, target))) return false
+    const opened = currentDocument.current
+    // An empty untitled tab takes the file itself, so the file shows where that tab was.
+    if (!opened || (opened.tabId === shown?.tabId && opened.id !== shown.id))
+      return true
+    await splitDocumentTab(
+      opened.tabId,
+      split?.left ?? shown?.tabId,
+      split?.leftMode,
+    )
+    return true
+  }
+
+  async function splitDocumentTab(
+    id: string,
+    left = currentDocument.current?.tabId,
+    leftMode = mode,
+  ) {
     if (busyRef.current) return
-    const left = currentDocument.current?.tabId
-    if (!left || !currentDocument.current?.tabs.some((tab) => tab.id === id))
-      return
-    if (left !== id) {
+    const open = new Set(currentDocument.current?.tabs.map((tab) => tab.id))
+    if (!left || !open.has(left) || !open.has(id)) return
+    if (currentDocument.current?.tabId !== id) {
       startBusy()
       try {
         await focusRetainedTab(id)
@@ -1955,7 +2015,7 @@ function App() {
         left,
         right: id,
         active: 'right',
-        leftMode: mode,
+        leftMode,
         rightMode: mode,
       })
       focusSplitSide.current = 'right'
@@ -3257,12 +3317,20 @@ function App() {
         onMode={(view) => addonHost.app.runAction(view)}
       />
       {paletteOpen && (
-        <CommandPalette
-          platform={info?.platform ?? 'darwin'}
-          commands={paletteCommands}
-          captureContext={() => captureAddonCommandContext('palette')}
-          onClose={() => setPaletteOpen(false)}
-        />
+        // The frame takes keys at once; the rest of the palette loads into it.
+        <PaletteFrame onClose={() => setPaletteOpen(false)}>
+          {(frame) =>
+            PaletteBody && (
+              <PaletteBody
+                frame={frame}
+                platform={info?.platform ?? 'darwin'}
+                commands={paletteCommands}
+                captureContext={() => captureAddonCommandContext('palette')}
+                onClose={() => setPaletteOpen(false)}
+              />
+            )
+          }
+        </PaletteFrame>
       )}
       {introductionOpen && (
         <Suspense fallback={null}>
@@ -3315,6 +3383,10 @@ function App() {
         isCurrent={() => workspaceView.isCurrent(workspace)}
         onOpen={() => addonHost.app.runAction('open-workspace')}
         onFile={(path, target) => openFile(path, undefined, target)}
+        {...(document?.tabsEnabled && document.tabs.length
+          ? { onFileToRight: openFileToRight }
+          : {})}
+        platform={info?.platform ?? 'darwin'}
         tabs={document?.tabsEnabled !== false}
         onRefresh={() => void refreshFiles()}
         commands={addonHost.commands}
@@ -3534,6 +3606,12 @@ function App() {
             renderPane,
           )}
         </div>
+        {!activeAddonTab && (
+          <TabSplitDrop
+            disabled={busy}
+            onSplit={(id) => void splitDocumentTab(id)}
+          />
+        )}
         <AddonTab hidden={settingsOpen} />
         <AddonPanel hidden={settingsOpen || zen || !!activeAddonTab} />
       </div>

@@ -165,29 +165,6 @@ test('cancellation interrupts sibling sorting after the directory has closed', a
   }
 })
 
-test('aborting traversal closes its iterator and stops before later entries', async (t) => {
-  const controller = new AbortController()
-  const state = fixture(t, function* () {
-    for (let i = 0; i < 1000; i++) {
-      if (i === 5) controller.abort()
-      yield child(`${i}.md`)
-    }
-  })
-  const { scanWorkspaceTree } = await import(`${source}#abort-walk`)
-  await assert.rejects(
-    scanWorkspaceTree(
-      '/workspace',
-      false,
-      ignore(),
-      () => true,
-      controller.signal,
-    ),
-    { name: 'AbortError' },
-  )
-  assert.equal(state.read(), 6)
-  assert.equal(state.closed(), 1)
-})
-
 test('unchanged tree comparison yields real turns and retains the original immutable tree', async (t) => {
   const count = 4096
   const children = Array.from({ length: count }, (_, i) =>

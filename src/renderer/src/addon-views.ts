@@ -118,7 +118,7 @@ function open(
     ).length >= 8 ||
     instances.size >= 32
   )
-    throw new Error('Close a addon view before opening another.')
+    throw new Error('Close an addon view before opening another.')
   const returnFocus =
     window.document.activeElement instanceof HTMLElement
       ? window.document.activeElement

@@ -15,7 +15,6 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import {
-  autosaveOff,
   electron,
   openInDocumentEditor,
   stopElectronTree,
@@ -56,7 +55,6 @@ async function note(t, text = 'original') {
   const file = join(profile, 'note.md')
   await writeFile(file, text)
   const running = new Set()
-  let autosavePinned = false
   const copies = () =>
     readdir(join(profile, 'recovery')).catch((error) => {
       if (error.code === 'ENOENT') return []
@@ -109,10 +107,6 @@ async function note(t, text = 'original') {
             })),
         ),
       async open(text) {
-        if (!autosavePinned) {
-          await autosaveOff(app, page)
-          autosavePinned = true
-        }
         await pressShortcut(app, `${mod}+o`)
         await shows(text)
         await page.waitForFunction(
@@ -238,6 +232,45 @@ test('after a killed process the prompt gets the text back, the file untouched, 
   )
 })
 
+test('a save cut short by a kill leaves no copy beside the note once the note opens again', {
+  timeout: 120000,
+}, async (t) => {
+  const { profile, file, launch } = await note(t)
+  const leftovers = async () =>
+    (await readdir(profile)).filter((name) =>
+      /^\.note\.md\.[0-9a-f-]{36}\.tmp$/.test(name),
+    )
+  const first = await launch()
+  await first.open('original')
+  await first.edit('words being saved')
+  await first.kept('words being saved')
+  // The save stops once its copy exists, so the kill lands in the middle of it.
+  await first.app.evaluate(() => {
+    const promises = process.getBuiltinModule('node:fs/promises')
+    const { open } = promises
+    globalThis.copyStarted = new Promise((resolve) => {
+      promises.open = async (...args) => {
+        const handle = await open(...args)
+        if (!/\.note\.md\..*\.tmp$/.test(String(args[0]))) return handle
+        resolve()
+        return new Promise(() => {})
+      }
+    })
+    process.getBuiltinModule('node:module').syncBuiltinESMExports()
+  })
+  await pressShortcut(first.app, `${mod}+s`)
+  await first.app.evaluate(() => globalThis.copyStarted)
+  await first.kill()
+  assert.equal((await leftovers()).length, 1)
+  assert.equal(await readFile(file, 'utf8'), 'original')
+
+  const second = await launch()
+  await second.page.getByRole('button', { name: 'Restore note.md' }).click()
+  await second.shows('words being saved')
+  assert.deepEqual(await leftovers(), [])
+  assert.equal(await readFile(file, 'utf8'), 'original')
+})
+
 test('typing nonstop loses about the last second to a kill', {
   timeout: 180000,
 }, async (t) => {
@@ -317,10 +350,7 @@ test('over a file changed outside, a copy opens apart and autosave cannot replac
 
   const second = await launch()
   await second.page.evaluate(() =>
-    localStorage.setItem(
-      'hibi:autosave',
-      JSON.stringify({ enabled: true, delay: 1000 }),
-    ),
+    window.hibi.setAutosavePreferences({ enabled: true, delay: 1000 }),
   )
   await second.page.reload()
   await waitForFormattedEditor(second.app, second.page)

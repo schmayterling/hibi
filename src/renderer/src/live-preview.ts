@@ -357,11 +357,10 @@ function margins(node: SyntaxNode): { top: number; bottom: number } {
   if (literalText(node, blocks.literal)) return { top: 16, bottom: 16 }
   const parent = node.parent
   // Items and nested lists sit 0.3em apart; blocks after the first in an item one line apart.
-  if (parent?.name === 'ListItem')
-    return {
-      top: isList(node) ? 4.8 : blockSibling(node, false) ? 16 : 0,
-      bottom: 0,
-    }
+  if (parent?.name === 'ListItem') {
+    if (isList(node)) return { top: 4.8, bottom: 0 }
+    return { top: blockSibling(node, false) ? 16 : 0, bottom: 0 }
+  }
   if (parent && isList(parent))
     return { top: blockSibling(node, false) ? 4.8 : 0, bottom: 0 }
   const space =
@@ -2102,7 +2101,7 @@ export function livePreview(
        * editor may draw a block's box again, which starts unscrolled.
        */
       readonly scrolls = new Map<number, number>()
-      /** The block each drawn box showed when its scroll was last set. */
+      /** The block each drawn box showed when it last took that block's scroll. */
       boxes = new WeakMap<Element, number | null>()
       /**
        * Where a saved scroll's block starts after an edit, unless the edit
@@ -2211,8 +2210,11 @@ export function livePreview(
           )) {
             const at = this.blockAt(view.posAtDOM(box))
             if (this.boxes.get(box) === at) continue
-            this.boxes.set(box, at)
-            box.scrollLeft = this.scrolls.get(at ?? -1) ?? 0
+            const left = this.scrolls.get(at ?? -1) ?? 0
+            box.scrollLeft = left
+            // A box drawn narrower than its scroll, as while its block is
+            // reparsed, may be kept once it is wide again: try it next time.
+            if (Math.abs(box.scrollLeft - left) < 1) this.boxes.set(box, at)
           }
       }
       update(update: ViewUpdate) {
@@ -2866,7 +2868,9 @@ export function livePreview(
             start = Math.min(start, other.left)
             end = Math.max(end, other.right)
           }
-          const by = start < left ? start - left : end > right ? end - right : 0
+          let by = 0
+          if (start < left) by = start - left
+          else if (end > right) by = end - right
           return by ? { box, by } : null
         },
         write(move) {

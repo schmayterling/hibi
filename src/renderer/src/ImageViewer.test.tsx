@@ -45,7 +45,7 @@ describe('fallback', () => {
     )
     expect(markup).not.toContain('<img')
     expect(markup).toContain('role="status"')
-    expect(markup).toContain('Unable to display image')
+    expect(markup).toContain('Could not display this image')
     expect(markup).toContain(
       'The file may be missing, damaged, or not a supported image.',
     )

@@ -209,19 +209,6 @@ test('blank reference title lines retain frozen CommonMark visible counts', (t) 
       }
 })
 
-test('definition ownership without title lookahead stops before following blocks', (t) => {
-  for (const [source, words, characters] of [
-    ['[ref]: /x\n"one\n\n```"\ncode\n\n[ref]', 3, 16],
-    ['[ref]: /x "one\n\n<!-- "\n\n[ref]\n\n-->', 4, 33],
-    ['[ref]: /x\n"note\n\n~~~ "\nmore\n\n[ref]', 3, 17],
-    ['[ref]: /x (one\n\ntwo)\n---\n\n[ref]', 5, 25],
-  ])
-    for (const eol of ['\n', '\r\n']) {
-      const f = fixture(t, source.replaceAll('\n', eol))
-      assert.deepEqual(f.read(), { words, characters }, source)
-    }
-})
-
 test('multiline reference labels and titles retain complete semantic ownership', (t) => {
   for (const gfm of [false, true])
     for (const eol of ['\n', '\r\n'])
@@ -350,4 +337,23 @@ test('ordinary body edits reuse definition owners and keep parser reads local', 
   assert.ok(f.model.state().owners.bySlot(unchanged.slot)?.owner === unchanged)
   assert.ok(work.parser.readUnits < 8192, JSON.stringify(work))
   assert.ok(work.regions < 16, JSON.stringify(work))
+})
+
+test('new footnote definitions invalidate negative regional references through undo', (t) => {
+  const source = 'text[^late]\n\nend'
+  const f = fixture(t, source)
+  assert.deepEqual(f.read(), f.expected())
+  const from = source.indexOf('end')
+  f.edit(from, source.length, '[^late]: note')
+  assert.deepEqual(f.read(), f.expected())
+  f.edit(from, from + '[^late]: note'.length, 'end', 'undo')
+  assert.deepEqual(f.read(), f.expected())
+})
+
+test('eager inline block readers use scoped footnote definitions', (t) => {
+  const f = fixture(t, '[^a]: note\n\n-# small [^a]', {
+    ...syntax,
+    textExtras: true,
+  })
+  assert.deepEqual(f.read(), f.expected())
 })

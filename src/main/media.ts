@@ -1,15 +1,4 @@
-import {
-  type FileHandle,
-  lstat,
-  mkdir,
-  mkdtemp,
-  open,
-  realpath,
-  rm,
-  unlink,
-  writeFile,
-} from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { lstat, mkdir, open, realpath, unlink } from 'node:fs/promises'
 import {
   basename,
   dirname,
@@ -80,6 +69,47 @@ async function openAttachmentMedia(path: string) {
   }
 }
 
+/** A pasted image has no file behind it, so its bytes come over IPC whole. */
+const PASTED_IMAGE_LIMIT = 64 * 1024 * 1024
+
+/** An image pasted without a file on disk, as a screenshot, with its type read from its bytes. */
+function pastedImage(value: unknown) {
+  if (!value || typeof value !== 'object' || !('bytes' in value))
+    throw new Error('Drag a file here from your file manager.')
+  const { bytes } = value
+  if (!(bytes instanceof Uint8Array) || !bytes.length)
+    throw new Error('Paste a PNG, JPEG, GIF, WebP, AVIF, or SVG image.')
+  if (bytes.length > PASTED_IMAGE_LIMIT)
+    throw new Error('Paste an image no larger than 64 MiB.')
+  const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length)
+  const mime = imageMime(data.subarray(0, 4096))
+  if (!mime)
+    throw new Error('Paste a PNG, JPEG, GIF, WebP, AVIF, or SVG image.')
+  return { data, mime }
+}
+
+const attachmentSource = (value: unknown) =>
+  typeof value === 'string' ? filePath(value) : pastedImage(value)
+
+function assetSuffix(mime: string) {
+  if (mime === 'image/svg+xml') return '.svg'
+  if (mime === 'video/ogg') return '.ogv'
+  return `.${mime.split('/')[1]}`
+}
+
+/** Creates a new file in `directory`, numbering the name past any taken one. */
+async function createAsset(directory: string, stem: string, suffix: string) {
+  let name = stem + suffix
+  for (let index = 2; ; index++) {
+    try {
+      return { name, target: await open(join(directory, name), 'wx') }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      name = `${stem}-${index}${suffix}`
+    }
+  }
+}
+
 export async function openDroppedFile(
   window: BrowserWindow,
   value: unknown,
@@ -119,47 +149,11 @@ export async function attachMedia(
   }
   if (!Array.isArray(values) || !values.length || values.length > 32)
     throw new Error('Choose up to 32 images or videos at a time.')
-  if (values.some((value) => typeof value !== 'string')) {
-    const inputs = values.map((value: unknown) => {
-      if (typeof value === 'string') return filePath(value)
-      const image = value as { name?: unknown; bytes?: unknown } | null
-      if (
-        !image ||
-        typeof image.name !== 'string' ||
-        !image.name ||
-        image.name.length > 255 ||
-        /[\\/\0\r\n]/.test(image.name) ||
-        image.name === '.' ||
-        image.name === '..' ||
-        !(image.bytes instanceof Uint8Array) ||
-        !image.bytes.length ||
-        image.bytes.length > 16 * 1024 * 1024 ||
-        !imageMime(Buffer.from(image.bytes))
-      )
-        throw new Error('Paste an image smaller than 16 MiB.')
-      return { name: image.name, bytes: Buffer.from(image.bytes) }
-    })
-    const temporary = await mkdtemp(join(tmpdir(), 'hibi-pasted-image-'))
-    try {
-      const paths: string[] = []
-      for (const [index, image] of inputs.entries()) {
-        if (typeof image === 'string') paths.push(image)
-        else {
-          const folder = join(temporary, String(index))
-          await mkdir(folder)
-          const path = join(folder, image.name)
-          await writeFile(path, image.bytes, { flag: 'wx', mode: 0o600 })
-          paths.push(path)
-        }
-      }
-      return await attachMedia(window, paths, revision)
-    } finally {
-      await rm(temporary, { recursive: true, force: true })
-    }
-  }
-  const paths = values.map(filePath)
+  const sources = values.map(attachmentSource)
   // Validate the whole selection before prompting to save or creating attachments.
-  for (const path of paths) await (await openAttachmentMedia(path)).file.close()
+  for (const source of sources)
+    if (typeof source === 'string')
+      await (await openAttachmentMedia(source)).file.close()
   if (!getDocumentPath() || getDocument().ephemeral) {
     if (!(await saveDocument(window))) return null
   }
@@ -178,33 +172,52 @@ export async function attachMedia(
     throw new Error(
       'The assets folder must be beside this document and cannot be a symbolic link.',
     )
+  const attachment = async (name: string, alt: string) => {
+    const link =
+      root &&
+      (await (
+        await import('./workspace-obsidian-links')
+      ).createdObsidianLink(root, note, join(directory, name), alt, true))
+    return {
+      url: relative(dirname(note), join(directory, name))
+        .split(sep)
+        .map(encodeURIComponent)
+        .join('/'),
+      alt,
+      ...(link ? { markdown: link.markdown } : {}),
+    }
+  }
   const created: string[] = []
   try {
     const attachments = []
-    for (const path of paths) {
+    for (const source of sources) {
+      if (typeof source !== 'string') {
+        const { name, target } = await createAsset(
+          directory,
+          'pasted-image',
+          assetSuffix(source.mime),
+        )
+        created.push(join(directory, name))
+        try {
+          await target.writeFile(source.data)
+        } finally {
+          await target.close()
+        }
+        attachments.push(await attachment(name, 'pasted-image'))
+        continue
+      }
+      const path = source
       const { file, stat, mime } = await openAttachmentMedia(path)
       try {
-        const suffix =
-          mime === 'image/svg+xml'
-            ? '.svg'
-            : mime === 'video/ogg'
-              ? '.ogv'
-              : `.${mime.split('/')[1]}`
         const stem =
           basename(path, extname(path))
             .replace(/[<>:"/\\|?*\p{Cc}]/gu, '-')
             .slice(0, 80) || 'attachment'
-        let name = stem + suffix
-        let target: FileHandle
-        for (let index = 2; ; index++) {
-          try {
-            target = await open(join(directory, name), 'wx')
-            break
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-            name = `${stem}-${index}${suffix}`
-          }
-        }
+        const { name, target } = await createAsset(
+          directory,
+          stem,
+          assetSuffix(mime),
+        )
         created.push(join(directory, name))
         try {
           const output = target.createWriteStream()
@@ -218,19 +231,7 @@ export async function attachMedia(
           await target.close()
         }
         const alt = basename(path, extname(path))
-        const link =
-          root &&
-          (await (
-            await import('./workspace-obsidian-links')
-          ).createdObsidianLink(root, note, join(directory, name), alt, true))
-        attachments.push({
-          url: relative(dirname(note), join(directory, name))
-            .split(sep)
-            .map(encodeURIComponent)
-            .join('/'),
-          alt,
-          ...(link ? { markdown: link.markdown } : {}),
-        })
+        attachments.push(await attachment(name, alt))
       } finally {
         await file.close()
       }

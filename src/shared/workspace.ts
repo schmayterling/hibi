@@ -27,6 +27,7 @@ export const WORKSPACE_CHANNELS = {
   queryReferences: 'workspace:query-references',
   listChanged: 'workspace:list-changed',
   action: 'workspace:action',
+  reveal: 'workspace:reveal',
   snapshot: 'workspace:snapshot',
   index: 'workspace:index',
   recent: 'workspace:recent',
@@ -47,6 +48,8 @@ export type WorkspaceEntry = {
   name: string
   kind: 'file' | 'folder'
   dirty?: boolean
+  /** A new file that is open but has not been saved to the workspace yet. */
+  pending?: boolean
   children?: WorkspaceEntry[]
 }
 

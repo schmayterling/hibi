@@ -323,6 +323,11 @@ export function Introduction({
             choose. You don’t need an account, and your files stay on your
             computer, ready to open in any other app.
           </p>
+          <p>
+            By default, Hibi saves a note a moment after you stop typing, once
+            it has been saved for the first time. You can turn this off with
+            Autosave in Editor settings.
+          </p>
           <div className="introduction-actions">
             <Button
               variant="row"
@@ -362,8 +367,8 @@ export function Introduction({
       body: (
         <>
           <p>
-            Addons add features without slowing down the editor. These run on
-            your computer; you can find more in the Addon Manager.
+            Addons add features without slowing down the editor. They run on
+            your computer, and you can find more in the Addon Manager.
           </p>
           <div className="settings-group">
             {featured.map((manifest) => (

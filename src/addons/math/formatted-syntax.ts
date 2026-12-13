@@ -470,8 +470,9 @@ function openSyntaxEnd(cx: InlineContext, pos: number) {
       continue
     }
     const count = open.get(char) ?? 0
-    const next =
-      part.side & 2 && count ? count - 1 : part.side & 1 ? count + 1 : count
+    let next = count
+    if (part.side & 2 && count) next = count - 1
+    else if (part.side & 1) next = count + 1
     if (next === count) continue
     open = new Map(open).set(char, next)
     state.delimiters.push({ at, part, open })

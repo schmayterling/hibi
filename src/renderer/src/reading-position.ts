@@ -1,6 +1,6 @@
 import { Annotation, Facet, type Transaction } from '@codemirror/state'
 import { EditorView, ViewPlugin } from '@codemirror/view'
-import { readDOMPosition } from './native-dom-selection.ts'
+import { focusedEditor, readDOMPosition } from './native-dom-selection.ts'
 import { isViewDead } from './view-death.ts'
 
 /**
@@ -40,6 +40,8 @@ type Reading = {
   scrollRequest: number
   /** Read from the text at the top of a block taller than the pane, for as long as the pane stays. */
   isTop?: boolean
+  /** Lined up with another pane's caret, which the reader follows while this view has no focus. */
+  linedUp?: boolean
 }
 const reading = new WeakMap<EditorView, Reading | null>()
 
@@ -107,8 +109,17 @@ function readingPosition(view: EditorView): Reading | null {
     bottom: window.innerHeight,
   }
   let pos = view.state.selection.main.head
-  // A caret the view placed is not where the reader is.
-  let at = view.state.facet(placedSelection) ? null : view.coordsAtPos(pos, 1)
+  const lined = anchors.get(view)
+  const linedUp =
+    lined?.position.linedUp === true &&
+    !focusedEditor(view) &&
+    stayed(view, lined.position, lined.scroll)
+  // A caret the view placed is not where the reader is, nor is its own caret
+  // while the reader follows another pane's.
+  let at =
+    linedUp || view.state.facet(placedSelection)
+      ? null
+      : view.coordsAtPos(pos, 1)
   if (!at || at.top < top || at.top > bottom) {
     // The place held last, while nothing but holding it scrolled the pane:
     // read again, the text at the top of a line the editor lays out again
@@ -381,6 +392,25 @@ function hold(view: EditorView, position: Reading) {
 }
 
 /**
+ * Holds the text at `pos`, drawn `top` on screen, as the reader's place until
+ * anything else scrolls the pane: the line another pane scrolled this one to,
+ * to line it up with its caret. New heights then keep that line still, not
+ * this view's own caret or the pane's top. `top` is passed in because reading
+ * it can run a measure, which can end the view.
+ */
+export function holdLinedUp(view: EditorView, pos: number, top: number) {
+  if (isViewDead(view)) return
+  // Text held at the top of a block taller than the pane is also put back
+  // after a resize, which this hold is not.
+  const held = anchors.get(view)
+  if (held?.position.isTop && stayed(view, held.position, held.scroll)) return
+  const position = reader(view, scrollingPane(view), pos, top)
+  if (!position) return
+  kept.delete(view)
+  hold(view, { ...position, linedUp: true })
+}
+
+/**
  * Holds the text at the pane's top inside a block taller than the pane. The
  * editor keeps such a block's start in place but none of the text in it, so
  * when the width or the line gaps change, the same scroll shows other text.
@@ -536,6 +566,7 @@ export const keepRead = [
       keep &&
       (update.docChanged ||
         update.selectionSet ||
+        (keep.linedUp && focusedEditor(update.view)) ||
         !stayed(update.view, keep, keep.scroll))
     )
       kept.delete(update.view)

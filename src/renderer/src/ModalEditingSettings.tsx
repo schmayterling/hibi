@@ -28,9 +28,7 @@ export function ModalEditingSettings({
       <div className="settings-group">
         <SettingRow
           id="modal-editing-status"
-          label={
-            active ? 'Active modal addon' : 'No modal addon is currently active'
-          }
+          label={active ? 'Active modal addon' : 'No modal addon is active'}
           description={
             active
               ? 'Enabling another modal addon asks before disabling this one.'

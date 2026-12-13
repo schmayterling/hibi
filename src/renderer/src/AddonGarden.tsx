@@ -232,98 +232,142 @@ export function AddonGarden({
   retry,
   shown,
   status,
+  installedVersion,
   busy,
   install,
   uninstall,
 }: {
   directory: Directory
   retry: () => void
+  /** Search and category filters from the addon manager. */
   shown: (entry: AddonDirectoryEntry) => boolean
+  /** How this ID relates to the addons Hibi already has. */
   status: (
     entry: AddonDirectoryEntry,
   ) => 'builtin' | 'installed' | 'update' | 'new'
+  installedVersion: (entry: AddonDirectoryEntry) => string | undefined
   busy: boolean
   install: (entry: AddonDirectoryEntry) => void
   uninstall: (entry: AddonDirectoryEntry) => void
 }) {
-  const matching = directory.entries.filter(shown)
+  const { entries } = directory
+  const matching = entries.filter(shown)
+  if (!entries.length) {
+    if (directory.status === 'error')
+      return (
+        <Panel>
+          <PanelMessage
+            icon={<CloudOff size={32} strokeWidth={1.5} />}
+            title="Couldn't load Hibi garden"
+            role="alert"
+          >
+            {directory.error}
+          </PanelMessage>
+          <ControlRow className="addon-garden-retry">
+            <Button onClick={retry}>Try again</Button>
+          </ControlRow>
+        </Panel>
+      )
+    return (
+      <Panel>
+        <PanelMessage
+          icon={<Sprout size={32} strokeWidth={1.5} />}
+          title={
+            directory.status === 'ready'
+              ? 'Hibi garden has no addons yet'
+              : 'Loading Hibi garden…'
+          }
+          loading={directory.status !== 'ready'}
+        />
+      </Panel>
+    )
+  }
   return (
-    <AddonDirectoryStatus
-      name="Hibi garden"
-      loading={directory.status === 'idle' || directory.status === 'loading'}
-      error={directory.error}
-      fetchedAt={directory.fetchedAt}
-      hasEntries={!!directory.entries.length}
-      retry={retry}
-      note="Addons in Hibi garden are made by their authors. Hibi checks each package and asks before installing it."
-    >
+    <>
+      {directory.status !== 'ready' && (
+        <div className="addon-garden-status" role="status">
+          <span>
+            {directory.status === 'loading'
+              ? 'Refreshing Hibi garden…'
+              : `Showing addons from ${directory.fetchedAt ? new Date(directory.fetchedAt).toLocaleString() : 'an earlier visit'}. ${directory.error ?? ''}`}
+          </span>
+          {directory.status === 'error' && (
+            <Button onClick={retry}>Try again</Button>
+          )}
+        </div>
+      )}
       <div className="settings-group addon-list" hidden={!matching.length}>
-        {directory.entries.map((entry) => {
+        {entries.map((entry) => {
           const relation = status(entry)
           return (
-            <AddonCatalogRow
+            <SettingRow
               key={entry.id}
-              id={'garden-' + entry.id}
-              name={entry.name}
-              description={entry.description}
+              id={`garden-${entry.id}`}
+              label={entry.name}
               hidden={!shown(entry)}
-              metadata={
+              description={
                 <>
-                  <span>{sentenceCase(entry.kind)}</span>
-                  <span>v{entry.version}</span>
-                  <span>{entry.license}</span>
-                  {entry.authors?.map((author) => (
-                    <span key={author.github ?? author.displayName}>
-                      {author.displayName}
+                  {entry.description}
+                  <span className="addon-metadata">
+                    <span>{sentenceCase(entry.kind)}</span>
+                    <span>v{entry.version}</span>
+                    <span>{entry.license}</span>
+                    {entry.authors?.map((author) => (
+                      <span key={author.github ?? author.displayName}>
+                        {author.displayName}
+                      </span>
+                    ))}
+                  </span>
+                  {relation === 'update' && (
+                    <span className="addon-garden-installed">
+                      {`Version ${installedVersion(entry)} is installed. Replace it with version ${entry.version} from Hibi garden.`}
                     </span>
-                  ))}
+                  )}
                 </>
               }
             >
-              <Button
-                variant="ghost"
-                aria-label={entry.name + ' source'}
-                onClick={() =>
-                  void window.hibi.openAddonDocumentationLink(
-                    directoryInstallUrl(entry),
-                  )
-                }
-              >
-                Source
-              </Button>
-              {(relation === 'installed' || relation === 'update') && (
+              <div className="addon-actions">
                 <Button
-                  aria-label={'Uninstall ' + entry.name}
-                  disabled={busy}
-                  onClick={() => uninstall(entry)}
-                >
-                  Uninstall
-                </Button>
-              )}
-              {relation === 'builtin' ? (
-                <span className="addon-garden-included">
-                  Included with Hibi
-                </span>
-              ) : relation === 'installed' ? (
-                <span className="addon-garden-included">Installed</span>
-              ) : (
-                <Button
-                  id={'garden-' + entry.id + '-install'}
-                  aria-label={
-                    (relation === 'update' ? 'Replace ' : 'Install ') +
-                    entry.name
+                  variant="ghost"
+                  aria-label={`${entry.name} source`}
+                  onClick={() =>
+                    void window.hibi.openAddonDocumentationLink(
+                      directoryInstallUrl(entry),
+                    )
                   }
-                  disabled={busy}
-                  onClick={() => install(entry)}
                 >
-                  {relation === 'update' ? 'Replace' : 'Install'}
+                  Source
                 </Button>
-              )}
-            </AddonCatalogRow>
+                {(relation === 'installed' || relation === 'update') && (
+                  <Button
+                    aria-label={`Uninstall ${entry.name}`}
+                    disabled={busy}
+                    onClick={() => uninstall(entry)}
+                  >
+                    Uninstall
+                  </Button>
+                )}
+                {relation === 'builtin' ? (
+                  <span className="addon-garden-included">
+                    Included with Hibi
+                  </span>
+                ) : relation === 'installed' ? (
+                  <span className="addon-garden-included">Installed</span>
+                ) : (
+                  <Button
+                    id={`garden-${entry.id}-install`}
+                    aria-label={`${relation === 'update' ? 'Replace' : 'Install'} ${entry.name}`}
+                    disabled={busy}
+                    onClick={() => install(entry)}
+                  >
+                    {relation === 'update' ? 'Replace' : 'Install'}
+                  </Button>
+                )}
+              </div>
+            </SettingRow>
           )
         })}
       </div>
-      {!matching.length && <NoMatchingAddons />}
-    </AddonDirectoryStatus>
+    </>
   )
 }

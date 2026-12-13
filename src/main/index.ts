@@ -36,6 +36,8 @@ import { ADDON_STORAGE_CHANNELS } from '../shared/addon-storage'
 import { ADDON_TRUST_CHANNELS } from '../shared/addon-trust'
 import { ADDON_WINDOW_CHANNELS } from '../shared/addon-windows'
 import { ANALYSIS_CHANNELS } from '../shared/analysis'
+import { APP_ICON_CHANNELS } from '../shared/app-icon'
+import { AUTOSAVE_PREFERENCES_CHANNEL } from '../shared/autosave-preferences'
 import { BACKGROUND_CHANNELS, QUICK_NOTE_COMMAND } from '../shared/background'
 import { CLIPBOARD_CHANNELS, MAX_CLIPBOARD_TEXT } from '../shared/clipboard'
 import { APPEARANCE_CHANNEL } from '../shared/colorschemes'
@@ -73,6 +75,7 @@ import {
 } from '../shared/hotkeys'
 import { IMPORT_CHANNELS } from '../shared/imports'
 import { MEDIA_CHANNELS } from '../shared/media'
+import { NOTE_PLACE_CHANNELS } from '../shared/note-place'
 import { OBSIDIAN_DESKTOP } from '../shared/obsidian-desktop'
 import { RECOVERY_CHANNELS } from '../shared/recovery'
 import { SELECTED_TEXT_CHANNELS } from '../shared/selected-text'
@@ -131,7 +134,14 @@ import {
   windowAddonName,
 } from './addons'
 import { analysisService } from './analysis'
-import { appIconPath, applyAppIcon } from './app-icon'
+import {
+  appIconState,
+  applyAppIcon,
+  chooseAppIcon,
+  loadAppIcon,
+  resetAppIcon,
+  saveAppIconMode,
+} from './app-icon'
 import {
   appearanceColors,
   loadAppearance,
@@ -139,6 +149,7 @@ import {
   titleBarColors,
 } from './appearance'
 import { fileHeldOpen, fileReadOnly } from './atomic-rename'
+import { autosavePreferences } from './autosave-preferences'
 import { BackgroundMode } from './background'
 import {
   autosaveDocument,
@@ -214,6 +225,7 @@ import {
   readDocumentMedia,
   serveDocumentMedia,
 } from './media'
+import { notePlacesWritten, rememberNotePlace } from './note-places'
 import { exportPdf, readPdfImage } from './pdf-export'
 import {
   getKnownWorkspaces,
@@ -308,7 +320,11 @@ import {
   workspaceRelativePath,
   workspaceRoot,
 } from './workspace'
-import { workspaceAction, workspaceClipboardPaths } from './workspace-actions'
+import {
+  revealWorkspaceEntry,
+  workspaceAction,
+  workspaceClipboardPaths,
+} from './workspace-actions'
 import {
   createWorkspaceBinary,
   createWorkspaceText,
@@ -337,6 +353,21 @@ app.setName('hibi')
 if (process.platform === 'darwin')
   systemPreferences.setUserDefault('ApplePressAndHoldEnabled', 'boolean', false)
 app.enableSandbox()
+// Quit waits for Chromium to finish creating two web-only sqlite stores, and a
+// busy disk can stall that indefinitely: bounce-tracking mitigation (DIPS) and
+// sites' declared reliability reports (DeclarativePerformanceObserver; the
+// script PerformanceObserver API is separate). Chromium deletes a DIPS file an
+// older profile kept. Keep any features already disabled on the command line.
+app.commandLine.appendSwitch(
+  'disable-features',
+  [
+    app.commandLine.getSwitchValue('disable-features'),
+    'DIPS',
+    'DeclarativePerformanceObserver',
+  ]
+    .filter(Boolean)
+    .join(','),
+)
 const testing = !app.isPackaged && app.commandLine.hasSwitch('hibi-test')
 const foundationsIpcBenchmark =
   testing && process.env.HIBI_FOUNDATIONS_IPC_BENCH === '1'
@@ -1195,10 +1226,9 @@ function createWindow(
     // Linux cannot change focusability after creation; CI shows test windows.
     focusable: !testing || process.platform === 'linux',
     title: 'Hibi',
-    ...(process.platform === 'darwin' ? {} : { icon: appIconPath() }),
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
     ...(process.platform === 'darwin'
-      ? { trafficLightPosition: { x: 12, y: 11 } }
+      ? { trafficLightPosition: { x: 12, y: 11 }, titleBarOverlay: true }
       : {
           titleBarOverlay: windowControlsHidden() ? false : titleBarColors(),
           autoHideMenuBar: true,
@@ -1396,6 +1426,7 @@ function createWindow(
         // Saves made in the prompts reach the notes' undo histories first.
         if (journalReady && !rendererGone) await flushUndoHistory(window)
         await undoHistoryWritten()
+        await notePlacesWritten()
         const installed = finishUpdateInstall()
         if (installed === false) {
           quitting = false
@@ -1777,6 +1808,7 @@ if (!app.requestSingleInstanceLock()) {
       await Promise.all([
         startupSpan('appearance', loadAppearance),
         startupSpan('window-controls', loadWindowControls),
+        startupSpan('app-icon', loadAppIcon),
       ])
       applyAppIcon()
       const handle = (
@@ -1813,6 +1845,20 @@ if (!app.requestSingleInstanceLock()) {
             throw error
           }
         })
+      ipcMain.on(AUTOSAVE_PREFERENCES_CHANNEL, (event, operation, value) => {
+        const reply = async () => {
+          trustedWindow(event)
+          return autosavePreferences(operation, value)
+        }
+        void reply().then(
+          (preferences) => {
+            event.returnValue = { preferences }
+          },
+          (error) => {
+            event.returnValue = { error: String(error) }
+          },
+        )
+      })
       handle(BACKGROUND_CHANNELS.settingsReady, () => {
         backgroundSettingsReady = true
         deliverBackgroundSettings()
@@ -2003,6 +2049,14 @@ if (!app.requestSingleInstanceLock()) {
         refreshAddonWindowColors()
         await saved
       })
+      handle(APP_ICON_CHANNELS.get, () => appIconState())
+      handle(APP_ICON_CHANNELS.set, (_event, value: unknown) =>
+        saveAppIconMode(value),
+      )
+      handle(APP_ICON_CHANNELS.choose, (event) =>
+        chooseAppIcon(trustedWindow(event)),
+      )
+      handle(APP_ICON_CHANNELS.reset, () => resetAppIcon())
       handle(WINDOW_CONTROLS_CHANNELS.get, () => getHideWindowControls())
       handle(WINDOW_CONTROLS_CHANNELS.set, (_event, value: unknown) =>
         saveHideWindowControls(value),
@@ -2614,6 +2668,16 @@ if (!app.requestSingleInstanceLock()) {
             : undefined
         },
       )
+      handle(
+        NOTE_PLACE_CHANNELS.remember,
+        (event, tabId: unknown, place: unknown) => {
+          trustedWindow(event)
+          const document = getSavedDocument(tabId)
+          if (!document || typeof tabId !== 'string') return
+          const store = getDocumentSourceFor(tabId)
+          return rememberNotePlace(store, document.path, place)
+        },
+      )
       handle(UNDO_HISTORY_CHANNELS.flushed, (event, token: unknown) => {
         trustedWindow(event)
         acceptUndoHistoryFlushed(token)
@@ -2935,6 +2999,13 @@ if (!app.requestSingleInstanceLock()) {
             workspaceAction(window, input, includeEntries !== false),
           ),
       )
+      handle(
+        WORKSPACE_CHANNELS.reveal,
+        (event, path: unknown, target: unknown) => {
+          trustedWindow(event)
+          return revealWorkspaceEntry(path, target)
+        },
+      )
       handle(WORKSPACE_CHANNELS.open, (event, includeEntries: unknown) =>
         runWorkspaceOpen(
           event,
@@ -3200,6 +3271,12 @@ if (!app.requestSingleInstanceLock()) {
                   document: null,
                   message: (error as Error).message,
                 }
+              if ((error as NodeJS.ErrnoException).code === 'EHISTORY')
+                return {
+                  status: 'held',
+                  document: null,
+                  message: (error as Error).message,
+                }
               if (!fileHeldOpen(error)) throw error
               return { status: 'held', document: null }
             }
@@ -3235,6 +3312,16 @@ if (!app.requestSingleInstanceLock()) {
           return renamed
         }),
       )
+      // Hibi's own appearance hides macOS appearance changes from nativeTheme.
+      if (process.platform === 'darwin') {
+        const subscription = systemPreferences.subscribeNotification(
+          'AppleInterfaceThemeChangedNotification',
+          applyAppIcon,
+        )
+        app.once('will-quit', () =>
+          systemPreferences.unsubscribeNotification(subscription),
+        )
+      }
       nativeTheme.on('updated', () => {
         applyAppIcon()
         mainWindow?.setBackgroundColor(appearanceColors().background)

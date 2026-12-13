@@ -154,6 +154,15 @@ export class Vault extends Events {
   getName() {
     return this.#info?.name ?? ''
   }
+  static recurseChildren(
+    folder: TFolder,
+    visit: (file: TAbstractFile) => void,
+  ) {
+    for (const child of folder.children) {
+      visit(child)
+      if (child instanceof TFolder) Vault.recurseChildren(child, visit)
+    }
+  }
   getRoot() {
     return this.#root
   }

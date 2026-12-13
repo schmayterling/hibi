@@ -694,3 +694,14 @@ test('source edits expand unicode and crlf seams without touching other units', 
     assert.ok(!change.expectedText.endsWith('\r'))
   }
 })
+
+test('Vault.recurseChildren visits only descendants, including nested folders', () => {
+  const root = new api.TFolder(null, '')
+  const folder = new api.TFolder(null, 'daily')
+  const note = new api.TFile(null, 'daily/2026-12-13.md')
+  folder.children.push(note)
+  root.children.push(folder)
+  const seen = []
+  api.Vault.recurseChildren(root, (item) => seen.push(item.path))
+  assert.deepEqual(seen, ['daily', 'daily/2026-12-13.md'])
+})

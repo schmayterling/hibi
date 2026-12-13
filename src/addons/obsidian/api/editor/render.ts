@@ -43,7 +43,6 @@ export class MarkdownRenderChild extends Component {
 type Renderer = {
   /** Markdown to safe HTML with the note's flavors, as previews render it. */
   html: (markdown: string) => string
-  code: Map<string, CodeBlockProcessor>
   post: Set<MarkdownPostProcessor>
 }
 const renderers = new WeakMap<App, Renderer>()
@@ -119,14 +118,14 @@ export function fenceSection(
 
 /** Code block and post processors of one vault, with removal on plugin unload. */
 export class Processors {
-  readonly code = new Map<string, CodeBlockProcessor>()
+  private readonly languages = new Set<string>()
   readonly post = new Set<MarkdownPostProcessor>()
 
   private readonly app: App
 
   constructor(app: App, html: Renderer['html']) {
     this.app = app
-    renderers.set(app, { html, code: this.code, post: this.post })
+    renderers.set(app, { html, post: this.post })
     apps.add(app)
   }
 
@@ -146,11 +145,12 @@ export class Processors {
     plugin: PluginInstance,
     name: string,
     handler: CodeBlockProcessor,
+    sortOrder?: number,
   ) {
     const key = language(name)
-    if (!key || this.code.has(key))
+    if (!key || this.languages.has(key))
       throw new Error(`A code block processor for "${name}" already exists.`)
-    this.code.set(key, handler)
+    this.languages.add(key)
     const id = `obsidian.code-${++sequence}`
     const remove = formattedRegistry.register({
       id,
@@ -207,8 +207,22 @@ export class Processors {
     })
     plugin.register(() => {
       remove()
-      if (this.code.get(key) === handler) this.code.delete(key)
+      this.languages.delete(key)
     })
+    const processor: MarkdownPostProcessor = async (el, context) => {
+      for (const code of el.querySelectorAll<HTMLElement>(
+        'pre > code[class^="language-"]',
+      )) {
+        const name = /^language-(\S+)/.exec(code.className)?.[1] ?? ''
+        if (language(name) !== key) continue
+        const block = el.ownerDocument.createElement('div')
+        block.className = `block-language-${key}`
+        code.parentElement!.replaceWith(block)
+        await handler(code.textContent!.replace(/\n$/, ''), block, context)
+      }
+    }
+    if (sortOrder !== undefined) processor.sortOrder = sortOrder
+    return this.registerPost(plugin, processor)
   }
 }
 
@@ -232,24 +246,13 @@ export class MarkdownRenderer extends MarkdownRenderChild {
         ...renderedHtmlOptions,
         // Preserve safe app links alongside DOMPurify's existing URI whitelist.
         ALLOWED_URI_REGEXP:
-          /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix):|(?:obsidian:\/\/|hibi:\/\/obsidian\/)|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
+          /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix):|(?:obsidian:\/\/|hibi:\/\/obsidian\/)|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
         // Inline styles in a note could cover or restyle the app around it.
         FORBID_ATTR: [...(renderedHtmlOptions.FORBID_ATTR ?? []), 'style'],
         RETURN_DOM_FRAGMENT: true,
       }),
     )
     const context = processorContext(sourcePath, component)
-    for (const code of el.querySelectorAll<HTMLElement>(
-      'pre > code[class^="language-"]',
-    )) {
-      const name = /^language-(\S+)/.exec(code.className)?.[1] ?? ''
-      const handler = renderer.code.get(language(name))
-      if (!handler) continue
-      const block = document.createElement('div')
-      block.className = `block-language-${language(name)}`
-      code.parentElement!.replaceWith(block)
-      await handler(code.textContent!.replace(/\n$/, ''), block, context)
-    }
     for (const processor of [...renderer.post].sort(
       (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0),
     ))

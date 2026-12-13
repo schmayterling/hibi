@@ -122,7 +122,8 @@ export function createEditorApi(context: ApiContext) {
         registerMarkdownCodeBlockProcessor: (
           name: string,
           handler: CodeBlockProcessor,
-        ) => processors.registerCode(plugin, name, handler),
+          sortOrder?: number,
+        ) => processors.registerCode(plugin, name, handler, sortOrder),
         registerMarkdownPostProcessor: (
           processor: MarkdownPostProcessor,
           sortOrder?: number,

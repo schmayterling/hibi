@@ -42,7 +42,10 @@ interface DomHelpers {
   hide(): void
 }
 declare global {
-  interface HTMLElement extends DomHelpers {}
+  interface HTMLElement extends DomHelpers {
+    isShown(): boolean
+    onNodeInserted(callback: () => void): () => void
+  }
   interface DocumentFragment extends DomHelpers {}
 }
 
@@ -141,7 +144,7 @@ export function acquireDomHelpers(): () => void {
         )
       },
       appendText(text: string) {
-        this.append(this.ownerDocument.createTextNode(text))
+        this.append(text)
       },
       addClass(...classes: string[]) {
         this.classList.add(
@@ -195,8 +198,31 @@ export function acquireDomHelpers(): () => void {
         this.hidden = true
       },
     }
-    for (const prototype of [HTMLElement.prototype, DocumentFragment.prototype])
-      for (const [name, value] of Object.entries(helpers)) {
+    const elementHelpers = {
+      ...helpers,
+      isShown(this: HTMLElement) {
+        return (
+          this.isConnected && this.checkVisibility({ visibilityProperty: true })
+        )
+      },
+      onNodeInserted(this: HTMLElement, callback: () => void) {
+        let shown = false
+        const observer = new ResizeObserver(() => {
+          const visible = this.isShown()
+          if (visible && !shown) callback()
+          shown = visible
+        })
+        observer.observe(this)
+        const disconnect = () => observer.disconnect()
+        ownerOf(this)?.register(disconnect)
+        return disconnect
+      },
+    }
+    for (const [prototype, methods] of [
+      [HTMLElement.prototype, elementHelpers],
+      [DocumentFragment.prototype, helpers],
+    ] as const)
+      for (const [name, value] of Object.entries(methods)) {
         originals.push({
           prototype,
           name,

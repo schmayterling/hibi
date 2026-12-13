@@ -619,3 +619,11 @@ test('a transaction keeps its selection ranges: changes move them, never add car
     { anchor: { line: 2, ch: 1 }, head: { line: 2, ch: 1 } },
   ])
 })
+
+test('a markdown pane exposes its note through FileView', async (t) => {
+  const { hibi, panes } = session('Example')
+  const { exports, commandEditor } = await host(t, hibi)
+  const { view } = commandEditor(panes[0])
+  assert.ok(view instanceof exports.FileView)
+  assert.equal(view.file, view.leaf.file())
+})

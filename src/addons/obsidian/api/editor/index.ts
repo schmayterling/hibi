@@ -19,6 +19,7 @@ import {
   editorLivePreviewField,
 } from './extensions.ts'
 import {
+  FileView,
   type LeafLike,
   MarkdownView,
   markdownViewFor,
@@ -107,6 +108,7 @@ export function createEditorApi(context: ApiContext) {
     exports: {
       Editor,
       EditorSuggest,
+      FileView,
       MarkdownRenderChild,
       MarkdownRenderer,
       MarkdownView,

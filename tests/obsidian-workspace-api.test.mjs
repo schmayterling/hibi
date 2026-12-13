@@ -303,6 +303,7 @@ test('workspace maps active leaves to document identity and emits lifecycle chan
   assert.equal(ready, 1)
   assert.equal(workspace.getActiveFile(), env.file)
   const first = workspace.getLeaf()
+  assert.equal(workspace.getUnpinnedLeaf(), first)
   assert.equal(first.file(), env.file)
   assert.equal(first.target(), env.first)
   assert.equal(workspace.rootSplit.children.length, 2)

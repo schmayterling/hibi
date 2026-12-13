@@ -300,6 +300,9 @@ export class Workspace extends Events {
       ? new WorkspaceLeaf(this)
       : (this.activeLeaf ?? new WorkspaceLeaf(this))
   }
+  getUnpinnedLeaf() {
+    return this.getLeaf()
+  }
   getLeftLeaf(_split = false) {
     return new WorkspaceLeaf(this, null, 'left')
   }

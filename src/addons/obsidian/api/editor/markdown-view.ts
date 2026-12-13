@@ -10,12 +10,23 @@ export type LeafLike = {
   file(): unknown
 }
 
+export abstract class FileView extends Component {
+  readonly leaf: LeafLike
+  constructor(leaf: LeafLike) {
+    super()
+    this.leaf = leaf
+  }
+  get file() {
+    return this.leaf.file()
+  }
+}
+
 /**
  * A Hibi note pane as Obsidian's MarkdownView. Source mode is Hibi's source
  * view; the formatted view is live preview, so its mode is also 'source', as
  * in Obsidian. Hibi's preview pane is 'preview'.
  */
-export class MarkdownView extends Component {
+export class MarkdownView extends FileView {
   readonly app: App
   readonly previewMode: {
     containerEl: HTMLElement | null
@@ -23,7 +34,6 @@ export class MarkdownView extends Component {
   }
   #fallback: { container: HTMLElement; content: HTMLElement } | null = null
 
-  readonly leaf: LeafLike
   readonly editor: Editor
   private readonly runtime: EditorRuntime
   private readonly paneTarget: ViewTarget
@@ -34,8 +44,7 @@ export class MarkdownView extends Component {
     paneTarget: ViewTarget,
     editor: Editor,
   ) {
-    super()
-    this.leaf = leaf
+    super(leaf)
     this.runtime = runtime
     this.paneTarget = paneTarget
     this.editor = editor
@@ -43,9 +52,6 @@ export class MarkdownView extends Component {
     this.previewMode = { containerEl: null, rerender: () => {} }
   }
 
-  get file() {
-    return this.leaf.file()
-  }
   getViewType() {
     return 'markdown'
   }

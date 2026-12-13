@@ -3,6 +3,7 @@ import type { App, PluginManifest } from '../types'
 import { Component } from './component'
 import { acquireDomHelpers } from './dom'
 import { Events } from './events'
+import { acquireGlobals } from './globals'
 import { addIcon, getIcon, setIcon } from './icons'
 import { Keymap, Scope } from './keymap'
 import { createRequestUrl } from './network'
@@ -29,6 +30,7 @@ export function createCoreApi(
 ) {
   host.owner.register(acquireDomHelpers())
   const requestOwner = host.owner.addChild(new Component())
+  const plugins = acquireGlobals(app, host.owner)
   const moment = acquireMoment(requestOwner)
   const requestUrl = createRequestUrl(
     requestOwner,
@@ -39,6 +41,8 @@ export function createCoreApi(
   class BoundPlugin extends Plugin {
     constructor(pluginApp = app, pluginManifest = manifest) {
       super(pluginApp, pluginManifest, host)
+      plugins.set(manifest.id, this)
+      this.register(() => plugins.delete(manifest.id))
       this.register(() => requestOwner.unload())
     }
   }

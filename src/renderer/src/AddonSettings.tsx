@@ -200,8 +200,11 @@ export function AddonSettings({
   const dialogs = useDialogs()
   const openReadme = useAddonReadme()
   const toasts = useToasts()
-  const enabled = (id: string) =>
-    states.some((state) => state.id === id && state.enabled)
+  const statesById = new Map(states.map((state) => [state.id, state]))
+  const manifests = new Map(
+    addons.map(({ manifest }) => [manifest.id, manifest]),
+  )
+  const enabled = (id: string) => statesById.get(id)?.enabled ?? false
   // Revoked addons stay disabled, so Reset all leaves them alone.
   const defaultEnabled = (manifest: AddonManifest) =>
     !addonRegistry.revoked(manifest.id) &&
@@ -243,10 +246,10 @@ export function AddonSettings({
         ...ordered.filter(({ manifest }) => shown(manifest)),
       ]
   const relation = (entry: AddonDirectoryEntry) => {
-    const current = addons.find(({ manifest }) => manifest.id === entry.id)
+    const current = manifests.get(entry.id)
     if (!current) return 'new' as const
     if (!addonRegistry.isInstalled(entry.id)) return 'builtin' as const
-    return current.manifest.version === entry.version
+    return current.version === entry.version
       ? ('installed' as const)
       : ('update' as const)
   }
@@ -257,7 +260,7 @@ export function AddonSettings({
     if (!request.install) {
       handled.current = request.key
       setTab('installed')
-      if (!addons.some(({ manifest }) => manifest.id === request.id))
+      if (!manifests.has(request.id))
         toasts.show({
           message: `No addon with the ID "${request.id}" is installed.`,
           variant: 'error',
@@ -366,7 +369,7 @@ export function AddonSettings({
         </ControlRow>
       )}
       <div
-        id="addon-tab-panel"
+        id="addon-settings-panel"
         role="tabpanel"
         aria-labelledby={`addon-tab-${tab}`}
       >
@@ -397,10 +400,7 @@ export function AddonSettings({
               retry={retry}
               shown={shownEntry}
               status={relation}
-              installedVersion={(entry) =>
-                addons.find(({ manifest }) => manifest.id === entry.id)
-                  ?.manifest.version
-              }
+              installedVersion={(entry) => manifests.get(entry.id)?.version}
               busy={busy}
               uninstall={(entry) => void run(() => remove(entry.id))}
               install={(entry) =>
@@ -453,13 +453,8 @@ export function AddonSettings({
               </SettingRow>
             ))}
             {ordered.map(({ manifest }) => {
-              const blockedBy =
-                states.find((state) => state.id === manifest.id)?.blockedBy ??
-                []
-              const providers = blockedBy.map(
-                (id) =>
-                  addons.find((addon) => addon.manifest.id === id)?.manifest,
-              )
+              const blockedBy = statesById.get(manifest.id)?.blockedBy ?? []
+              const providers = blockedBy.map((id) => manifests.get(id))
               const retry = blockedBy.every(enabled)
               const revoked = addonRegistry.revoked(manifest.id)
               return (
@@ -478,10 +473,8 @@ export function AddonSettings({
                     <>
                       {manifest.description}
                       <AddonMetadata manifest={manifest} />
-                      {blockedBy.map((id) => {
-                        const dependency = addons.find(
-                          (addon) => addon.manifest.id === id,
-                        )?.manifest
+                      {blockedBy.map((id, index) => {
+                        const dependency = providers[index]
                         return (
                           <AddonNotice tone="warning" key={id}>
                             {enabled(id)
@@ -589,7 +582,7 @@ function AddonSourceTabs({
           role="tab"
           variant="ghost"
           aria-selected={tab === value}
-          aria-controls="addon-tab-panel"
+          aria-controls="addon-settings-panel"
           tabIndex={tab === value ? 0 : -1}
           onClick={() => onChange(value)}
           onKeyDown={(event) => {

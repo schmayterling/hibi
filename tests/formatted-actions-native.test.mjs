@@ -522,6 +522,15 @@ test('toolbar actions preserve native formatting, caret and history', {
           `${item.name}.md`,
         )
       })
+      // The opening caret can replace a native selection before CodeMirror
+      // receives selectionchange. Let it land before setting up Select All.
+      if (item.selectionMenu)
+        await page.waitForFunction(() => {
+          const editor = document.activeElement
+          if (!editor?.matches('.rich-pane .cm-content')) return false
+          const { state } = editor.cmTile.root.view
+          return state.selection.main.head === state.doc.length
+        })
       await rich.focus()
       await rich.evaluate((root, item) => {
         window.actionInputs = []

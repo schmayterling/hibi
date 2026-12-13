@@ -3,7 +3,12 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
-import { electron, waitForFormattedEditor } from './electron.mjs'
+import {
+  after,
+  electron,
+  openInDocumentEditor,
+  waitForFormattedEditor,
+} from './electron.mjs'
 import { frozenOracle } from './frozen-oracle.mjs'
 import { clickMenu, pressShortcut } from './keyboard.mjs'
 import { waitForAsync } from './poll.mjs'
@@ -44,12 +49,14 @@ async function openFixture(app, page, folder, name, source) {
   await app.evaluate(({ dialog }, path) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
   }, file)
-  await clickMenu(app, 'Open…')
-  await waitForAsync(
-    page,
-    async (expected) => (await window.hibi.getDocument()).name === expected,
-    `${name}.md`,
-  )
+  await openInDocumentEditor(app, page, async () => {
+    await clickMenu(app, 'Open…')
+    await waitForAsync(
+      page,
+      async (expected) => (await window.hibi.getDocument()).name === expected,
+      `${name}.md`,
+    )
+  })
   const selector = '.rich-pane .hibi-formatted .cm-content'
   const editor = page.locator(selector)
   await editor.waitFor()
@@ -65,12 +72,21 @@ async function openFixture(app, page, folder, name, source) {
   return editor
 }
 
-async function launch(t) {
+let fixture
+const cleanups = []
+after(async () => {
+  for (const cleanup of cleanups) await cleanup()
+})
+
+async function sharedEditor() {
+  if (fixture) return fixture
   const folder = await mkdtemp(join(tmpdir(), 'hibi-multiline-regressions-'))
   const app = await electron.launch({
     args: [resolve('.'), `--user-data-dir=${join(folder, 'profile')}`],
   })
-  t.after(async () => {
+  let cdp
+  cleanups.push(async () => {
+    await cdp?.detach().catch(() => {})
     await app.evaluate(({ dialog }) => {
       dialog.showMessageBox = async () => ({ response: 1 })
     })
@@ -79,10 +95,10 @@ async function launch(t) {
   })
   const page = await app.firstWindow()
   await waitForFormattedEditor(app, page)
-  const cdp = await page.context().newCDPSession(page)
+  cdp = await page.context().newCDPSession(page)
   await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true })
-  t.after(() => cdp.detach().catch(() => {}))
-  return { app, page, folder }
+  fixture = { app, page, folder }
+  return fixture
 }
 
 async function typeAt(page, editor, item) {
@@ -103,7 +119,7 @@ async function typeAt(page, editor, item) {
 test('native multiline input preserves formatting and containers in the app', {
   timeout: 120000,
 }, async (t) => {
-  const { app, page, folder } = await launch(t)
+  const { app, page, folder } = await sharedEditor()
   const cases = [
     {
       name: 'format-start',
@@ -210,7 +226,7 @@ test('native multiline input after a long formatted space run keeps paragraph bo
   const spaces = ' '.repeat(257)
   const source = `**a${spaces}b**`
   const expected = `**a${spaces.slice(1)}&#32;**\n\n**yb**`
-  const { app, page, folder } = await launch(t)
+  const { app, page, folder } = await sharedEditor()
   const editor = await openFixture(
     app,
     page,
@@ -245,10 +261,10 @@ test('native multiline input after a long formatted space run keeps paragraph bo
 
 test('select-all code input matches the recorded native model with exact formatted undo and redo', {
   timeout: 60000,
-}, async (t) => {
+}, async () => {
   const source = '```\nabcd\n```\n\nend'
   const input = '```\nX'
-  const { app, page, folder } = await launch(t)
+  const { app, page, folder } = await sharedEditor()
   const editor = await openFixture(app, page, folder, 'code-fence', source)
   await editor.focus()
   const before = await snapshot(page)
@@ -312,7 +328,7 @@ test('multiline selection edges match the recorded native marks with exact forma
       expected: '`` `x` ``\n\n\\`y\\`',
     },
   ]
-  const { app, page, folder } = await launch(t)
+  const { app, page, folder } = await sharedEditor()
   for (const item of cases)
     for (const backward of [false, true])
       for (const ticks of [true, false]) {
@@ -378,7 +394,7 @@ test('raw marker multiline ranges preserve unselected source and exact history',
     [13, 15],
     [16, 18],
   ]
-  const { app, page, folder } = await launch(t)
+  const { app, page, folder } = await sharedEditor()
   for (const [from, to] of ranges)
     for (const backward of [false, true])
       for (const input of ['x\ny', '`x`\n`y`'])
@@ -482,7 +498,7 @@ test('inline code multiline input matches the recorded native model with exact s
       expected: '`a  `\n\n`` `y`b ``',
     },
   ]
-  const { app, page, folder } = await launch(t)
+  const { app, page, folder } = await sharedEditor()
   for (const item of cases)
     await t.test(item.name, async (t) => {
       const editor = await openFixture(

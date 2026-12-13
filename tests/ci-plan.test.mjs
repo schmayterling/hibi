@@ -409,6 +409,25 @@ test('check:ci never runs tests/dev, check:dev does, and neither takes the other
   assert.equal(check('scripts/ci-dev.mjs').cold, false)
 })
 
+test('long desktop files land on separate shards even in a partial run', () => {
+  const long = [
+    'tests/addon-widget-draw-faults.test.mjs',
+    'tests/editor-input.test.mjs',
+    'tests/formatted-tables.test.mjs',
+    'tests/save-held-note.test.mjs',
+  ]
+  const all = [
+    ...long,
+    'tests/about.test.mjs',
+    'tests/dictionary.test.mjs',
+  ].sort()
+  const shards = Array.from({ length: 4 }, (_, index) =>
+    shardTests(long, all, index, 4),
+  )
+  assert.deepEqual(shards.flat().sort(), long)
+  for (const shard of shards) assert.equal(shard.length, 1)
+})
+
 test('a test in a subfolder runs in the check its folder belongs to', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'hibi-ci-nested-'))
   t.after(() => removeFolder(root))
@@ -468,7 +487,7 @@ test('a pull request rebuilds an app the cache kept from another revision, and s
     'out/site/template.html',
   ])
     write(file, '')
-  const runtime = `${process.platform}/${process.arch}/${process.version}/${process.env.ImageVersion ?? 'local'}/0/1`
+  const runtime = `${process.platform}/${process.arch}/${process.version}/${process.env.ImageVersion ?? 'local'}`
   const stub = join(root, 'npm.cjs')
   const calls = join(root, 'calls')
   writeFileSync(
@@ -477,14 +496,14 @@ test('a pull request rebuilds an app the cache kept from another revision, and s
   )
   const output = join(root, 'output')
   const summary = join(root, 'summary.md')
-  const check = (base, sha = built) => {
+  const check = (base, sha = built, shard = '0/1') => {
     writeFileSync(output, '')
     writeFileSync(summary, '')
     write(
       '.cache/ci/success.json',
       JSON.stringify({
         version: 1,
-        runtime,
+        runtime: `${runtime}/${shard}`,
         sha,
         tests: ['tests/one.test.mjs'],
       }),
@@ -501,7 +520,7 @@ test('a pull request rebuilds an app the cache kept from another revision, and s
         CI_BASE: base,
         CI_CLEAN: '',
         CI_FULL: '',
-        CI_SHARD: '0/1',
+        CI_SHARD: shard,
         GITHUB_OUTPUT: output,
         GITHUB_STEP_SUMMARY: summary,
         npm_execpath: stub,
@@ -523,9 +542,28 @@ test('a pull request rebuilds an app the cache kept from another revision, and s
   assert.equal(check(base, base), false)
   assert.equal(check(base, 'f'.repeat(40)), true)
   assert.equal(check(base, 'no revision'), true)
+  assert.equal(check(base, built, '1/2'), false)
+  assert.equal(readFileSync(calls, 'utf8'), '')
+  assert.equal(
+    JSON.parse(readFileSync(join(repo, '.cache/ci/success.json'), 'utf8')).sha,
+    built,
+  )
   renameSync(join(repo, 'scripts/tool.mjs'), join(repo, 'tests/tool.test.mjs'))
   const moved = commit()
-  assert.equal(check(git('rev-parse', 'HEAD~1'), moved), true)
+  const beforeMove = git('rev-parse', 'HEAD~1')
+  assert.equal(check(beforeMove, moved), true)
+  for (const shard of ['0/2', '1/2']) {
+    assert.equal(check(beforeMove, moved, shard), true)
+    const commands = readFileSync(calls, 'utf8')
+    for (const command of [
+      'run lint',
+      'run docs:check',
+      'run copy:check',
+      'tsconfig.node.json',
+      'tsconfig.web.json',
+    ])
+      assert.equal(commands.includes(command), shard === '0/2', command)
+  }
 })
 
 test('test workers follow the machine and tests that share a machine resource run alone', (t) => {

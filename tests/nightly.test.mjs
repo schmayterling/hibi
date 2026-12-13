@@ -61,6 +61,25 @@ const checkedRelease = (reports = shards(sha), changed = true) => {
 function repository(t) {
   const cwd = mkdtempSync(join(tmpdir(), 'hibi-release-'))
   t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  // Both the fixture and nightly() invoke Git. A developer's tag.gpgSign
+  // would open an editor for the lightweight tags these tests create.
+  const inherited = {}
+  for (const [key, value] of Object.entries(process.env)) {
+    if (!key.startsWith('GIT_')) continue
+    inherited[key] = value
+    delete process.env[key]
+  }
+  const settings = {
+    GIT_CONFIG_GLOBAL: join(cwd, 'gitconfig'),
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_EDITOR: 'false',
+    GIT_TERMINAL_PROMPT: '0',
+  }
+  Object.assign(process.env, settings)
+  t.after(() => {
+    for (const key of Object.keys(settings)) delete process.env[key]
+    Object.assign(process.env, inherited)
+  })
   const git = (...args) =>
     execFileSync('git', args, { cwd, stdio: 'pipe' }).toString().trim()
   git('init')

@@ -245,9 +245,58 @@ export function planChecks(
   }
 }
 
+// Serial files with median TAP duration >= 30 s, longest first, across all
+// platforms in runs 48956919377, 48979983654 and 49112635542. Refresh when
+// shard times diverge. Unlisted files still participate in the same rotation.
+const longTests = [
+  'formatted-tables',
+  'addon-widget-draw-faults',
+  'editor-input',
+  'save-held-note',
+  'ci-plan',
+  'addon-editor-extension-faults',
+  'document-tabs',
+  'formatted-hidden-source',
+  'live-preview',
+  'quick-note',
+  'recovery-journal',
+  'word-count-corpus',
+  'undo-history',
+  'document-reopen',
+  'autosave',
+  'formatted-find',
+  'formatted-boundary-worker',
+  'page-error-gate',
+  'document-scale',
+  'formatted-actions-native',
+  'custom-body-syntax',
+  'formatted-open-caret',
+  'history-view',
+  'formatted-view',
+  'active-editor-focus',
+  'split-preview-deferral',
+  'formatted-link-controls',
+  'formatted-split',
+  'formatted-outline',
+  'autocomplete-addon',
+  'raw-html-editor',
+  'formatted-heading-navigation',
+  'site-export',
+  'local-diagnostics-app',
+  'save-history-safety',
+  'dictionary-formatted',
+  'formatted-heading-accessibility',
+  'dictionary-addon',
+  'dialogs',
+].map((name) => `tests/${name}.test.mjs`)
+
 export function shardTests(selected, all, index, total) {
+  const remaining = new Set(all)
+  const ordered = longTests.filter((file) => remaining.delete(file))
   const assigned = new Set(
-    all.filter((_, position) => position % total === index),
+    [...ordered, ...remaining].filter(
+      (_, position) => position % total === index,
+    ),
   )
   return selected.filter((test) => assigned.has(test))
 }
@@ -322,9 +371,10 @@ export async function runCI({ dev = false } = {}) {
     outputAvailable: outputAvailable || !!pullRequestBase,
   })
   const selected = shardTests(plan.tests, plan.allTests, index, total)
-  const unitTests = shardTests(plan.unitTests, plan.allTests, index, total)
-  const aloneTests = shardTests(plan.aloneTests, plan.allTests, index, total)
-  const appTests = shardTests(plan.appTests, plan.allTests, index, total)
+  const assigned = new Set(selected)
+  const unitTests = plan.unitTests.filter((file) => assigned.has(file))
+  const aloneTests = plan.aloneTests.filter((file) => assigned.has(file))
+  const appTests = plan.appTests.filter((file) => assigned.has(file))
   // The cache can hold another revision's app, and a pull request's diff can't say.
   const outputStale = () => {
     if (!/^[a-f0-9]{40}$/.test(previous?.sha ?? '')) return true
@@ -336,8 +386,13 @@ export async function runCI({ dev = false } = {}) {
       return true
     }
   }
+  // Only a shared base or a forced run gives all shards the same static checks.
+  // Shard zero also owns the packaging check, even with no tests selected.
+  const staticChecks = index === 0 || (!pullRequestBase && !force)
+  const idle = !staticChecks && !selected.length && !force
   const build =
-    plan.build || !outputAvailable || (!!pullRequestBase && outputStale())
+    !idle &&
+    (plan.build || !outputAvailable || (!!pullRequestBase && outputStale()))
   const workers = testWorkers()
   if (clean) {
     rmSync(join(root, 'out'), { recursive: true, force: true })
@@ -359,10 +414,15 @@ export async function runCI({ dev = false } = {}) {
       )
   }
   const npm = (...args) => run([process.env.npm_execpath, ...args])
-  npm('run', 'lint')
-  npm('run', 'docs:check')
-  npm('run', 'copy:check')
-  if (plan.typecheck)
+  if (staticChecks) {
+    npm('run', 'lint')
+    npm('run', 'docs:check')
+    npm('run', 'copy:check')
+  } else if (!idle && !build) {
+    // build:app prepares the local docs that tests also need on cache hits.
+    npm('run', 'docs')
+  }
+  if (staticChecks && plan.typecheck)
     for (const target of ['node', 'web'])
       npm(
         'exec',
@@ -626,6 +686,34 @@ export async function runCI({ dev = false } = {}) {
       /* Already gone. */
     }
   }
+  // macOS can hide the environment of system binaries such as /bin/sleep.
+  // Freeze the timed-out file's processes before looking for their children:
+  // once a parent dies, a detached child can lose its only link to the file.
+  const stopMacTree = async (found) => {
+    const stopped = new Set()
+    let pending = found.map(({ pid }) => pid)
+    try {
+      while (pending.length) {
+        for (const pid of pending) {
+          try {
+            process.kill(pid, 'SIGSTOP')
+            stopped.add(pid)
+          } catch (error) {
+            if (error.code !== 'ESRCH') throw error
+          }
+        }
+        const rows = await capture('/bin/ps', ['-axo', 'pid=,ppid='])
+        pending = []
+        for (const row of rows.trim().split('\n')) {
+          const [pid, parent] = row.trim().split(/\s+/).map(Number)
+          if (pid > 1 && stopped.has(parent) && !stopped.has(pid))
+            pending.push(pid)
+        }
+      }
+    } finally {
+      for (const pid of stopped) signal(pid, 'SIGKILL')
+    }
+  }
   // Kills what the file owns until two looks in a row find nothing. A process born mid-kill carries the tag too, so the next
   // look finds it. Resolves to what was left after a clean exit, what outlived
   // the kill, and any reason it couldn't tell.
@@ -643,7 +731,8 @@ export async function runCI({ dev = false } = {}) {
       for (let quiet = 0, round = 0; quiet < 2 && round < 50; round++) {
         if (round) found = await owned(tag, runner)
         quiet = found.length ? 0 : quiet + 1
-        for (const { pid } of found) signal(pid, 'SIGKILL')
+        if (!exited && process.platform === 'darwin') await stopMacTree(found)
+        else for (const { pid } of found) signal(pid, 'SIGKILL')
         if (found.length) await pause(50)
       }
       return { left, outlived: found }
@@ -961,8 +1050,9 @@ export async function runCI({ dev = false } = {}) {
       `check failed: ${failures.length} failing tests in ${[...new Set(failures.map(({ batch }) => batch))].join(', ')}`,
     )
   const sha = git(root, 'rev-parse', 'HEAD')
-  // Never certify a dirty checkout as the committed revision.
+  // An idle shard may still have an older app. Never certify it or a dirty checkout.
   if (
+    !idle &&
     !git(root, 'diff', '--name-only', 'HEAD', '--') &&
     !git(root, 'ls-files', '--others', '--exclude-standard')
   )

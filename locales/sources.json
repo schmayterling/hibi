@@ -5048,6 +5048,7 @@
     "src/addons/asciidoc/hibi-addon.json",
     "src/addons/creole/hibi-addon.json",
     "src/addons/djot/hibi-addon.json",
+    "src/addons/math/hibi-addon.json",
     "src/addons/mediawiki/hibi-addon.json",
     "src/addons/org/hibi-addon.json",
     "src/addons/quarto/hibi-addon.json",

@@ -81,15 +81,38 @@ function pastedImage(value: unknown) {
     throw new Error('Paste a PNG, JPEG, GIF, WebP, AVIF, or SVG image.')
   if (bytes.length > PASTED_IMAGE_LIMIT)
     throw new Error('Paste an image no larger than 64 MiB.')
+  let stem = 'pasted-image'
+  if ('name' in value) {
+    const { name } = value
+    if (
+      typeof name !== 'string' ||
+      !name ||
+      name.length > 255 ||
+      /[\\/\0\r\n]/.test(name) ||
+      name === '.' ||
+      name === '..' ||
+      bytes.length > 16 * 1024 * 1024
+    )
+      throw new Error('Paste an image smaller than 16 MiB.')
+    stem = assetStem(name)
+  }
   const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length)
   const mime = imageMime(data.subarray(0, 4096))
   if (!mime)
     throw new Error('Paste a PNG, JPEG, GIF, WebP, AVIF, or SVG image.')
-  return { data, mime }
+  return { data, mime, stem }
 }
 
 const attachmentSource = (value: unknown) =>
   typeof value === 'string' ? filePath(value) : pastedImage(value)
+
+function assetStem(path: string) {
+  return (
+    basename(path, extname(path))
+      .replace(/[<>:"/\\|?*\p{Cc}]/gu, '-')
+      .slice(0, 80) || 'attachment'
+  )
+}
 
 function assetSuffix(mime: string) {
   if (mime === 'image/svg+xml') return '.svg'
@@ -194,7 +217,7 @@ export async function attachMedia(
       if (typeof source !== 'string') {
         const { name, target } = await createAsset(
           directory,
-          'pasted-image',
+          source.stem,
           assetSuffix(source.mime),
         )
         created.push(join(directory, name))
@@ -203,16 +226,13 @@ export async function attachMedia(
         } finally {
           await target.close()
         }
-        attachments.push(await attachment(name, 'pasted-image'))
+        attachments.push(await attachment(name, source.stem))
         continue
       }
       const path = source
       const { file, stat, mime } = await openAttachmentMedia(path)
       try {
-        const stem =
-          basename(path, extname(path))
-            .replace(/[<>:"/\\|?*\p{Cc}]/gu, '-')
-            .slice(0, 80) || 'attachment'
+        const stem = assetStem(path)
         const { name, target } = await createAsset(
           directory,
           stem,

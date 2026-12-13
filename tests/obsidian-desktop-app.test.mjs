@@ -4,7 +4,7 @@ import { createServer as createHttpServer } from 'node:http'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { createServer } from 'vite'
-import { autosaveOff, electron, waitForDocumentEditor } from './electron.mjs'
+import { electron, waitForDocumentEditor } from './electron.mjs'
 import { clickMenu, replaceSourceText, splitTab } from './keyboard.mjs'
 import { fixtureVault } from './obsidian/harness.mjs'
 
@@ -91,7 +91,10 @@ test('desktop consent switches a real Node workspace, preserves unsaved split ta
   page.setDefaultTimeout(8000)
   await waitForDocumentEditor(app, page)
   // The split tabs below must stay unsaved across the switch.
-  await autosaveOff(app, page)
+  assert.equal(
+    await page.evaluate(() => window.hibi.getAutosavePreferences(null).enabled),
+    false,
+  )
   assert.deepEqual(await preferences(app), {
     sandbox: true,
     contextIsolation: true,

@@ -6,6 +6,8 @@ import { childElement, ownElement } from './dom'
 import { reportError } from './events'
 import { getIcon } from './icons'
 import { Scope } from './keymap'
+import { ButtonComponent, ToggleComponent } from './settings'
+import { type FuzzyMatch, prepareFuzzySearch, Suggestions } from './suggestions'
 
 export function DomMount({
   element,
@@ -198,6 +200,171 @@ export function createUiApi(context: UiContext) {
     }
   }
 
+  class ConfirmationButton extends ButtonComponent {
+    constructor(
+      parent: HTMLElement,
+      private modal: Modal,
+    ) {
+      super(parent)
+      this.onClick(() => {})
+    }
+    override onClick(callback: (event: MouseEvent) => unknown) {
+      return super.onClick(async (event) => {
+        if (!(await callback(event))) this.modal.close()
+      })
+    }
+  }
+  class ConfirmationModal extends Modal {
+    buttonContainerEl = childElement(
+      this.modalEl,
+      'div',
+      'modal-button-container',
+    )
+    addClass(cls: string) {
+      this.modalEl.addClass(cls)
+      return this
+    }
+    addCheckbox(label: string, callback: (checked: boolean) => unknown) {
+      const row = childElement(this.contentEl, 'label')
+      new ToggleComponent(row).onChange(callback)
+      row.append(label)
+      return this
+    }
+    addButton(configure: (button: ConfirmationButton) => unknown) {
+      configure(new ConfirmationButton(this.buttonContainerEl, this))
+      return this
+    }
+    addCancelButton(text = 'Cancel') {
+      return this.addButton((button) => button.setButtonText(text))
+    }
+  }
+
+  class SettingPage {
+    containerEl = ownElement(document.createElement('div'), owner)
+    display(): void {}
+    hide(): void {}
+  }
+
+  abstract class SuggestModal<T> extends Modal {
+    inputEl = childElement(this.contentEl, 'input')
+    resultContainerEl = childElement(
+      this.contentEl,
+      'div',
+      'suggestion-container',
+    )
+    limit = 100
+    private results = new Suggestions<T>(this, this.resultContainerEl)
+    constructor(app: App) {
+      super(app)
+      this.inputEl.setAttribute('aria-label', 'Search')
+      owner.registerDomEvent(this.inputEl, 'input', () =>
+        this.updateSuggestions(),
+      )
+      owner.registerDomEvent(this.contentEl, 'keydown', (event) =>
+        this.results.keydown(event),
+      )
+    }
+    setPlaceholder(text: string) {
+      this.inputEl.placeholder = text
+    }
+    override onOpen() {
+      this.inputEl.focus()
+      this.updateSuggestions()
+    }
+    updateSuggestions() {
+      void this.results.update(this.inputEl.value)
+    }
+    abstract getSuggestions(query: string): T[] | Promise<T[]>
+    abstract renderSuggestion(value: T, el: HTMLElement): void
+    abstract onChooseSuggestion(
+      value: T,
+      event: MouseEvent | KeyboardEvent,
+    ): void
+    selectSuggestion(value: T, event: MouseEvent | KeyboardEvent) {
+      this.close()
+      observe(this.onChooseSuggestion(value, event))
+    }
+  }
+
+  abstract class FuzzySuggestModal<T> extends SuggestModal<FuzzyMatch<T>> {
+    abstract getItems(): T[]
+    abstract getItemText(item: T): string
+    abstract onChooseItem(item: T, event: MouseEvent | KeyboardEvent): void
+    getSuggestions(query: string) {
+      const search = prepareFuzzySearch(query)
+      const results: FuzzyMatch<T>[] = []
+      for (const item of this.getItems()) {
+        const match = search(this.getItemText(item))
+        if (match) results.push({ item, match })
+      }
+      return results.sort((a, b) => b.match.score - a.match.score)
+    }
+    renderSuggestion({ item }: FuzzyMatch<T>, el: HTMLElement) {
+      el.textContent = this.getItemText(item)
+    }
+    onChooseSuggestion(
+      { item }: FuzzyMatch<T>,
+      event: MouseEvent | KeyboardEvent,
+    ) {
+      return this.onChooseItem(item, event)
+    }
+  }
+
+  abstract class AbstractInputSuggest<T> {
+    limit = 100
+    private selected?: (item: T, event: MouseEvent | KeyboardEvent) => unknown
+    private results: Suggestions<T>
+    constructor(
+      readonly app: App,
+      readonly textInputEl: HTMLElement,
+    ) {
+      const list = ownElement(document.createElement('div'), owner)
+      list.className = 'suggestion-container'
+      this.results = new Suggestions<T>(this, list)
+      const update = () => {
+        textInputEl.after(list)
+        void this.results.update(this.getValue())
+      }
+      owner.registerDomEvent(textInputEl, 'input', update)
+      owner.registerDomEvent(textInputEl, 'focus', update)
+      owner.registerDomEvent(textInputEl, 'blur', (event) => {
+        if (!list.contains(event.relatedTarget as Node | null)) this.close()
+      })
+      owner.registerDomEvent(textInputEl, 'keydown', (event) => {
+        if (event.key === 'Escape') this.close()
+        else this.results.keydown(event)
+      })
+      owner.registerDomEvent(list, 'keydown', (event) =>
+        this.results.keydown(event),
+      )
+    }
+    getValue() {
+      return this.textInputEl.isContentEditable
+        ? this.textInputEl.textContent
+        : (this.textInputEl as HTMLInputElement).value
+    }
+    setValue(value: string) {
+      if (this.textInputEl.isContentEditable)
+        this.textInputEl.textContent = value
+      else (this.textInputEl as HTMLInputElement).value = value
+    }
+    abstract getSuggestions(query: string): T[] | Promise<T[]>
+    abstract renderSuggestion(item: T, el: HTMLElement): void
+    selectSuggestion(item: T, event: MouseEvent | KeyboardEvent) {
+      this.close()
+      observe(this.selected?.(item, event))
+    }
+    onSelect(
+      callback: (item: T, event: MouseEvent | KeyboardEvent) => unknown,
+    ) {
+      this.selected = callback
+      return this
+    }
+    close() {
+      this.results.close()
+    }
+  }
+
   class MenuItem {
     title = ''
     icon = ''
@@ -352,5 +519,18 @@ export function createUiApi(context: UiContext) {
       this.hide()
     }
   }
-  return { Notice, Modal, Menu, MenuItem, PluginSettingTab }
+  return {
+    Notice,
+    Modal,
+    ConfirmationModal,
+    ConfirmationButton,
+    AbstractInputSuggest,
+    SuggestModal,
+    FuzzySuggestModal,
+    SettingPage,
+    prepareFuzzySearch,
+    Menu,
+    MenuItem,
+    PluginSettingTab,
+  }
 }

@@ -59,3 +59,52 @@ test('plugins share the current app and registered modes until the final unload'
   assert.equal(window.app, 'previous')
   assert.equal(window.CodeMirror, undefined)
 })
+
+test('confirmation controls keep the action disabled until acknowledged', async (t) => {
+  const { load } = await setup(t)
+  const { owner, api, plugin } = load('confirm')
+  try {
+    const modal = new api.ConfirmationModal(plugin.app)
+    let action
+    modal
+      .addCheckbox('Confirm', (checked) => action.setDisabled(!checked))
+      .addButton((button) => {
+        action = button.setButtonText('Continue').setDisabled(true)
+      })
+      .addCancelButton()
+    assert.equal(action.buttonEl.disabled, true)
+    const checkbox = modal.contentEl.children[0].children[0]
+    checkbox.checked = true
+    checkbox.dispatchEvent(new Event('change'))
+    assert.equal(action.buttonEl.disabled, false)
+    assert.match(modal.modalEl.textContent, /Cancel/)
+  } finally {
+    owner.unload()
+  }
+})
+
+test('template suggestions select a fuzzy match by original item', async (t) => {
+  const { load } = await setup(t)
+  const { owner, api, plugin } = load('templates')
+  try {
+    let selected
+    class Picker extends api.FuzzySuggestModal {
+      getItems() {
+        return [{ name: 'Daily' }, { name: 'Weekly' }]
+      }
+      getItemText(item) {
+        return item.name
+      }
+      onChooseItem(item) {
+        selected = item.name
+      }
+    }
+    const picker = new Picker(plugin.app)
+    const choices = picker.getSuggestions('wkl')
+    assert.equal(choices.length, 1)
+    picker.selectSuggestion(choices[0], new Event('click'))
+    assert.equal(selected, 'Weekly')
+  } finally {
+    owner.unload()
+  }
+})

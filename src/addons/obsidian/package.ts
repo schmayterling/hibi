@@ -1,3 +1,5 @@
+import { sanitizeCss, tokenize } from '../obsidian-themes/sanitize.ts'
+
 export interface PluginManifest {
   id: string
   name: string
@@ -102,35 +104,56 @@ export function parseObsidianManifest(value: unknown): PluginManifest {
 
 /** CSS is data. No imports or external/relative resource requests, including escaped tokens. */
 export function validatePluginCss(css: string): void {
-  const source = css.replace(/\r\n?/g, '\n')
-  const parts: string[] = []
-  let cursor = 0
-  for (;;) {
-    const start = source.indexOf('/*', cursor)
-    if (start < 0) {
-      parts.push(source.slice(cursor))
-      break
-    }
-    if (start > cursor) parts.push(source.slice(cursor, start))
-    const end = source.indexOf('*/', start + 2)
-    if (end < 0) throw new Error('Plugin CSS contains an unterminated comment.')
-    cursor = end + 2
+  const tokens = tokenize(css).values()
+  const nextArgument = () => {
+    const token = tokens.next().value
+    return token?.type === 'ws' ? tokens.next().value : token
   }
-  const tokens = parts
-    .join('')
-    .replace(
-      /\\([0-9a-f]{1,6})\s?|\\(.)/gi,
-      (_match, hex: string | undefined, character: string | undefined) =>
-        hex
-          ? String.fromCodePoint(parseInt(hex, 16) || 0xfffd)
-          : (character ?? ''),
-    )
+  const parts: string[] = []
+  const blocked = 'Plugin CSS cannot import stylesheets or load resources.'
+  for (const token of tokens) {
+    if (token.type === 'comment') {
+      if (!token.raw.endsWith('*/') || token.raw.length < 4)
+        throw new Error('Plugin CSS contains an unterminated comment.')
+      continue
+    }
+    if (token.type === 'bad-url' || token.type === 'bad-string')
+      throw new Error(blocked)
+    if (
+      token.type === 'url' ||
+      (token.type === 'function' && token.value === 'url')
+    ) {
+      let url = token.value
+      let raw = token.raw
+      if (token.type === 'function') {
+        const argument = nextArgument()
+        if (argument?.type !== 'string') throw new Error(blocked)
+        if (nextArgument()?.type !== ')') throw new Error(blocked)
+        url = argument.value
+        raw += `${argument.raw})`
+      }
+      // Check just the resource. Theme selector aliases must not change plugin styles.
+      if (
+        !/^data:[^,]+,/i.test(url) ||
+        !raw.endsWith(')') ||
+        sanitizeCss(`a{background:${raw}}`).dropped.length
+      )
+        throw new Error(blocked)
+      parts.push(' ')
+      continue
+    }
+    if (token.type === 'at') parts.push(`@${token.value}`)
+    else if (token.type === 'function') parts.push(`${token.value}(`)
+    else if (token.type === 'string') parts.push(`"${token.value}"`)
+    else if (token.type === 'ident') parts.push(token.value)
+    else parts.push(token.raw)
+  }
   if (
-    /@import\b|(?:url|(?:-webkit-)?image-set)\s*\(|(?:javascript|https?|file):|expression\s*\(|-moz-binding|behavior\s*:/i.test(
-      tokens,
+    /@import\b|(?:url|src|(?:-webkit-)?(?:image-set|cross-fade)|image|expression)\s*\(|(?:^|[^\w-])(?:javascript|https?|file|(?:-ms-)?behavior|(?:-moz-)?binding)\s*:/i.test(
+      parts.join(''),
     )
   )
-    throw new Error('Plugin CSS cannot import stylesheets or load resources.')
+    throw new Error(blocked)
 }
 
 /** Served as a static script, preserving Hibi's no-eval CSP. The runtime consumes this once. */

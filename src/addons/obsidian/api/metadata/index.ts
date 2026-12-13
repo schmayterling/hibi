@@ -381,8 +381,9 @@ export class MetadataCache extends Events {
           const result = await hibi.workspace.query(request)
           if (result.ok && result.value.kind === 'metadata') {
             if (
-              expectedSequence !== undefined &&
-              result.value.sequence !== expectedSequence
+              result.value.stale ||
+              (expectedSequence !== undefined &&
+                result.value.sequence !== expectedSequence)
             )
               return {
                 ok: false as const,

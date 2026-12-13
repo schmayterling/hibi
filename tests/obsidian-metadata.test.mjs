@@ -629,6 +629,16 @@ test('metadata shortest links use the shortest unique folder suffix', async (t) 
   )
 })
 
+test('a page marked stale is discarded without reporting an exception to plugins', async (t) => {
+  const env = environment(t)
+  await env.start()
+  env.state.queryTransform = (page) => ({ ...page, stale: true })
+  assert.equal(env.cache.getCache('note.md'), null)
+  await env.cache.tail
+  assert.equal(env.calls.reads.length, 0)
+  assert.equal(env.cache.entries.has('note.md'), false)
+})
+
 test('stale page sequences and stale worker/source versions publish no metadata', async (t) => {
   const env = environment(t)
   await env.start()

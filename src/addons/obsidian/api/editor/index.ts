@@ -96,7 +96,9 @@ export function createEditorApi(context: ApiContext) {
           hibi.editorViews
             .list()
             .find((view) => view.viewId === target.viewId) ?? null,
-        file: () => null,
+        file() {
+          return app.workspace.fileFor?.(this.target()) ?? null
+        },
       }
       leaves.set(target.viewId, leaf)
     }

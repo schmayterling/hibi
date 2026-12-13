@@ -300,6 +300,17 @@ test('transaction is one source edit and one undo step', async (t) => {
   assert.equal(state.raw, '> alpha\r\nbeta\r\nGAMMA\r\n')
 })
 
+test('a first editor command resolves the captured pane file before a workspace view is read', async (t) => {
+  const { hibi, panes } = session('table')
+  const { app, commandEditor } = await host(t, hibi)
+  const file = { path: 'Example.md' }
+  app.workspace.fileFor = (target) => (target === panes[1] ? file : null)
+  const { view } = commandEditor(panes[1])
+  assert.equal(view.file, file)
+  panes.pop()
+  assert.equal(view.file, null)
+})
+
 test('editorCallback wraps the selection through the captured pane', async (t) => {
   const vault = await fixtureVault(t, 'editor-command')
   const { hibi, state, requests, panes } = session('say hi\r\nnext\r\n')

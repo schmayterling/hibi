@@ -1,4 +1,4 @@
-import { BadgeCheck, TriangleAlert } from 'lucide-react'
+import { BadgeCheck, Globe, TriangleAlert, UserRound } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type {
@@ -52,11 +52,25 @@ export async function reviewAddonInstall(
               <BadgeCheck aria-hidden="true" size={16} />
               Signed by Hibi
             </p>
-            <p>
-              By{' '}
-              {manifest.authors?.map((author) => author.displayName).join(', ')}
-            </p>
-            {session.host && <p>Downloaded from {session.host}</p>}
+            <div className="addon-install-origin">
+              {!!manifest.authors?.length && (
+                <p>
+                  <UserRound aria-hidden="true" size={16} />
+                  <span>
+                    By{' '}
+                    {manifest.authors
+                      .map((author) => author.displayName)
+                      .join(', ')}
+                  </span>
+                </p>
+              )}
+              {session.host && (
+                <p>
+                  <Globe aria-hidden="true" size={16} />
+                  <span>Downloaded from {session.host}</span>
+                </p>
+              )}
+            </div>
             {replaces && (
               <p>
                 Replaces {replaces.version} ({replaces.source}).

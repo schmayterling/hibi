@@ -120,7 +120,6 @@ export function AddonDirectoryStatus({
   fetchedAt,
   hasEntries,
   retry,
-  note,
   children,
 }: {
   name: string
@@ -129,7 +128,6 @@ export function AddonDirectoryStatus({
   fetchedAt?: string | null | undefined
   hasEntries: boolean
   retry: () => void
-  note: string
   children: ReactNode
 }) {
   if (!hasEntries)
@@ -164,7 +162,6 @@ export function AddonDirectoryStatus({
     )
   return (
     <>
-      <p className="addon-garden-note">{note}</p>
       {(loading || error) && (
         <div className="addon-garden-status" role="status">
           <span>

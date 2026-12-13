@@ -5813,6 +5813,9 @@
   "740355addffc": [
     "src/renderer/src/AddonInstallChooser.tsx"
   ],
+  "433392b5efb7": [
+    "src/addons/obsidian/community-review.ts"
+  ],
   "b4432cafca82": [
     "src/addons/obsidian/CommunityBrowser.tsx"
   ],
@@ -9095,7 +9098,7 @@
   "507e6dce93ec": [
     "src/renderer/src/main.tsx"
   ],
-  "87c91941f243": [
+  "971231112a37": [
     "src/addons/obsidian/native.ts"
   ],
   "93b74ca2930b": [

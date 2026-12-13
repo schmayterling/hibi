@@ -48,19 +48,12 @@ test('native community tab installs globally without a folder, explains activati
   await app.evaluate(({ dialog }, folder) => {
     globalThis.__communityPrompts = []
     globalThis.__acceptCommunity = false
-    globalThis.__resetPrompt = () => {
-      globalThis.__communityNextPrompt = new Promise((resolve) => {
-        globalThis.__communityPromptReady = resolve
-      })
-    }
-    globalThis.__resetPrompt()
     dialog.showOpenDialog = async () => ({
       canceled: false,
       filePaths: [folder],
     })
     dialog.showMessageBox = async (options) => {
       globalThis.__communityPrompts.push(options)
-      globalThis.__communityPromptReady()
       return { response: globalThis.__acceptCommunity ? 1 : 0 }
     }
   }, vault.vault)
@@ -87,6 +80,10 @@ test('native community tab installs globally without a folder, explains activati
       .getByRole('heading', { name: 'Obsidian community', exact: true })
       .count(),
     0,
+  )
+  assert.doesNotMatch(
+    await browser.innerText(),
+    /packages are made by their authors/,
   )
   assert.equal(await browser.locator('.addon-catalog-actions').count(), 1)
   assert.equal(await browser.locator('.settings-filter-bar').count(), 1)
@@ -191,14 +188,24 @@ test('native community tab installs globally without a folder, explains activati
     await app.evaluate(() => globalThis.__communityPrompts.length),
     0,
   )
-  await install.click()
-  await app.evaluate(() => globalThis.__communityNextPrompt)
-  const prompt = await app.evaluate(() => globalThis.__communityPrompts[0])
-  assert.equal(prompt.defaultId, 0)
-  assert.match(prompt.detail, /Fixture author/)
-  assert.match(prompt.detail, /fixture\/host-smoke/)
-  assert.match(prompt.detail, /renderer access/)
-  assert.match(prompt.detail, /SHA-256/)
+  const review = async (action = install) => {
+    const opened = app.waitForEvent('window', { timeout: 8000 })
+    await action.click()
+    const prompt = await opened
+    await prompt.getByRole('heading', { name: 'Install Host smoke?' }).waitFor()
+    return prompt
+  }
+  const prompt = await review()
+  const cancel = prompt.getByRole('button', { name: 'Cancel' })
+  await prompt.waitForFunction(() => document.activeElement?.id === 'cancel')
+  assert.equal(await prompt.evaluate(() => typeof window.hibi), 'undefined')
+  const text = await prompt.locator('body').innerText()
+  assert.match(text, /Fixture author/)
+  assert.match(text, /fixture\/host-smoke/)
+  assert.match(text, /renderer access/)
+  await prompt.getByText('SHA-256', { exact: true }).click()
+  assert.match(await prompt.locator('code').innerText(), /^[a-f0-9]{64}$/)
+  await cancel.click()
   await install.waitFor()
   assert.deepEqual(
     await page.evaluate(() => window.hibi.queryAddon('obsidian', 'list')),
@@ -207,7 +214,8 @@ test('native community tab installs globally without a folder, explains activati
   await app.evaluate(() => {
     globalThis.__acceptCommunity = true
   })
-  await install.click()
+  const accepted = await review()
+  await accepted.getByRole('button', { name: 'Trust and install' }).click()
   await details.getByText('Installed', { exact: true }).waitFor()
   await page.keyboard.press('Escape')
   await details.waitFor({ state: 'hidden' })
@@ -266,9 +274,11 @@ test('native community tab installs globally without a folder, explains activati
   await details
     .getByText('New release available: 2.0.0', { exact: true })
     .waitFor()
-  await details
-    .getByRole('button', { name: 'Update Host smoke', exact: true })
-    .click()
+  const update = await review(
+    details.getByRole('button', { name: 'Update Host smoke', exact: true }),
+  )
+  await update.getByText('2.0.0', { exact: true }).waitFor()
+  await update.getByRole('button', { name: 'Trust and install' }).click()
   await page.waitForFunction(async () => {
     const plugins = await window.hibi.queryAddon('obsidian', 'list')
     return (

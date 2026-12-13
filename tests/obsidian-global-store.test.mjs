@@ -60,6 +60,10 @@ async function setup(t, native = false) {
       })`,
     './api/metadata/native':
       'export const createMetadataNative = () => ({queries: {}})',
+    './community-review': `export const reviewCommunityPlugin = async (_senderId, data, source) => {
+      const {response} = await globalThis.__obsidianGlobalTest.confirm({data,source})
+      return response === 1
+    }`,
     './community-native': `export const cancelCommunityRequest = () => ({cancelled:true})
       export const stopCommunityInstalls = () => {}
       export const communityTask = (_input, work) => work(new AbortController().signal)

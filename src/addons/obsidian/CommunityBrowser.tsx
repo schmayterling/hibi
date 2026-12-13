@@ -555,7 +555,6 @@ export default function CommunityBrowser(props: ManagerProps) {
         fetchedAt={directory.fetchedAt}
         hasEntries={!!directory.entries.length}
         retry={() => void load(true)}
-        note="Obsidian community packages are made by their authors. Install only plugins you trust; Hibi keeps its own copies."
       >
         {lastTheme && (
           <div className="addon-garden-status" role="status">

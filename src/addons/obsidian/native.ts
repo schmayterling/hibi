@@ -29,6 +29,7 @@ import {
   communityTask,
   stopCommunityInstalls,
 } from './community-native'
+import { reviewCommunityPlugin } from './community-review'
 import {
   consumeFullAccessChallenge,
   desktopAccessChanged,
@@ -195,35 +196,32 @@ async function install(
   check()
   const packageData = await readObsidianPackage(source)
   check()
-  return trustPackage(
-    { ...place, check },
-    packageData,
-    undefined,
-    fromVault ? 'vault' : 'folder',
-  )
-}
 
-async function trustPackage(
-  place: Pick<Awaited<ReturnType<typeof globalPlace>>, 'store' | 'check'>,
-  packageData: Awaited<ReturnType<typeof readObsidianPackage>>,
-  source?: CommunityPluginSource,
-  origin: NonNullable<InstalledPlugin['origin']> = source
-    ? 'community'
-    : 'folder',
-) {
-  place.check()
   const verdict = await runFileDialog(() =>
     dialog.showMessageBox({
       type: 'warning',
       message: `Install ${packageData.manifest.name}?`,
-      detail: `${packageData.manifest.description}\n\nAuthor: ${source?.author ?? packageData.manifest.author}${source ? `\nRepository: ${source.repo}\nRelease: ${source.release}` : ''}\nRequires Obsidian ${packageData.manifest.minAppVersion} or later. Hibi provides a partial compatibility API.\n\nObsidian plugins run with Hibi's renderer access and can read or change your notes and interface. Install only plugins you trust. This copy starts disabled. Hibi keeps plugin copies and settings outside .obsidian. Full computer access requires a separate confirmation before enabling it.\n\nSHA-256: ${packageData.hash}`,
+      detail: `${packageData.manifest.description}\n\nAuthor: ${packageData.manifest.author}\nRequires Obsidian ${packageData.manifest.minAppVersion} or later. Hibi provides a partial compatibility API.\n\nObsidian plugins run with Hibi's renderer access and can read or change your notes and interface. Install only plugins you trust. This copy starts disabled. Hibi keeps plugin copies and settings outside .obsidian. Full computer access requires a separate confirmation before enabling it.\n\nSHA-256: ${packageData.hash}`,
       buttons: ['Cancel', 'Trust and install'],
       defaultId: 0,
       cancelId: 0,
     }),
   )
-  place.check()
+  check()
   if (verdict.response !== 1) return null
+  return publishPlugin(
+    { ...place, check },
+    packageData,
+    fromVault ? 'vault' : 'folder',
+  )
+}
+
+async function publishPlugin(
+  place: Pick<Awaited<ReturnType<typeof globalPlace>>, 'store' | 'check'>,
+  packageData: Awaited<ReturnType<typeof readObsidianPackage>>,
+  origin: NonNullable<InstalledPlugin['origin']>,
+  source?: CommunityPluginSource,
+) {
   const installed = await place.store.install(
     packageData,
     place.check,
@@ -498,7 +496,22 @@ export default {
       )
         throw new Error('This download expired. Download the plugin again.')
       candidate.check()
-      return trustPackage(place, candidate.packageData, candidate.source)
+      const accepted = await runFileDialog(() =>
+        reviewCommunityPlugin(
+          context.senderId,
+          candidate.packageData,
+          candidate.source,
+        ),
+      )
+      candidate.check()
+      place.check()
+      if (!accepted) return null
+      return publishPlugin(
+        place,
+        candidate.packageData,
+        'community',
+        candidate.source,
+      )
     },
     install: (input, context) => install(input, context, false),
     installVault: (input, context) => install(input, context, true),

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { on } from 'node:events'
+import { watch } from 'node:fs'
 import {
   appendFile,
   mkdir,
@@ -1489,15 +1491,18 @@ test('a saved note reopens where it was left, after its tab closed and after a r
         filePaths: [path],
       })
     }, note)
-    await clickMenu(app, 'Open…')
-    await waitForAsync(
-      page,
-      async () => (await window.hibi.getDocument()).name === 'long.md',
-    )
-    await page.locator('.rich-pane .cm-content').waitFor()
+    // The previous editor can still be mounted, and the new one measures
+    // its lines after the font loads. Wait for both before scrolling.
+    await openInDocumentEditor(app, page, async () => {
+      await clickMenu(app, 'Open…')
+      await waitForAsync(
+        page,
+        async () => (await window.hibi.getDocument()).name === 'long.md',
+      )
+    })
   }
-  const placed = (page, expected) =>
-    page.waitForFunction((expected) => {
+  const placed = async (page, expected) => {
+    const atPlace = (expected) => {
       const pane = document.querySelector('.rich-pane')
       const top = pane.getBoundingClientRect().top
       const first = [...pane.querySelectorAll('.cm-line')].find(
@@ -1508,11 +1513,22 @@ test('a saved note reopens where it was left, after its tab closed and after a r
       // A note opened afresh puts its caret where Hibi always does, so only
       // a restored place names one.
       const caret = state.doc.lineAt(state.selection.main.head).text
+      if (!expected) return { top: first?.textContent, caret }
       return (
         first?.textContent === expected.top &&
         (expected.caret === undefined || caret === expected.caret)
       )
-    }, expected)
+    }
+    try {
+      await page.waitForFunction(atPlace, expected)
+    } catch (error) {
+      console.error('Reopened note position', {
+        expected,
+        actual: await page.evaluate(atPlace),
+      })
+      throw error
+    }
+  }
   // Reads down until the pane's top is in the middle of line `text`, so which
   // line is the first whole one at the top does not depend on line heights,
   // then clicks a line in the middle of the pane.
@@ -1554,10 +1570,13 @@ test('a saved note reopens where it was left, after its tab closed and after a r
   // line `text`.
   const kept = async (text) => {
     const file = await realpath(note)
+    const placesFile = join(profile, 'note-places.json')
     const caretLine = async () => {
-      const places = new Map(
-        JSON.parse(await readFile(join(profile, 'note-places.json'), 'utf8')),
-      )
+      const json = await readFile(placesFile, 'utf8').catch((error) => {
+        if (error.code !== 'ENOENT') throw error
+      })
+      if (json === undefined) return
+      const places = new Map(JSON.parse(json))
       const markdown = await readFile(note, 'utf8')
       const head = places.get(file)?.head ?? 0
       return markdown.slice(
@@ -1565,16 +1584,27 @@ test('a saved note reopens where it was left, after its tab closed and after a r
         markdown.indexOf('\n', head),
       )
     }
-    const deadline = Date.now() + 15000
+    // Main renames a temporary file into place. Subscribe on the directory
+    // before the first read so a publication during that read is queued.
+    const watcher = watch(profile)
+    const signal = AbortSignal.timeout(15000)
+    const changes = on(watcher, 'change', { signal })
     let line
-    do {
-      // The file appears with the first places main writes.
-      line = await caretLine().catch((error) => {
-        if (error.code !== 'ENOENT') throw error
-      })
-      if (line === text) break
-      await delay(30)
-    } while (Date.now() < deadline)
+    try {
+      line = await caretLine()
+      if (line !== text) {
+        for await (const [, name] of changes) {
+          if (name && name !== 'note-places.json') continue
+          line = await caretLine()
+          if (line === text) break
+        }
+      }
+    } catch (error) {
+      if (error.name !== 'AbortError') throw error
+    } finally {
+      await changes.return()
+      watcher.close()
+    }
     assert.equal(line, text)
   }
   const reopen = async (page) => {

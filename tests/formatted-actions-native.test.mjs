@@ -58,6 +58,7 @@ const cases = [
   },
   {
     name: 'split bold divider',
+    activeFormat: 'bold',
     source: 'a **bold** z',
     text: 'bold',
     offset: 2,
@@ -65,6 +66,7 @@ const cases = [
   },
   {
     name: 'split bold line break',
+    activeFormat: 'bold',
     source: 'a **bold** z',
     text: 'bold',
     offset: 2,
@@ -72,6 +74,7 @@ const cases = [
   },
   {
     name: 'split heading table',
+    activeFormat: 'heading-2',
     source: '## alpha',
     text: 'alpha',
     offset: 2,
@@ -79,6 +82,7 @@ const cases = [
   },
   {
     name: 'split quote divider',
+    activeFormat: 'quote',
     source: '> alpha',
     text: 'alpha',
     offset: 2,
@@ -587,6 +591,13 @@ test('toolbar actions preserve native formatting, caret and history', {
       const button = page.locator(
         `.editor-toolbar [data-toolbar-id="format.${item.action}"]`,
       )
+      if (item.activeFormat)
+        await page
+          .locator(
+            `.editor-toolbar [data-toolbar-id="format.${item.activeFormat}"]:is([aria-pressed="true"], [aria-checked="true"])`,
+          )
+          .waitFor({ state: 'attached' })
+      await button.and(page.locator(':enabled')).waitFor({ state: 'attached' })
       if (await button.isVisible()) await button.click()
       else
         await button.evaluate((button) => {

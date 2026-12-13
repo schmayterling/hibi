@@ -1634,7 +1634,6 @@
   "c78ffe195710": "Platform",
   "36be30dddfe1": "Play mechanical keyboard sounds while you write.",
   "ab1173eed1d4": "Plugin",
-  "8839e805f979": "Plugin CSS cannot import stylesheets or load resources.",
   "41b5cde2dc38": "Plugin CSS contains an unterminated comment.",
   "dae1f870b2e9": "Plugin HTTP headers exceed 64 KiB.",
   "708790bc4454": "Plugin access to the vault configuration folder is unavailable.",

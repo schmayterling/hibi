@@ -617,9 +617,9 @@ export function AddonSettings({
             />
           </Suspense>
         )}
-        {tab === 'installed' && !matching.length && !obsidianCount && (
-          <NoMatchingAddons />
-        )}
+        {!matching.length &&
+          ((garden && directory.entries.length > 0) ||
+            (tab === 'installed' && !obsidianCount)) && <NoMatchingAddons />}
       </div>
       <AddonSecuritySettings />
     </>

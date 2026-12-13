@@ -10,13 +10,20 @@ const aliases: Record<string, string> = {
 }
 
 export function addIcon(id: string, svgContent: string) {
-  const parsed = new DOMParser().parseFromString(
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">${svgContent}</svg>`,
-    'image/svg+xml',
-  )
-  const svg = parsed.documentElement
-  if (svg.tagName !== 'svg' || parsed.querySelector('parsererror'))
-    throw new Error('Invalid plugin icon SVG.')
+  const markup = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">${svgContent}</svg>`
+  const parsed = new DOMParser().parseFromString(markup, 'image/svg+xml')
+  let svg: Element = parsed.documentElement
+  if (parsed.querySelector('parsererror')) {
+    // Some plugins repeat presentation attributes. Parse in an inert template
+    // so the browser keeps the first value, then validate the resulting tree.
+    const template = document.createElement('template')
+    template.innerHTML = markup
+    const root = template.content.firstElementChild
+    if (!root || template.content.childNodes.length !== 1)
+      throw new Error('Invalid plugin icon SVG.')
+    svg = root
+  }
+  if (svg.localName !== 'svg') throw new Error('Invalid plugin icon SVG.')
   // Icons are markup, never code or remote resources.
   const allowed = new Set([
     'svg',
@@ -32,7 +39,10 @@ export function addIcon(id: string, svgContent: string) {
     'desc',
   ])
   for (const element of [svg, ...svg.querySelectorAll('*')]) {
-    if (!allowed.has(element.localName))
+    if (
+      element.namespaceURI !== 'http://www.w3.org/2000/svg' ||
+      !allowed.has(element.localName)
+    )
       throw new Error('Unsupported plugin icon SVG element.')
     for (const attr of [...element.attributes])
       if (

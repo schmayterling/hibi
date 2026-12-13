@@ -55,7 +55,8 @@ reinstallation.
 Portable CommonJS packages require `manifest.json` and `main.js`, with optional
 `styles.css`. Files must be regular UTF-8 files. Symlinks and oversized assets
 are refused: 64 KiB for manifests, 5 MiB for JavaScript, and 1 MiB each for styles
-and data. CSS imports and resource URLs are refused. Other assets and relative
+and data. Plugin CSS can embed images and fonts accepted by the theme sanitizer.
+CSS imports, external and relative resource URLs, other assets and relative
 imports are unsupported.
 
 The host provides lifecycle, commands, ribbon/status items, settings controls,

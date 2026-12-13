@@ -151,6 +151,18 @@ module.exports = class HostSurface extends Plugin {
     fixture.yaml = parseYaml(stringifyYaml({ fixture: true }))
     fixture.hasMoment = 'moment' in require('obsidian')
     addIcon('host-fixture', '<path d="M10 10h80v80H10z"/>')
+    addIcon(
+      'duplicate-fill',
+      '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M0 0h4" fill="#222"/></svg>',
+    )
+    fixture.duplicateFill = getIcon('duplicate-fill')
+      ?.querySelector('path')
+      ?.getAttribute('fill')
+    try {
+      addIcon('unsafe', '<path fill="red" fill="blue" onclick="bad()"/>')
+    } catch {
+      fixture.unsafeRejected = !getIcon('unsafe')
+    }
     fixture.icon = !!getIcon('host-fixture') && !!getIcon('settings')
     fixture.rawElement = document.createElement('div')
     fixture.rawElement.createSpan({ text: 'scoped helper' })

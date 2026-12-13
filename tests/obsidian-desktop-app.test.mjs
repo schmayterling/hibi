@@ -974,8 +974,10 @@ test('turning the host off retains capture support until trusted renderer is des
   await waitForDocumentEditor(app, page)
   await page.waitForFunction(() => !!window.__hibiDesktopFixture)
   const sandbox = app.waitForEvent('window')
+  const trustedClosed = page.waitForEvent('close')
   await page.evaluate(() => window.hibi.setAddonEnabled('obsidian', false))
   page = await sandbox
+  await trustedClosed
   page.setDefaultTimeout(8000)
   await waitForDocumentEditor(app, page)
   assert.deepEqual(await defaults(page), {

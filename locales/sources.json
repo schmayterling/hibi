@@ -6471,6 +6471,9 @@
   "d3938f7b87bb": [
     "src/main/addon-storage.ts"
   ],
+  "05e6e8831b50": [
+    "src/addons/obsidian/store.ts"
+  ],
   "9aabbcb2c18d": [
     "src/renderer/src/FormattingToolbar.tsx"
   ],
@@ -7247,7 +7250,7 @@
   "bd0d4d522e2d": [
     "src/main/workspace-atomic-update.ts"
   ],
-  "7447058246ce": [
+  "0ec59146b981": [
     "src/addons/obsidian/store.ts"
   ],
   "18214014c588": [

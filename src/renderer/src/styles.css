@@ -1162,8 +1162,9 @@ button.ui-button.update-download-button:disabled {
 .addon-catalog-actions + .settings-filter-bar {
   margin-top: var(--space-4);
 }
-/* One bordered box, so the two sources read as a switch rather than as two more buttons. */
+/* One bordered box, so the sources read as a switch. */
 .addon-tabs {
+  flex-wrap: wrap;
   display: inline-flex;
   border: 1px solid var(--border);
   border-radius: var(--radius-control);

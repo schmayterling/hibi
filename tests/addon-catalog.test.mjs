@@ -66,15 +66,13 @@ test('all builtin author records retain shared identifiers, order, and port role
   const { authors } = await server.ssrLoadModule('/src/addons/authors.ts')
   for (const { manifest } of builtins) {
     const expected =
-      manifest.id === 'obsidian'
-        ? undefined
-        : manifest.id === 'vim'
-          ? [authors.may, authors.angelo]
-          : manifest.id === 'editor-width'
-            ? [authors.enocla]
-            : manifest.id === 'keybeats'
-              ? [{ ...authors.may, role: 'Hibi port' }]
-              : [authors.may]
+      manifest.id === 'vim'
+        ? [authors.may, authors.angelo]
+        : manifest.id === 'editor-width'
+          ? [authors.enocla]
+          : manifest.id === 'keybeats'
+            ? [{ ...authors.may, role: 'Hibi port' }]
+            : [authors.may]
     assert.deepEqual(manifest.authors, expected, manifest.id)
   }
 })

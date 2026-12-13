@@ -63,7 +63,7 @@ const communityCandidates = new Map<
 const globalStores = new Map<string, Promise<ObsidianStore>>()
 
 export async function obsidianGlobalStore() {
-  const base = join(app.getPath('userData'), 'obsidian')
+  const base = join(await realpath(app.getPath('userData')), 'obsidian')
   const root = join(base, 'global')
   let ready = globalStores.get(root)
   if (!ready) {
@@ -96,7 +96,12 @@ async function globalPlace(input: unknown, context: NativeAddonContext) {
 export async function obsidianStoreForVault(vault: string) {
   const canonical = await realpath(vault)
   const identity = await obsidianVaultIdentity(canonical)
-  const root = join(app.getPath('userData'), 'obsidian', 'vaults', identity)
+  const root = join(
+    await realpath(app.getPath('userData')),
+    'obsidian',
+    'vaults',
+    identity,
+  )
   let store = stores.get(root)
   if (!store) {
     store = new ObsidianStore(root, canonical)

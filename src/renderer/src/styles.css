@@ -1038,6 +1038,14 @@ button.ui-button.update-download-button:disabled {
 .addon-install-list p {
   margin: var(--space-2) 0 0;
 }
+.addon-install-review {
+  display: grid;
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.addon-install-review p {
+  margin: 0;
+}
 .addon-install-details {
   font-size: var(--text-sm);
 }
@@ -1124,12 +1132,8 @@ button.ui-button.update-download-button:disabled {
 .addon-garden-bar {
   margin-bottom: var(--space-3);
 }
-.addon-garden-bar > p {
-  flex: 1 1 280px;
-  margin: 0;
-  font-size: var(--text-sm);
-  line-height: 1.5;
-  color: var(--muted);
+.addon-catalog-actions + .settings-filter-bar {
+  margin-top: var(--space-4);
 }
 /* One bordered box, so the two sources read as a switch rather than as two more buttons. */
 .addon-tabs {

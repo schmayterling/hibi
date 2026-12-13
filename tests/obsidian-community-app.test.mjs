@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { resolve } from 'node:path'
+import { symlink } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { electron, waitForDocumentEditor } from './electron.mjs'
 import { clickMenu, pressShortcut } from './keyboard.mjs'
@@ -12,8 +13,11 @@ test('native community tab installs globally without a folder, explains activati
 }, async (t) => {
   const vault = await fixtureVault(t, 'host-smoke', { cleanup: false })
   const transport = await communityFixture(t)
+  // Reproduce a development profile under an alias such as macOS /tmp.
+  const profile = join(vault.root, 'profile-alias')
+  await symlink(vault.overlay, profile, 'junction')
   const app = await electron.launch({
-    args: [resolve('.'), '--user-data-dir=' + vault.overlay],
+    args: [resolve('.'), '--user-data-dir=' + profile],
     env: {
       ...process.env,
       HIBI_TEST_OBSIDIAN_COMMUNITY_URL: await transport.server(),
@@ -86,6 +90,12 @@ test('native community tab installs globally without a folder, explains activati
   )
   assert.equal(await browser.locator('.addon-catalog-actions').count(), 1)
   assert.equal(await browser.locator('.settings-filter-bar').count(), 1)
+  const actions = await browser.locator('.addon-catalog-actions').boundingBox()
+  const filter = await browser.locator('.settings-filter-bar').boundingBox()
+  assert.ok(
+    filter.y > actions.y + actions.height,
+    'actions and search have a gap',
+  )
   assert.equal(await browser.locator('.addon-categories').count(), 1)
   assert.equal(
     await browser

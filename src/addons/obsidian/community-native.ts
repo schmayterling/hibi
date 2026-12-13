@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { app } from 'electron'
 import { manualFetch } from '../../main/manual-fetch'
@@ -10,7 +11,7 @@ const active = new Map<
 >()
 export function communityService() {
   service ??= new CommunityService(
-    join(app.getPath('userData'), 'obsidian-community'),
+    join(realpathSync(app.getPath('userData')), 'obsidian-community'),
     (input, init) => {
       const override =
         !app.isPackaged && app.commandLine.hasSwitch('hibi-test')

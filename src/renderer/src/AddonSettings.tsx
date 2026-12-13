@@ -412,10 +412,6 @@ export function AddonSettings({
         ) : garden ? (
           <>
             <div className="addon-garden-bar">
-              <p>
-                Addons in Hibi garden are made by their authors. Hibi checks
-                each package and asks before installing it.
-              </p>
               <ControlRow>
                 <Button
                   disabled={busy || directory.status === 'loading'}

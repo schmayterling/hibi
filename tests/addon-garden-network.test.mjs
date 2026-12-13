@@ -159,37 +159,37 @@ test('hibi garden installs real packages through the addon manager', {
     },
   )
 
+  const review = async (entry, action) => {
+    const modal = page.getByRole('dialog', {
+      name: `Install ${entry.name} ${entry.version}?`,
+      exact: true,
+    })
+    await modal.waitFor()
+    assert.match(await modal.innerText(), /Signed by Hibi/)
+    assert.match(await modal.innerText(), /Downloaded from/)
+    await modal.getByRole('button', { name: action, exact: true }).click()
+    await modal.waitFor({ state: 'hidden' })
+  }
+
   await step('cancelling the confirmation installs nothing', async () => {
-    await answer(0)
     await garden('typing-speed')
       .getByRole('button', { name: `Install ${typing.name}` })
       .click()
+    await review(typing, 'Cancel')
     await addons.locator('#garden-typing-speed-install:enabled').waitFor()
-    const [box] = await confirmations()
-    assert.ok(
-      box,
-      `No install confirmation: ${await page.getByRole('alert').allInnerTexts()}`,
-    )
-    assert.equal(box.message, `Install ${typing.name} ${typing.version}?`)
-    assert.match(box.detail, /Signed by Hibi\./)
+    assert.equal((await confirmations()).length, 0)
     assert.ok(!(await installed()).includes('typing-speed'))
   })
 
   await step(
     'an install link asks, then installs the signed package',
     async () => {
-      await answer(1)
       await link('hibi://addons/install?id=typing-speed')
+      await review(typing, 'Install')
       await garden('typing-speed')
         .getByText('Installed', { exact: true })
         .waitFor()
-      const boxes = await confirmations()
-      assert.equal(boxes.length, 2)
-      assert.equal(
-        boxes[1].message,
-        `Install ${typing.name} ${typing.version}?`,
-      )
-      assert.match(boxes[1].detail, /Signed by Hibi\./)
+      assert.equal((await confirmations()).length, 0)
       assert.ok((await installed()).includes('typing-speed'))
     },
   )
@@ -205,7 +205,11 @@ test('hibi garden installs real packages through the addon manager', {
       )
       assert.equal(await installedTab.getAttribute('aria-selected'), 'true')
       assert.equal(await toggle('typing-speed').isChecked(), false)
-      assert.equal((await confirmations()).length, 2)
+      assert.equal((await confirmations()).length, 0)
+      assert.equal(
+        await page.getByRole('dialog', { name: /^Install / }).count(),
+        0,
+      )
     },
   )
 
@@ -251,16 +255,11 @@ test('hibi garden installs real packages through the addon manager', {
       await garden(catalogTheme.id)
         .getByRole('button', { name: `Install ${catalogTheme.name}` })
         .click()
+      await review(catalogTheme, 'Install')
       await garden(catalogTheme.id)
         .getByText('Installed', { exact: true })
         .waitFor()
-      const boxes = await confirmations()
-      assert.equal(boxes.length, before + 1)
-      assert.equal(
-        boxes.at(-1).message,
-        `Install ${catalogTheme.name} ${catalogTheme.version}?`,
-      )
-      assert.match(boxes.at(-1).detail, /Signed by Hibi\./)
+      assert.equal((await confirmations()).length, before)
       await installedTab.click()
       assert.equal(await toggle(catalogTheme.id).isChecked(), false)
       await toggle(catalogTheme.id).click()

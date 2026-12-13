@@ -325,6 +325,19 @@ export async function runCI({ dev = false } = {}) {
   const unitTests = shardTests(plan.unitTests, plan.allTests, index, total)
   const aloneTests = shardTests(plan.aloneTests, plan.allTests, index, total)
   const appTests = shardTests(plan.appTests, plan.allTests, index, total)
+  // The cache can hold another revision's app, and a pull request's diff can't say.
+  const outputStale = () => {
+    if (!/^[a-f0-9]{40}$/.test(previous?.sha ?? '')) return true
+    try {
+      return changedFiles(root, previous.sha, 'HEAD').some((file) =>
+        appInput.test(file),
+      )
+    } catch {
+      return true
+    }
+  }
+  const build =
+    plan.build || !outputAvailable || (!!pullRequestBase && outputStale())
   const workers = testWorkers()
   if (clean) {
     rmSync(join(root, 'out'), { recursive: true, force: true })
@@ -332,7 +345,7 @@ export async function runCI({ dev = false } = {}) {
   }
   mkdirSync(directory, { recursive: true })
   console.log(
-    `ci: ${plan.full ? 'full checks' : 'incremental checks'}; build=${plan.build}; ${selected.length}/${plan.allTests.length} test files; shard=${shard}; base=${baseline ?? 'none'}`,
+    `ci: ${plan.full ? 'full checks' : 'incremental checks'}; build=${build}; ${selected.length}/${plan.allTests.length} test files; shard=${shard}; base=${baseline ?? 'none'}`,
   )
   const run = (args) => {
     const result = spawnSync(process.execPath, args, {
@@ -362,19 +375,7 @@ export async function runCI({ dev = false } = {}) {
         '--tsBuildInfoFile',
         `.cache/ci/${target}.tsbuildinfo`,
       )
-  // The cache can hold another revision's app, and a pull request's diff can't say.
-  const outputStale = () => {
-    if (!/^[a-f0-9]{40}$/.test(previous?.sha ?? '')) return true
-    try {
-      return changedFiles(root, previous.sha, 'HEAD').some((file) =>
-        appInput.test(file),
-      )
-    } catch {
-      return true
-    }
-  }
-  if (plan.build || !outputAvailable || (pullRequestBase && outputStale()))
-    npm('run', 'build:app')
+  if (build) npm('run', 'build:app')
   // node:test can't stop a file stuck in a synchronous loop, so each test file
   // runs in a runner of its own: one still running past its time is stopped,
   // with every process it started, and named, while the files beside it run on.
@@ -949,7 +950,7 @@ export async function runCI({ dev = false } = {}) {
   if (process.env.GITHUB_STEP_SUMMARY)
     appendFileSync(
       process.env.GITHUB_STEP_SUMMARY,
-      `## checks\n\n- mode: ${plan.full ? 'full' : 'incremental'}\n- base: ${baseline ?? 'cold cache'}\n- rebuilt app: ${plan.build}\n- test files: ${selected.length}/${plan.allTests.length}\n- shard: ${shard}\n${
+      `## checks\n\n- mode: ${plan.full ? 'full' : 'incremental'}\n- base: ${baseline ?? 'cold cache'}\n- rebuilt app: ${build}\n- test files: ${selected.length}/${plan.allTests.length}\n- shard: ${shard}\n${
         failures.length
           ? `\n### ${failures.length} failing tests\n\n${failures.map((failure) => `- ${failure.batch} \`${where(failure)}\` ${failure.name}: ${failure.error}\n`).join('')}`
           : ''
@@ -970,7 +971,7 @@ export async function runCI({ dev = false } = {}) {
       JSON.stringify({ version: 1, runtime, sha, tests: plan.allTests }),
     )
   if (process.env.GITHUB_OUTPUT)
-    appendFileSync(process.env.GITHUB_OUTPUT, `build=${plan.build}\n`)
+    appendFileSync(process.env.GITHUB_OUTPUT, `build=${build}\n`)
 }
 
 if (

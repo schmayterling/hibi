@@ -475,7 +475,11 @@ test('a pull request rebuilds an app the cache kept from another revision, and s
     stub,
     "require('node:fs').appendFileSync(process.env.CALLS, process.argv.slice(2).join(' ') + '\\n')\n",
   )
+  const output = join(root, 'output')
+  const summary = join(root, 'summary.md')
   const check = (base, sha = built) => {
+    writeFileSync(output, '')
+    writeFileSync(summary, '')
     write(
       '.cache/ci/success.json',
       JSON.stringify({
@@ -498,12 +502,15 @@ test('a pull request rebuilds an app the cache kept from another revision, and s
         CI_CLEAN: '',
         CI_FULL: '',
         CI_SHARD: '0/1',
-        GITHUB_OUTPUT: '',
-        GITHUB_STEP_SUMMARY: '',
+        GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: summary,
         npm_execpath: stub,
       },
     })
-    return readFileSync(calls, 'utf8').includes('run build:app')
+    const rebuilt = readFileSync(calls, 'utf8').includes('run build:app')
+    assert.equal(readFileSync(output, 'utf8').trim(), `build=${rebuilt}`)
+    assert.ok(readFileSync(summary, 'utf8').includes(`rebuilt app: ${rebuilt}`))
+    return rebuilt
   }
   write('src/app.ts', 'export const version = 2\n')
   const base = commit()

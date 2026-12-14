@@ -90,6 +90,7 @@ const underline: FormattedContribution = {
   feature: 'text-extras.underline',
   flavor,
   syntax: underlineSyntax,
+  inlineStops: true,
   views: underlineView('Underline'),
   extension: [formattedFormatting.of('Underline'), underlineTheme],
 }
@@ -100,6 +101,7 @@ const underlineTag: FormattedContribution = {
   feature: 'text-extras.underline-tag',
   flavor,
   syntax: underlineTagSyntax,
+  inlineStops: true,
   views: underlineView('TagUnderline'),
   extension: [formattedFormatting.of('TagUnderline'), underlineTheme],
 }

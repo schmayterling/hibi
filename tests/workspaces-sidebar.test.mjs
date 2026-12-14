@@ -87,6 +87,7 @@ test('workspaces sidebar pins, hides, reopens, and confirms trash', {
     })
   }, paths[1])
   await sidebar.getByRole('button', { name: 'Open a folder' }).click()
+  await page.getByRole('complementary', { name: 'Workspace files' }).waitFor()
   await page.getByRole('button', { name: 'Sidebar views' }).click()
   await page.getByRole('menuitem', { name: 'Workspaces' }).click()
   await rows.filter({ hasText: 'two' }).waitFor()

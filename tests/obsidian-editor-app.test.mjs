@@ -303,12 +303,16 @@ $$
       const label = display
         .querySelector('.katex-html .text')
         .getBoundingClientRect()
-      const arrow = display.querySelector('svg').getBoundingClientRect()
+      const arrow = display
+        .querySelector('.katex-stretchy')
+        .getBoundingClientRect()
       return {
         rows: a.top >= box.top && b.top > a.top && b.bottom <= box.bottom,
         label:
           label.top >= box.top &&
           label.top < arrow.top &&
+          label.left >= arrow.left &&
+          label.right <= arrow.right &&
           arrow.bottom <= box.bottom,
         unsafe: !!host.querySelector(
           '[data-hibi-formula][style], [data-hibi-formula] [style], [onload], script',

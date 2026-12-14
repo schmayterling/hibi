@@ -911,6 +911,10 @@ test('wide inline and display equations scroll to both ends without widening the
   )
   const layout = await page.evaluate(async () => {
     await document.fonts.ready
+    // Let the resize observer deliver the final formula widths before hit testing.
+    await new Promise((done) =>
+      requestAnimationFrame(() => requestAnimationFrame(done)),
+    )
     const pane = document.querySelector('.rich-pane')
     const equations = [...pane.querySelectorAll('.hibi-lp-math')].map(
       (formula) => {

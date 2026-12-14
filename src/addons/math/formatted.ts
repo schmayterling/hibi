@@ -26,6 +26,20 @@ export type MathHost = {
 }
 
 const cancels = new WeakMap<HTMLElement, () => void>()
+let scrollers: ResizeObserver | undefined
+
+// Measure after layout, including when the pane resizes. The edit button must
+// not intercept gestures or scrollbar clicks over a wide equation.
+function measureOverflow(entries: ResizeObserverEntry[]) {
+  const overflowing = entries.map(
+    ({ target }) => target.scrollWidth > target.clientWidth,
+  )
+  for (const [index, { target }] of entries.entries())
+    target
+      .closest('.hibi-lp-math')
+      ?.classList.toggle('hibi-lp-math-wide', overflowing[index])
+}
+
 const widgets = new WeakMap<HTMLElement, FormulaWidget>()
 const editControl = {
   type: 'button',
@@ -119,6 +133,7 @@ class FormulaWidget extends WidgetType {
     }
     const reserved = display ? host.formulas.height(latex) : undefined
     if (reserved) dom.style.minHeight = `${reserved}px`
+    let scroller: Element | null = null
     const cancel = host.formulas.schedule(dom, latex, display, (html) => {
       keepReading(view, view.posAtDOM(dom))
       if (reserved) dom.style.removeProperty('min-height')
@@ -126,9 +141,17 @@ class FormulaWidget extends WidgetType {
       if (html !== null)
         fill((into) => into.insertAdjacentHTML('afterbegin', html))
       else fill(error)
+      scroller = dom.querySelector(display ? '.katex-display' : '.katex-html')
+      if (scroller) {
+        scrollers ??= new ResizeObserver(measureOverflow)
+        scrollers.observe(scroller)
+      }
       view.requestMeasure()
     })
-    cancels.set(dom, cancel)
+    cancels.set(dom, () => {
+      cancel()
+      if (scroller) scrollers?.unobserve(scroller)
+    })
     widgets.set(dom, this)
     return dom
   }
@@ -373,7 +396,7 @@ export function mathContributions(host: MathHost) {
             fontSize: '0.85em',
           },
           '.hibi-lp-math': { position: 'relative' },
-          // Keep the focus ring over the formula, but let its scroller receive pointer input.
+          // Keep the focus ring over the entire equation even while it scrolls.
           '.hibi-lp-formula-edit': {
             position: 'absolute',
             inset: '0',
@@ -381,6 +404,9 @@ export function mathContributions(host: MathHost) {
             padding: '0',
             border: 'none',
             background: 'none',
+            cursor: 'pointer',
+          },
+          '.hibi-lp-math-wide > .hibi-lp-formula-edit': {
             pointerEvents: 'none',
           },
           '&:not(.hibi-lp-markers-hidden) .hibi-lp-formula-edit': {

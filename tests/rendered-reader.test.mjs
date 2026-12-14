@@ -59,6 +59,18 @@ test('list projection derives line bounds without per-item source tree seeks', (
   assert.equal(store.counters().materializations, 0)
 })
 
+test('formatted search parses a line spanning three windows only once', () => {
+  const prefix = 'a'.repeat(32765)
+  const text = prefix + 'x**y**z' + 'b'.repeat(32768) + '*end*'
+  const source = new SourceStore(text, { tabId: 'long-line', revision: 0 })
+  const index = new RenderedTextIndex(source.snapshot(), 0, renderedConfig)
+  finish(index.build())
+  assert.equal(render(index, prefix.length, prefix.length + 8), 'xyzb')
+  assert.equal(render(index, text.length - 5), 'end')
+  assert.equal(index.counters().parses, 2, 'one boundary and one inline parse')
+  assert.equal(index.counters().retainedWindows, 0)
+})
+
 test('page-derived line bounds agree with source line metadata at normalized seams and eof', () => {
   const body =
     '- alpha **bold**\n- beta\n\n> quote\n> continued\n\n\x60\x60\x60js\ncode\n\nlast code\n\x60\x60\x60\n\nlast'

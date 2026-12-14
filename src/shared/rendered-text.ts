@@ -420,16 +420,17 @@ export class RenderedTextIndex {
   *#project(resolveFootnotes: boolean) {
     this.#mask.resetLeaves()
     const width = this.#windowSize
-    for (let from = 0; from < this.#syntaxInput.length; from += width) {
-      const window = yield* this.#window(from, false)
-      yield* this.#projectFrames(
-        window.frames,
-        {
-          from,
-          to: Math.min(from + width, this.#syntaxInput.length),
-        },
-        resolveFootnotes,
-      )
+    const end = this.#syntaxInput.length
+    let from = 0
+    while (from < end) {
+      const { frames, to: coveredTo } = yield* this.#window(from, false)
+      // A physical line can span several windows. Reuse its parse only
+      // while it covers the entire next slice, keeping projection boundaries.
+      do {
+        const to = Math.min(from + width, end)
+        yield* this.#projectFrames(frames, { from, to }, resolveFootnotes)
+        from = to
+      } while (from < end && Math.min(from + width, end) <= coveredTo)
     }
     if (this.#plainTail) {
       yield* this.#mask.effect(

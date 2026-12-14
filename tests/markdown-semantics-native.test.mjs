@@ -547,23 +547,23 @@ test('semantic fixtures preserve source, headings and formatted counts', {
         )
         const counts = await reply.jsonValue()
         await reply.dispose()
-        assert.deepEqual(counts, expected.counts)
-        await page.waitForFunction(
-          (label) =>
-            document.querySelector('[data-status-id="word-count.total"]')
-              ?.textContent === label,
-          formattedCount,
-        )
-        await waitForAsync(
-          page,
-          () =>
-            new Promise((resolve) =>
-              requestIdleCallback(() => resolve(true), { timeout: 16 }),
-            ),
-        )
         await t.test(
           `${fixture.name}, pass ${pass}, ${disabled.length ? 'disabled' : 'default'} syntax`,
           async (t) => {
+            assert.deepEqual(counts, expected.counts)
+            await page.waitForFunction(
+              (label) =>
+                document.querySelector('[data-status-id="word-count.total"]')
+                  ?.textContent === label,
+              formattedCount,
+            )
+            await waitForAsync(
+              page,
+              () =>
+                new Promise((resolve) =>
+                  requestIdleCallback(() => resolve(true), { timeout: 16 }),
+                ),
+            )
             // Outline labels settle independently from word-count replies.
             await page.waitForFunction(
               (labels) =>

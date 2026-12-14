@@ -635,7 +635,6 @@ function App() {
     current: { open: false, category: 'workspace' },
     back: [] as { open: boolean; category: string }[],
     forward: [] as { open: boolean; category: string }[],
-    navigating: false,
   })
   useEffect(() => {
     const history = settingsNavigation.current
@@ -644,13 +643,10 @@ function App() {
       history.current.category === settingsCategory
     )
       return
-    if (!history.navigating) {
-      history.back.push(history.current)
-      if (history.back.length > 100) history.back.shift()
-      history.forward = []
-    }
+    history.back.push(history.current)
+    if (history.back.length > 100) history.back.shift()
+    history.forward = []
     history.current = { open: settingsOpen, category: settingsCategory }
-    history.navigating = false
   }, [settingsOpen, settingsCategory])
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [PaletteBody, setPaletteBody] =
@@ -1957,7 +1953,8 @@ function App() {
       refreshWorkspaceView()
       if (revealDocument) {
         showDocument(intent)
-        settingsNavigation.current.forward = []
+        if (settingsIntent.current === intent)
+          settingsNavigation.current.forward = []
       }
       if (next.tabs.length === 0)
         requestAnimationFrame(() =>
@@ -2218,20 +2215,20 @@ function App() {
     const history = settingsNavigation.current
     const from = direction === 'back' ? history.back : history.forward
     const to = direction === 'back' ? history.forward : history.back
-    if ((settingsOpen || direction === 'forward') && from.length) {
-      const destination = from.pop()!
+    if (!settingsVisible.current && (direction === 'back' || !from.length))
+      return false
+    const destination = from.pop()
+    if (destination) {
       to.push(history.current)
-      history.navigating = true
-      if (destination.open !== settingsVisible.current) {
-        settingsIntent.current++
-        settingsVisible.current = destination.open
-        settingsLeaving.current = false
-      }
+      // Addons can navigate twice before React commits the first page.
+      history.current = destination
+      settingsIntent.current++
+      settingsVisible.current = destination.open
+      settingsLeaving.current = false
       setSettingsCategory(destination.category)
       setSettingsOpen(destination.open)
       showTitlebar()
-    } else if (settingsOpen && direction === 'back') toggleSettings()
-    else return false
+    } else if (direction === 'back') toggleSettings()
     return true
   }
 
@@ -2391,10 +2388,15 @@ function App() {
       forTab !== undefined &&
       !(command === 'save' && savingCommand.current)
     ) {
-      // Each new note or open waits; a tab's command waits once.
+      // A queued document shortcut must not navigate a newer Settings history.
+      const intent = settingsIntent.current
+      const history = command === 'back' || command === 'forward'
       wait(
         forTab ? command : Symbol(),
-        (go) => go && addonHost.app.runAction(command),
+        (go) => {
+          if (go && (!history || settingsIntent.current === intent))
+            addonHost.app.runAction(command)
+        },
         forTab,
       )
       return
@@ -3529,7 +3531,11 @@ function App() {
             selected={settingsCategory}
             settingTarget={settingTarget}
             onTargetShown={setSettingTarget}
-            onCategory={setSettingsCategory}
+            onCategory={(category) => {
+              settingsIntent.current++
+              settingsLeaving.current = false
+              setSettingsCategory(category)
+            }}
             onSetting={openSetting}
             onWorkspaceChanged={() =>
               applyDocumentOperation(

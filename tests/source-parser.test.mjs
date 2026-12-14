@@ -121,6 +121,29 @@ test('long physical lines keep exact Markdown trees across source edits', () => 
   }
 })
 
+test('sequential parser lines share a scan across pieces and mixed line endings', () => {
+  const raw = 'heading\r\n\r😀 text\n尾巴\r\n'.repeat(512)
+  const store = new SourceStore(raw, { tabId: 'lines', revision: 0 }, 0, {
+    chunkUnits: 31,
+  })
+  const input = sourceParserInput(store.snapshot())
+  const normalized = normalizedSource(raw)
+  store.counters(true)
+  for (let from = 0; from < normalized.length; ) {
+    const chunk = input.chunk(from)
+    const end = normalized.indexOf('\n', from)
+    assert.equal(chunk, from === end ? '\n' : normalized.slice(from, end))
+    from += chunk.length
+  }
+  const work = store.counters()
+  assert.equal(work.materializations, 0)
+  assert.ok(work.sourceUnitsRead <= raw.length + 128, JSON.stringify(work))
+  assert.equal(input.chunk(input.length), '')
+  assert.equal(input.chunk(0), 'heading')
+  assert.equal(input.chunk(8), '\n')
+  assert.equal(input.chunk(9), '😀 text')
+})
+
 test('line chunks report long reads without materializing a multiline document', () => {
   const source = ['# title', 'x'.repeat(8193), 'tail'].join('\r\n')
   const store = new SourceStore(source, { tabId: 'line-work', revision: 0 })

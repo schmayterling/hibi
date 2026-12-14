@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import nodeTest from 'node:test'
+import { MarkdownParser } from '@lezer/markdown'
+import { Lexer } from 'marked'
 import { DocumentWorkerService } from '../src/shared/document-worker-service.ts'
 import { RenderedTextIndex } from '../src/shared/rendered-text.ts'
 import { SourceStore } from '../src/shared/source-buffer.ts'
@@ -308,6 +310,41 @@ test('obsolete single payload loads are rejected even with valid bounded source'
   assert.equal(f.messages.at(-1).message, 'Unknown document worker request.')
   f.load('replacement', 'fresh')
   assert.equal(f.messages.at(-1).type, 'ack')
+})
+
+test('cold reference lookup keeps block boundaries without building inline trees', async (t) => {
+  const source = '[ref]: /target\n\n## [heading][ref]\n\nA **bold** paragraph.'
+  const f = fixture(t, source)
+  const inline = t.mock.method(MarkdownParser.prototype, 'parseInline')
+  const tokens = t.mock.method(Lexer.prototype, 'inlineTokens')
+  f.worker.receive({
+    type: 'metadata',
+    epoch: 'first',
+    id: 1,
+    version: 0,
+    dialect: 'gfm',
+    from: 0,
+    to: source.length,
+    limit: 8,
+    reference: { label: 'ref', gfm: true, alerts: false, textExtras: false },
+  })
+  const reply = await f.next((message) => message.type === 'metadata')
+  assert.equal(reply.reference.href, '/target')
+  assert.deepEqual(
+    reply.page.rows.map((row) => row.owner.kind),
+    [
+      'markdown:LinkReference',
+      'trivia',
+      'markdown:ATXHeading2',
+      'trivia',
+      'markdown:Paragraph',
+    ],
+  )
+  assert.equal(tokens.mock.callCount(), 0)
+  assert.equal(
+    inline.mock.calls.reduce((sum, call) => sum + call.result.length, 0),
+    0,
+  )
 })
 
 test('turning display math off restores references after an unclosed block', async (t) => {

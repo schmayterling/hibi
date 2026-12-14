@@ -54,11 +54,16 @@ export class MarkdownSourceReferences {
       for (const owner of [...delta.changed, ...delta.removed])
         markup.set(owner.slot, false)
     }
-    const lex = (text: string) =>
-      new this.#parser.Lexer({
+    const lex = (text: string) => {
+      const lexer = new this.#parser.Lexer({
         ...this.#parser.defaults,
         tokenizer: new BlockTokenizer(),
-      }).lex(text)
+      })
+      // Definitions come from blocks. Keep Marked's queue for paragraph
+      // merging, but don't build the inline tokens that consume the links.
+      lexer.inlineTokens = () => []
+      return lexer.lex(text)
+    }
     const read = (region: ReferenceRegion) => {
       if (region.owner.kind === 'markdown:Frontmatter') return {}
       const text = source.sliceRaw(region.from, region.to)

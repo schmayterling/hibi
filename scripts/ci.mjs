@@ -314,10 +314,14 @@ export function windowsProcesses(lineages, rows, now, tag) {
       (now >= since || row.created >= since) &&
       now < exited &&
       row.created <= exited
+    const knownAt = (pid, created) => {
+      const entry = known.get(pid)
+      return entry && created < entry.created ? entry.previous : entry
+    }
     // A child may first appear after its parent's id was reused. Keep the
     // old parent for children born before reuse, but never target it again.
     for (const row of rows) {
-      const entry = known.get(row.pid)
+      const entry = knownAt(row.pid, row.created)
       if (!entry || row.created < entry.created) continue
       const direct = row.parent === process.pid || entry.parent === process.pid
       if (same(row, entry) && (!direct || isRunner(row)))
@@ -339,8 +343,7 @@ export function windowsProcesses(lineages, rows, now, tag) {
           continue
         // A child starts after its parent, and while it was alive: a process
         // started after its parent's id was last seen isn't its child.
-        let parent = known.get(row.parent)
-        if (parent && row.created < parent.created) parent = parent.previous
+        const parent = knownAt(row.parent, row.created)
         if (
           isRunner(row) ||
           (parent &&
@@ -351,7 +354,12 @@ export function windowsProcesses(lineages, rows, now, tag) {
         ) {
           // Keep one prior owner so row order cannot hide its children.
           if (entry) entry.previous = undefined
-          known.set(row.pid, { ...row, seen: now, previous: entry })
+          known.set(row.pid, {
+            ...row,
+            seen: now,
+            previous: entry,
+            owner: parent,
+          })
           grew = true
         }
       }
@@ -363,12 +371,16 @@ export function windowsProcesses(lineages, rows, now, tag) {
   // A pre-exit snapshot can still teach us the children after the runner dies.
   return rows
     .filter((row) => {
-      const entry = file.known.get(row.pid)
-      return (
-        same(row, entry) &&
-        entry.replaced === undefined &&
-        (row.parent !== process.pid || file.exited === undefined)
-      )
+      let entry = file.known.get(row.pid)
+      if (!same(row, entry) || entry.replaced !== undefined) return false
+      if (row.parent === process.pid && file.exited !== undefined) return false
+      // A delayed scan can shorten an ancestor's lifetime after we learned
+      // its descendants. Follow the original processes through any id reuse.
+      while (entry.owner) {
+        if (entry.created >= (entry.owner.replaced ?? Infinity)) return false
+        entry = entry.owner
+      }
+      return true
     })
     .map(({ pid, name }) => ({ pid, name }))
 }

@@ -1759,6 +1759,32 @@ test('on Windows, a child can appear after another worker in the same file takes
   ])
 })
 
+for (const later of ['scanner', 'worker']) {
+  test(`on Windows, a delayed replacement excludes its descendants after a ${later} reuses the id`, () => {
+    const { lineages, file, worker, child, replacement } = windowsWorker()
+    const original = { ...child, created: 550 }
+    const unrelated = { ...replacement, created: 600 }
+    const stranger = { ...child, pid: child.pid + 2, created: 750 }
+    const nested = {
+      ...stranger,
+      pid: stranger.pid + 1,
+      parent: stranger.pid,
+      created: 770,
+    }
+    const reused =
+      later === 'scanner'
+        ? { ...replacement, parent: process.pid, name: 'powershell.exe' }
+        : { ...worker, created: 900 }
+    windowsProcesses(lineages, [reused, original, stranger, nested], 1000)
+    windowsProcesses(lineages, [unrelated], 700)
+    file.exited = 1050
+    const rows = [original, stranger, nested]
+    assert.deepEqual(windowsProcesses(lineages, rows, 1100, 'file'), [
+      { pid: original.pid, name: original.name },
+    ])
+  })
+}
+
 test('on Windows, a delayed scan cannot give an old leak to a new runner with the same id', () => {
   const pid = process.pid + 1
   const old = { pid, parent: process.pid, created: 1000, name: 'node.exe' }

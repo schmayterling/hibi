@@ -426,30 +426,23 @@ test('semantic fixtures preserve source, headings and formatted counts', {
           worker.postMessage = (message, ...rest) => {
             if (message.kind === 'open')
               streams.set(message.head.streamId, message.head)
-            if (typeof message === 'string')
-              pending.push({
-                sequence: ++window.semanticCountSequence,
-                source: message,
-              })
-            else if (message.kind === 'count') {
+            if (message.kind === 'count') {
               const head = streams.get(message.streamId)
               pending.push({
                 sequence: ++window.semanticCountSequence,
-                document: {
-                  tabId: head.tabId,
-                  revision: head.revision,
-                  contentVersion: message.version,
-                },
+                mode: message.mode,
+                tabId: head.tabId,
+                revision: head.revision,
+                contentVersion: message.version,
               })
             }
             return post(message, ...rest)
           }
           worker.addEventListener('message', ({ data }) => {
-            if (data.kind && data.kind !== 'count') return
-            window.semanticCountReplies.push({
-              ...pending.shift(),
-              counts: data.kind === 'count' ? data.result : data,
-            })
+            if (data.kind !== 'count') return
+            const request = pending.shift()
+            if (request.mode === 'source' || !data.result) return
+            window.semanticCountReplies.push({ ...request, counts: data.result })
           })
         }
         return worker
@@ -533,52 +526,30 @@ test('semantic fixtures preserve source, headings and formatted counts', {
         const expectedHeadings = expected.headings
         const formattedText = expected.text
         const formattedCount = statusLabel(expected.counts)
-        // Await a reply sent after this note/edit, so a previous note with
-        // identical counts cannot satisfy readiness.
-        const current = await page.evaluate(() => window.hibi.getDocument())
-        const request = {
-          afterCount,
-          source,
-          text: formattedText,
-          document: {
-            tabId: current.tabId,
-            revision: current.revision,
-            contentVersion: current.contentVersion,
-          },
-        }
-        await page.waitForFunction(
-          ({ afterCount, source, text, document }) =>
-            window.semanticCountReplies.some(
-              (reply) =>
-                reply.sequence > afterCount &&
-                reply.counts &&
-                (reply.source === source ||
-                  reply.source === text ||
-                  (reply.document?.tabId === document.tabId &&
-                    reply.document.revision === document.revision &&
-                    reply.document.contentVersion === document.contentVersion)),
-            ),
-          request,
+        // A raw source count can arrive while the formatted pane mounts.
+        // Require this version's formatted reply, even for identical totals.
+        const { tabId, revision, contentVersion } = await page.evaluate(() =>
+          window.hibi.getDocument(),
         )
-        const reply = await page.evaluate(
-          ({ afterCount, source, text, document }) =>
+        const reply = await page.waitForFunction(
+          ({ afterCount, tabId, revision, contentVersion }) =>
             window.semanticCountReplies.findLast(
               (reply) =>
                 reply.sequence > afterCount &&
-                reply.counts &&
-                (reply.source === source ||
-                  reply.source === text ||
-                  (reply.document?.tabId === document.tabId &&
-                    reply.document.revision === document.revision &&
-                    reply.document.contentVersion === document.contentVersion)),
-            ),
-          request,
+                reply.tabId === tabId &&
+                reply.revision === revision &&
+                reply.contentVersion === contentVersion,
+            )?.counts,
+          { afterCount, tabId, revision, contentVersion },
         )
+        const counts = await reply.jsonValue()
+        await reply.dispose()
+        assert.deepEqual(counts, expected.counts)
         await page.waitForFunction(
           (label) =>
             document.querySelector('[data-status-id="word-count.total"]')
               ?.textContent === label,
-          statusLabel(reply.counts),
+          formattedCount,
         )
         await waitForAsync(
           page,

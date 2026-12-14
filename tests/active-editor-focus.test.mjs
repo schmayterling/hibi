@@ -433,6 +433,7 @@ test('settings opened while a restored version, file, tab or new note opens stay
       'history:restore',
       async () => {
         // A saved change makes a version to restore from the history dialog.
+        await waitForDocumentEditor(app, page)
         const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
         await page
           .locator('.rich-pane .cm-content, .source-pane .cm-content')

@@ -637,6 +637,13 @@ test('scoped views preserve sessions, pin documents, contain lazy failures, and 
   await page
     .getByRole('tab', { name: 'Dependencies', selected: true })
     .waitFor()
+  await page.evaluate(() => {
+    const { app } = window.viewsFixture.context
+    app.runAction('back')
+    app.runAction('settings')
+    app.runAction('settings')
+  })
+  await page.getByRole('tab', { name: 'Appearance', selected: true }).waitFor()
   await page.getByRole('button', { name: /^back to app$/i }).click()
   await page.locator('.app[data-screen="editor"]').waitFor()
   await openInDocumentEditor(app, page, async () => {

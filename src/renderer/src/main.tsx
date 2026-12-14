@@ -1267,7 +1267,9 @@ function App() {
     setPaletteOpen(true)
   }
 
-  function openSettings(category = settingsCategory) {
+  function openSettings(
+    category = settingsNavigation.current.current.category,
+  ) {
     // An addon can open a page and go Back in the same callback.
     recordSettings(true, category)
     setSettingsCategory(category)

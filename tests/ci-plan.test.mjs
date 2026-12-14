@@ -1724,6 +1724,39 @@ const windowsWorker = () => {
   return { lineages, file, worker, child, replacement }
 }
 
+test('on Windows, a birth in the last observed millisecond leaves the whole branch unconfirmed', () => {
+  const { lineages, file, child } = windowsWorker()
+  file.exited = 800
+  const earlier = { ...child, pid: child.pid + 1, created: 499 }
+  const same = { ...child, created: 500 }
+  const nested = { ...child, pid: child.pid + 2, parent: same.pid }
+  const uncertain = new Map()
+  const rows = [earlier, same, nested]
+  assert.deepEqual(
+    windowsProcesses(lineages, rows, 1000, 'file', uncertain),
+    rows.map(({ pid, name }) => ({ pid, name })),
+  )
+  assert.deepEqual([...uncertain.values()], [same, nested])
+})
+
+test('on Windows, an omitted child needs evidence of its parent before cleanup can signal it', () => {
+  const { lineages, file, worker, child } = windowsWorker()
+  file.exited = 800
+  const uncertain = new Map()
+  windowsProcesses(lineages, [child], 900, 'file', uncertain)
+  // Another cleanup's result cannot clear this observation.
+  windowsProcesses(lineages, [], 850, 'file', new Map())
+  windowsProcesses(lineages, [], 950, 'file', uncertain)
+  assert.deepEqual([...uncertain.values()], [child])
+  // A late scan saw the worker alive after the child's birth.
+  windowsProcesses(lineages, [worker], 700)
+  assert.deepEqual(
+    windowsProcesses(lineages, [child], 1000, 'file', uncertain),
+    [{ pid: child.pid, name: child.name }],
+  )
+  assert.equal(uncertain.size, 0)
+})
+
 for (const timing of ['earlier', 'later']) {
   test(`on Windows, conflicting creators in the ${timing} scan exclude the whole chain`, () => {
     const delayed = timing === 'earlier'
@@ -1934,7 +1967,7 @@ const rows = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,lstart=,comm='], {
 const births = Object.fromEntries(rows.map(([pid, parent, , month, day, time, year]) => [
   pid, { parent: Number(parent), created: Date.parse([day, month, year, time, 'GMT'].join(' ')) },
 ]))
-fs.appendFileSync(process.env.ROOT + '/listed', JSON.stringify({ start, pids: Object.keys(births), births }) + '\\n')
+fs.appendFileSync(process.env.ROOT + '/listed', JSON.stringify({ start, scanner: process.pid, pids: Object.keys(births), births }) + '\\n')
 const listed = fs.readFileSync(process.env.ROOT + '/listed', 'utf8').trim().split('\\n').map((line) => JSON.parse(line))
 for (const row of rows) {
   const pid = row[0]
@@ -2019,7 +2052,15 @@ const onWindows = async (
   if (recordStops) {
     appendFileSync(
       windows,
-      `import { appendFileSync } from 'node:fs'
+      `import { subscribe } from 'node:diagnostics_channel'
+import { appendFileSync, writeFileSync } from 'node:fs'
+// Date the simulated rows from launch, before the scanner starts up.
+subscribe('child_process', ({ process: child }) => {
+  const launch = Date.now()
+  child.once('spawn', () => {
+    writeFileSync(process.env.ROOT + '/launch-' + child.pid, String(launch))
+  })
+})
 process.kill = () => appendFileSync(process.env.NOTES, '{"key":"signal","value":true}\\n')
 `,
     )
@@ -2398,18 +2439,20 @@ const worker = 100000001
 const show = (rows) => writeFileSync(rewrite, JSON.stringify({ rows }))
 show([[worker, process.ppid, Date.now(), 'worker.exe']])
 const ready = Date.now()
-let scan
-while (!scan) {
+let launch = 0
+while (launch <= ready) {
   await new Promise((done) => setTimeout(done, 50))
-  if (existsSync(listed))
-    scan = readFileSync(listed, 'utf8').trim().split('\\n').map(JSON.parse).find(({ start }) => start > ready)
+  if (!existsSync(listed)) continue
+  const last = readFileSync(listed, 'utf8').trim().split('\\n').at(-1)
+  const clock = process.env.ROOT + '/launch-' + JSON.parse(last).scanner
+  if (existsSync(clock)) launch = Number(readFileSync(clock, 'utf8'))
 }
 // The worker may have exited and its id been used by another parent
 // between looks. Neither that parent nor its exit appears in either look.
 show([
-  [worker, 1, scan.start + 300, 'replacement.exe'],
-  [worker + 1, worker, scan.start + 200, 'uncertain.exe'],
-  [worker + 2, worker + 1, scan.start + 250, 'descendant.exe'],
+  [worker, 1, launch + 300, 'replacement.exe'],
+  [worker + 1, worker, launch + 200, 'uncertain.exe'],
+  [worker + 2, worker + 1, launch + 250, 'descendant.exe'],
 ])
 `),
     },

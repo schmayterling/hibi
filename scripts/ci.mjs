@@ -301,7 +301,7 @@ export function shardTests(selected, all, index, total) {
   return selected.filter((test) => assigned.has(test))
 }
 
-export function windowsProcesses(lineages, rows, now, tag) {
+export function windowsProcesses(lineages, rows, now, tag, uncertain) {
   // A delayed scan can identify the parent of a child we already saw.
   // Keep each use of a pid in birth order for the lifetime of this file.
   for (const { known, since } of lineages.values()) {
@@ -329,7 +329,6 @@ export function windowsProcesses(lineages, rows, now, tag) {
   const file = lineages.get(tag)
   if (!file) return []
   const { known, runner, since, exited = Infinity } = file
-  file.unconfirmed = new Set()
   return rows
     .filter((row) => {
       let entry = known.get(row.pid)?.at(-1)
@@ -342,6 +341,7 @@ export function windowsProcesses(lineages, rows, now, tag) {
       )
         return false
       const seen = new Set()
+      let verified = true
       while (entry.parent !== process.pid) {
         if (entry.parent === null || seen.has(entry)) return false
         seen.add(entry)
@@ -354,18 +354,23 @@ export function windowsProcesses(lineages, rows, now, tag) {
         if (!entry || born > entry.seen + 1000) return false
         if (entry.parent === process.pid) {
           if (born > exited) return false
-        } else if (born > entry.seen) {
+        } else if (born >= entry.seen) {
           // A worker's id may have changed hands between scans. The grace
           // period can identify a possible leak, but cannot justify a signal.
-          file.unconfirmed.add(row.pid)
+          verified = false
         }
       }
-      return (
-        entry.pid === runner &&
-        (entry.seen >= since || entry.created >= since) &&
-        entry.first < exited &&
-        entry.created <= exited
+      if (
+        entry.pid !== runner ||
+        (entry.seen < since && entry.created < since) ||
+        entry.first >= exited ||
+        entry.created > exited
       )
+        return false
+      // A missed row cannot settle an earlier sighting. A delayed scan can.
+      if (verified) uncertain?.delete(row.pid)
+      else uncertain?.set(row.pid, row)
+      return true
     })
     .map(({ pid, name }) => ({ pid, name }))
 }
@@ -604,6 +609,17 @@ export async function runCI({ dev = false } = {}) {
         .filter((row) => row.pid !== process.pid)
     })
   const lineages = new Map()
+  const pendingLooks = new Set()
+  const scanWindows = async (tag, uncertain) => {
+    const now = Date.now()
+    const scan = windowsLook()
+    pendingLooks.add(scan)
+    try {
+      return windowsProcesses(lineages, await scan, now, tag, uncertain)
+    } finally {
+      pendingLooks.delete(scan)
+    }
+  }
   let windowsLooks
   const follow = (tag, child, since) => {
     const file = { runner: child.pid, since, known: new Map() }
@@ -619,8 +635,7 @@ export async function runCI({ dev = false } = {}) {
     if (looking) return
     looking = true
     try {
-      const now = Date.now()
-      windowsProcesses(lineages, await windowsLook(), now)
+      await scanWindows()
     } catch {
       /* Looked at again in 2 s. */
     } finally {
@@ -638,13 +653,8 @@ export async function runCI({ dev = false } = {}) {
   // a real entry (not a word in a command line or another variable), and every
   // member of its runner's process group, tagged or not. Tags chain, so a check
   // run inside a test file still finds what its runners start.
-  const owned = (tag, runner) => {
-    if (process.platform === 'win32') {
-      const now = Date.now()
-      return windowsLook().then((rows) =>
-        windowsProcesses(lineages, rows, now, tag),
-      )
-    }
+  const owned = (tag, runner, uncertain) => {
+    if (process.platform === 'win32') return scanWindows(tag, uncertain)
     const ownedBy = (entry) =>
       entry.startsWith('HIBI_CI_FILE=') &&
       entry.slice('HIBI_CI_FILE='.length).split(':').includes(tag)
@@ -748,35 +758,43 @@ export async function runCI({ dev = false } = {}) {
   // the kill, and any reason it couldn't tell.
   const cleanUp = async (tag, runner, exited) => {
     const left = new Map()
+    const uncertain = new Map()
     let found = []
-    let uncertain = []
+    let quiet = 0
+    let waited = false
     try {
       // A process on its way out after a clean exit isn't left behind.
-      for (let look = 0; look < 20; look++) {
+      for (let look = 0; exited && look < 20; look++) {
         found = await owned(tag, runner)
-        if (!found.length || !exited) break
+        if (!found.length) {
+          quiet = 1
+          break
+        }
         await pause(100)
       }
-      for (let quiet = 0, round = 0; quiet < 2 && round < 50; round++) {
-        if (round) found = await owned(tag, runner)
-        const unconfirmed = lineages.get(tag)?.unconfirmed
-        if (unconfirmed) {
-          uncertain = found.filter(({ pid }) => unconfirmed.has(pid))
-          if (uncertain.length)
-            found = found.filter(({ pid }) => !unconfirmed.has(pid))
-        }
+      for (let round = 0; quiet < 2 && round < 50; round++) {
+        found = await owned(tag, runner, uncertain)
+        if (uncertain.size)
+          found = found.filter(({ pid }) => !uncertain.has(pid))
         // A later snapshot can be the first to identify a child as ours.
         if (exited) for (const row of found) left.set(row.pid, row)
         quiet = found.length ? 0 : quiet + 1
         if (!exited && process.platform === 'darwin') await stopMacTree(found)
         else for (const { pid } of found) signal(pid, 'SIGKILL')
         if (found.length) await pause(50)
+        // An earlier look for another file may still have seen the parent.
+        // Wait for those reads once, then check the current processes again.
+        if (uncertain.size && !waited && pendingLooks.size) {
+          waited = true
+          await Promise.allSettled(pendingLooks)
+          quiet = 0
+        }
       }
       return {
         left: [...left.values()],
         outlived: found,
-        error: uncertain.length
-          ? `unconfirmed ancestry for ${named(uncertain)}`
+        error: uncertain.size
+          ? `unconfirmed ancestry for ${named([...uncertain.values()])}`
           : undefined,
       }
     } catch (error) {
@@ -862,9 +880,9 @@ export async function runCI({ dev = false } = {}) {
         })
         if (child.pid && process.platform === 'win32') follow(tag, child, since)
         let stopping
-        const stop = () => {
+        const stop = (exited = false) => {
           stopping ??= child.pid
-            ? cleanUp(tag, child.pid, false)
+            ? cleanUp(tag, child.pid, exited)
             : Promise.resolve(cleanup)
           return stopping
         }
@@ -882,8 +900,7 @@ export async function runCI({ dev = false } = {}) {
           clearTimeout(timer)
           try {
             // Whatever made the runner end, what it started goes too.
-            if (stopping) cleanup = await stopping
-            else if (child.pid) cleanup = await cleanUp(tag, child.pid, true)
+            cleanup = await stop(true)
           } finally {
             unfollow(tag)
             running.delete(stop)

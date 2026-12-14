@@ -1724,8 +1724,9 @@ const windowsWorker = () => {
   return { lineages, file, worker, child, replacement }
 }
 
-test('on Windows, conflicting creators at the same start time exclude the whole chain', () => {
-  for (const delayed of [false, true]) {
+for (const timing of ['earlier', 'later']) {
+  test(`on Windows, conflicting creators in the ${timing} scan exclude the whole chain`, () => {
+    const delayed = timing === 'earlier'
     const { lineages, file, worker, child, replacement } = windowsWorker()
     const other = { ...replacement, created: worker.created }
     const nested = { ...child, pid: child.pid + 2, parent: child.pid }
@@ -1733,8 +1734,8 @@ test('on Windows, conflicting creators at the same start time exclude the whole 
     file.exited = 800
     const rows = [delayed ? worker : other, child, nested]
     assert.deepEqual(windowsProcesses(lineages, rows, 1000, 'file'), [])
-  }
-})
+  })
+}
 
 test('on Windows, a child first seen after worker id reuse must predate the replacement', () => {
   const { lineages, file, child, replacement } = windowsWorker()
@@ -1791,8 +1792,11 @@ test('on Windows, a late scan can identify a second worker as the parent', () =>
   ])
 })
 
-test('on Windows, children survive repeated uses of a worker id in either scan order', () => {
-  for (const reversed of [false, true]) {
+for (const [order, firstStart, nextStart] of [
+  ['chronological', 600, 900],
+  ['reverse', 900, 600],
+]) {
+  test(`on Windows, children survive repeated uses of a worker id seen in ${order} order`, () => {
     const { lineages, file, worker, child } = windowsWorker()
     const first = { ...child, created: 300 }
     const nested = {
@@ -1802,19 +1806,25 @@ test('on Windows, children survive repeated uses of a worker id in either scan o
       created: 400,
     }
     const second = { ...child, pid: child.pid + 2, created: 750 }
-    const scans = [600, 900]
     windowsProcesses(lineages, [first, nested], 510)
-    if (reversed) scans.reverse()
-    for (const created of scans)
-      windowsProcesses(lineages, [{ ...worker, created }], created + 100)
+    windowsProcesses(
+      lineages,
+      [{ ...worker, created: firstStart }],
+      firstStart + 100,
+    )
+    windowsProcesses(
+      lineages,
+      [{ ...worker, created: nextStart }],
+      nextStart + 100,
+    )
     file.exited = 1050
     const rows = [first, nested, second]
     assert.deepEqual(
       windowsProcesses(lineages, rows, 1100, 'file'),
       rows.map(({ pid, name }) => ({ pid, name })),
     )
-  }
-})
+  })
+}
 
 test('on Windows, a delayed first sighting cannot target an id already taken by another process', () => {
   const { lineages, file, worker, child, replacement } = windowsWorker()

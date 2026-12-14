@@ -543,12 +543,15 @@ function App() {
   const insertingMedia = useRef(false)
   const shownTab = () =>
     addonViews.snapshot().activeTab ?? currentDocument.current?.tabId
-  function wait(key: string | symbol, run: Waiting, forTab = false): void {
-    if (
+  function dropWhileBusy() {
+    return (
       fileDialogOpen.current ||
       focusUnsafe.current ||
       sessionSuspended.current
-    ) {
+    )
+  }
+  function wait(key: string | symbol, run: Waiting, forTab = false): void {
+    if (dropWhileBusy()) {
       run(false)
       return
     }
@@ -2213,7 +2216,7 @@ function App() {
     })
   }
 
-  function navigate(direction: 'back' | 'forward') {
+  function navigateSettings(direction: 'back' | 'forward') {
     const history = settingsNavigation.current
     const from = direction === 'back' ? history.back : history.forward
     const to = direction === 'back' ? history.forward : history.back
@@ -2230,8 +2233,8 @@ function App() {
       setSettingsOpen(destination.open)
       showTitlebar()
     } else if (settingsOpen && direction === 'back') toggleSettings()
-    else
-      void applyDocumentOperation(() => window.hibi.navigateDocument(direction))
+    else return false
+    return true
   }
 
   async function focusDocument(tabId: string) {
@@ -2379,6 +2382,11 @@ function App() {
       return
     }
     setPaletteOpen(false)
+    if (command === 'back' || command === 'forward') {
+      if (busyRef.current && dropWhileBusy()) return
+      // Only document history has to wait for the file operation.
+      if (navigateSettings(command)) return
+    }
     const forTab = waitsForOperation[command]
     if (
       busyRef.current &&
@@ -2403,7 +2411,7 @@ function App() {
         break
       case 'back':
       case 'forward':
-        navigate(command)
+        void applyDocumentOperation(() => window.hibi.navigateDocument(command))
         break
       case 'previous-tab':
         cycleTab(-1)

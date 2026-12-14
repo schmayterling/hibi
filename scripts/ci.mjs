@@ -301,6 +301,62 @@ export function shardTests(selected, all, index, total) {
   return selected.filter((test) => assigned.has(test))
 }
 
+export function windowsProcesses(lineages, rows, now, tag) {
+  // One process, or a process that took a used one's id: start times tell.
+  const same = (row, known) => known && row.created === known.created
+  // `now` is when the look started: the rows are at least that fresh.
+  for (const { runner, since, known, exited = Infinity } of lineages.values()) {
+    // Only the runner is our direct child for this file. A later scan can
+    // reuse its id, or a worker's, even in the same millisecond.
+    const isRunner = (row) =>
+      row.pid === runner &&
+      row.parent === process.pid &&
+      (now >= since || row.created >= since) &&
+      now < exited &&
+      row.created <= exited
+    // A known id now on a process with another start time was freed and
+    // taken: that process isn't the file's, nor are its children.
+    for (const row of rows) {
+      const entry = known.get(row.pid)
+      if (!entry || row.created < entry.created) continue
+      const direct = row.parent === process.pid || entry.parent === process.pid
+      if (same(row, entry) && (!direct || isRunner(row)))
+        entry.seen = Math.max(entry.seen, now)
+      else known.delete(row.pid)
+    }
+    for (let grew = true; grew; ) {
+      grew = false
+      for (const row of rows) {
+        if (row.created < since - 2000 || known.has(row.pid)) continue
+        // A child starts after its parent, and while it was alive: a process
+        // started after its parent's id was last seen isn't its child.
+        const parent = known.get(row.parent)
+        if (
+          isRunner(row) ||
+          (parent &&
+            row.created >= parent.created &&
+            row.created <= parent.seen + 1000 &&
+            (parent.parent !== process.pid || row.created <= exited))
+        ) {
+          known.set(row.pid, { ...row, seen: now })
+          grew = true
+        }
+      }
+    }
+  }
+  if (tag === undefined) return
+  const file = lineages.get(tag)
+  if (!file) return []
+  // A pre-exit snapshot can still teach us the children after the runner dies.
+  return rows
+    .filter(
+      (row) =>
+        same(row, file.known.get(row.pid)) &&
+        (row.parent !== process.pid || file.exited === undefined),
+    )
+    .map(({ pid, name }) => ({ pid, name }))
+}
+
 export async function runCI({ dev = false } = {}) {
   const root = process.cwd()
   const directory = join(root, '.cache/ci')
@@ -535,42 +591,13 @@ export async function runCI({ dev = false } = {}) {
         .filter((row) => row.pid !== process.pid)
     })
   const lineages = new Map()
-  // One process, or a process that took a used one's id: start times tell.
-  const same = (row, known) =>
-    known && Math.abs(row.created - known.created) < 2000
-  // `now` is when the look started: the rows are at least that fresh.
-  const learn = (rows, now) => {
-    for (const { runner, since, known } of lineages.values()) {
-      // A known id now on a process with another start time was freed and
-      // taken: that process isn't the file's, nor are its children.
-      for (const row of rows) {
-        const entry = known.get(row.pid)
-        if (entry && same(row, entry)) entry.seen = now
-        else if (entry) known.delete(row.pid)
-      }
-      for (let grew = true; grew; ) {
-        grew = false
-        for (const row of rows) {
-          if (row.created < since || known.has(row.pid)) continue
-          // A child starts after its parent, and while it was alive: a process
-          // started after its parent's id was last seen isn't its child.
-          const parent = known.get(row.parent)
-          if (
-            row.pid === runner ||
-            (parent &&
-              row.created >= parent.created - 2000 &&
-              row.created <= parent.seen + 1000)
-          ) {
-            known.set(row.pid, { ...row, seen: now })
-            grew = true
-          }
-        }
-      }
-    }
-  }
   let windowsLooks
-  const follow = (runner, since) => {
-    lineages.set(runner, { runner, since, known: new Map() })
+  const follow = (tag, child, since) => {
+    const file = { runner: child.pid, since, known: new Map() }
+    lineages.set(tag, file)
+    child.once('exit', () => {
+      file.exited = Date.now()
+    })
     look()
     windowsLooks ??= setInterval(look, 2000)
   }
@@ -580,15 +607,15 @@ export async function runCI({ dev = false } = {}) {
     looking = true
     try {
       const now = Date.now()
-      learn(await windowsLook(), now)
+      windowsProcesses(lineages, await windowsLook(), now)
     } catch {
       /* Looked at again in 2 s. */
     } finally {
       looking = false
     }
   }
-  const unfollow = (runner) => {
-    lineages.delete(runner)
+  const unfollow = (tag) => {
+    lineages.delete(tag)
     if (!lineages.size) {
       clearInterval(windowsLooks)
       windowsLooks = undefined
@@ -601,13 +628,9 @@ export async function runCI({ dev = false } = {}) {
   const owned = (tag, runner) => {
     if (process.platform === 'win32') {
       const now = Date.now()
-      return windowsLook().then((rows) => {
-        learn(rows, now)
-        const known = lineages.get(runner)?.known ?? new Map()
-        return rows
-          .filter((row) => same(row, known.get(row.pid)))
-          .map(({ pid, name }) => ({ pid, name }))
-      })
+      return windowsLook().then((rows) =>
+        windowsProcesses(lineages, rows, now, tag),
+      )
     }
     const ownedBy = (entry) =>
       entry.startsWith('HIBI_CI_FILE=') &&
@@ -731,12 +754,18 @@ export async function runCI({ dev = false } = {}) {
     } catch (error) {
       // Nothing to go by: the runner and what's below it go the blunt way.
       // taskkill /T walks the tree from a live root, so it goes first.
-      if (process.platform === 'win32')
-        await capture('taskkill', ['/pid', String(runner), '/T', '/F']).catch(
-          () => {},
-        )
-      signal(-runner, 'SIGKILL')
-      signal(runner, 'SIGKILL')
+      if (process.platform === 'win32') {
+        const file = lineages.get(tag)
+        if (file && file.exited === undefined) {
+          await capture('taskkill', ['/pid', String(runner), '/T', '/F']).catch(
+            () => {},
+          )
+          if (file.exited === undefined) signal(runner, 'SIGKILL')
+        }
+      } else {
+        signal(-runner, 'SIGKILL')
+        signal(runner, 'SIGKILL')
+      }
       return { left: [...left.values()], outlived: [], error: error.message }
     }
   }
@@ -764,8 +793,7 @@ export async function runCI({ dev = false } = {}) {
       rmSync(report, { force: true })
       seconds = limit(test)
       const tag = randomUUID()
-      // A little early: process start times come from the wall clock.
-      const since = Date.now() - 2000
+      const since = Date.now()
       result = await new Promise((settle) => {
         const child = spawn(
           process.execPath,
@@ -804,7 +832,7 @@ export async function runCI({ dev = false } = {}) {
         child.stderr?.on('data', (chunk) => {
           output += chunk
         })
-        if (child.pid && process.platform === 'win32') follow(child.pid, since)
+        if (child.pid && process.platform === 'win32') follow(tag, child, since)
         let stopping
         const stop = () => {
           stopping ??= child.pid
@@ -829,7 +857,7 @@ export async function runCI({ dev = false } = {}) {
             if (stopping) cleanup = await stopping
             else if (child.pid) cleanup = await cleanUp(tag, child.pid, true)
           } finally {
-            unfollow(child.pid)
+            unfollow(tag)
             running.delete(stop)
             process.stdout.write(output)
             settle(outcome)

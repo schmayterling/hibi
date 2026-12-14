@@ -16,6 +16,7 @@ import {
   stopElectronTree,
   waitForDocumentEditor,
 } from '../electron.mjs'
+import { hookLaunch } from '../electron-hooks.mjs'
 
 test('electron cleanup stops descendants after the process group leader exits', {
   skip: process.platform === 'win32',
@@ -157,6 +158,50 @@ const electronProcess = () =>
     stdout: new PassThrough(),
     stderr: new PassThrough(),
   })
+
+test('a launch first requested after setup timed out never starts Electron', async () => {
+  const signal = AbortSignal.abort()
+  let launches = 0
+  await assert.rejects(
+    hookLaunch.run(signal, () =>
+      electron.launch({
+        args: [],
+        host: {
+          launch() {
+            launches++
+            assert.fail('setup has already ended')
+          },
+        },
+      }),
+    ),
+    (error) => error === signal.reason,
+  )
+  assert.equal(launches, 0)
+})
+
+test('failed startup diagnostics stop the launched app and preserve the error', async () => {
+  const child = electronProcess()
+  const failure = new Error('diagnostics failed')
+  const stopped = []
+  await assert.rejects(
+    electron.launch({
+      args: [],
+      host: {
+        launch: async () => ({
+          process: () => child,
+          close: async () => {},
+          evaluate: async () => {
+            throw failure
+          },
+        }),
+        stopElectronTree: (process) => stopped.push(process),
+      },
+    }),
+    (error) => error === failure,
+  )
+  assert.equal(stopped.length, 1)
+  assert.equal(stopped[0], child)
+})
 
 test('hosted visibility policy lets a worker-only fixture launch and close', async (t) => {
   const child = electronProcess()
@@ -591,6 +636,19 @@ test('cleanup stops Electron 15 s after quit, and still fails a quit that never 
   crashed.child.stderr.write('electron-main-quit\n')
   crashed.child.emit('exit', null, 'SIGSEGV')
   await assert.rejects(crashed.closing, /SIGSEGV/)
+
+  const exited = await start()
+  exited.child.stderr.write('electron-main-quit\n')
+  exited.child.exitCode = 0
+  exited.child.emit('exit', 0, null)
+  t.mock.timers.tick(15000)
+  await new Promise(setImmediate)
+  assert.equal(exited.stopped, 0)
+  t.mock.timers.tick(5000)
+  await assert.rejects(
+    Promise.race([exited.closing, new Promise(setImmediate)]),
+    /post-quit cleanup did not finish/,
+  )
 
   const transport = await start(false)
   transport.child.stderr.write('electron-main-quit\n')

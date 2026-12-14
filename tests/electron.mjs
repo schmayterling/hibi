@@ -491,7 +491,14 @@ export const electron = {
     const hook = hookLaunch.getStore()
     if (hook?.aborted) return Promise.reject(hook.reason)
     const launch = { owner: running.at(-1), host }
-    const launching = electron.launchApp(options, launch)
+    const launching = electron.launchApp(options, launch).catch((error) => {
+      // A failure after spawn leaves the caller without an app to close.
+      if (launch.child) {
+        host.stopElectronTree(launch.child)
+        drainElectronStdio(launch.child)
+      }
+      throw error
+    })
     if (hook)
       return launching.then(async (application) => {
         // A timed-out setup can finish launching after teardown found no app.
@@ -591,7 +598,7 @@ export const electron = {
     let quit = false
     let onQuit
     forwardElectronDiagnostics(launched.stderr).on('line', (line) => {
-      if (line !== 'electron-main-quit') return
+      if (quit || line !== 'electron-main-quit') return
       quit = true
       onQuit?.()
     })
@@ -637,7 +644,7 @@ export const electron = {
       // A failed startup wait closes the app; let its report finish first.
       await slowStart
       const child = launched
-      let timer, diagnosticTimer
+      let timer, diagnosticTimer, stopTimer
       try {
         diagnosticTimer = setTimeout(() => {
           try {
@@ -697,11 +704,19 @@ export const electron = {
             // waits up to 10 s for the network service alone.
             onQuit = () => {
               clearTimeout(timer)
-              timer = setTimeout(async () => {
+              // A clean exit can still leave Playwright's close pending.
+              timer = setTimeout(() => {
+                reject(
+                  new Error(
+                    'Electron post-quit cleanup did not finish within 20 seconds',
+                  ),
+                )
+              }, 20000)
+              stopTimer = setTimeout(async () => {
+                if (child.exitCode !== null || child.signalCode !== null) return
                 console.error(
                   'electron-shutdown-after-quit: still running 15 s after quit; stopping it',
                 )
-                stopped = true
                 // Say what is still running, and in which store, before it goes.
                 await host
                   .snapshotElectronProcesses(
@@ -712,14 +727,13 @@ export const electron = {
                       .replace(/^\/private(?=\/)/, ''),
                   )
                   .catch(() => {})
-                if (child.exitCode !== null || child.signalCode !== null) return
-                timer = setTimeout(() => {
-                  reject(
-                    new Error(
-                      'Electron post-quit cleanup did not finish within 20 seconds',
-                    ),
-                  )
-                }, 5000)
+                if (
+                  !onQuit ||
+                  child.exitCode !== null ||
+                  child.signalCode !== null
+                )
+                  return
+                stopped = true
                 host.stopElectronTree(child)
               }, 15000)
             }
@@ -732,6 +746,7 @@ export const electron = {
         throw error
       } finally {
         onQuit = undefined
+        clearTimeout(stopTimer)
         clearTimeout(timer)
         clearTimeout(diagnosticTimer)
       }

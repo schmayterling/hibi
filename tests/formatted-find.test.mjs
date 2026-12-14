@@ -654,6 +654,13 @@ test('formatted find updates the highlight margin when the pane shrinks', async 
   const after = await denseHighlights(rich)
   assert.ok(after.expected.last < before.expected.last)
   assert.deepEqual(after.highlighted, after.expected)
+  await rich.evaluate((element) => {
+    const pane = element.closest('.rich-pane')
+    pane.style.height = `${pane.clientHeight / 2}px`
+  })
+  const compact = await denseHighlights(rich)
+  assert.ok(compact.expected.last < after.expected.last)
+  assert.deepEqual(compact.highlighted, compact.expected)
 })
 
 test('formatted dense find counts every match, bounds highlights, and preserves selection through edit and undo', {

@@ -209,9 +209,21 @@ export const formattedFindWindow = [
       layoutChanged = true
       schedule()
     }
-    const resize = new ResizeObserver(layout)
-    resize.observe(view.contentDOM)
     const pane = view.dom.closest('.rich-pane')
+    let contentWidth = 0
+    const resize = new ResizeObserver((entries) => {
+      // Scrolling through uneven lines changes CodeMirror's height estimates
+      // without changing the pane or the width available for wrapping.
+      for (const entry of entries) {
+        if (entry.target === pane) layoutChanged = true
+        else if (entry.contentRect.width !== contentWidth) {
+          contentWidth = entry.contentRect.width
+          layoutChanged = true
+        }
+      }
+      schedule()
+    })
+    resize.observe(view.contentDOM)
     if (pane) resize.observe(pane)
     document.addEventListener('scroll', schedule, {
       capture: true,

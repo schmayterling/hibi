@@ -561,16 +561,22 @@ test('toolbar actions preserve native formatting, caret and history', {
       if (item.all && !item.selectionMenu) await page.keyboard.press(`${mod}+a`)
       if (item.selectionMenu) {
         await rich.evaluate((element) => element.cmTile.root.view.focus())
-        await app.evaluate(({ BrowserWindow, Menu }) => {
-          const window = BrowserWindow.getAllWindows()[0]
+        await app.evaluate(({ Menu }) => {
           const item = Menu.getApplicationMenu()
             .items.find((item) => item.label === 'Edit')
             .submenu.items.find(
               (item) => item.role?.toLowerCase() === 'selectall',
             )
           if (!item) throw new Error('missing select all menu')
-          window.webContents.selectAll()
         })
+        const editorWindow = await app.browserWindow(page)
+        try {
+          await editorWindow.evaluate((window) =>
+            window.webContents.selectAll(),
+          )
+        } finally {
+          await editorWindow.dispose()
+        }
         await page.waitForFunction(() => {
           const root = document.querySelector(
             '.rich-pane [aria-label="Document editor"]',

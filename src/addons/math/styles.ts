@@ -30,7 +30,7 @@ export const mathStyles =
 .hibi-formatted .cm-lineWrapping:has(.hibi-lp-math){min-inline-size:0}
 @media screen {
   /* Keep the text baseline and KaTeX's break points. Scroll only unbreakable runs. */
-  :not(.katex-display) > .katex > .katex-html {
+  :not(.katex-display, .outline-math) > .katex > .katex-html {
     display:inline-flex;
     align-items:baseline;
     flex-wrap:wrap;

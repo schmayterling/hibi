@@ -53,10 +53,11 @@ export function executeDesktopPlugin(
     },
   })
   const contextExtensions = [globals]
-  if ('window' in globalThis && 'document' in globalThis)
+  const renderer: object = globalThis
+  if ('window' in renderer && 'document' in renderer)
     contextExtensions.push({
-      activeWindow: globalThis.window,
-      activeDocument: globalThis.document,
+      activeWindow: renderer.window,
+      activeDocument: renderer.document,
     })
   const execute = compileFunction(
     source.replace(/^#![^\n]*(?:\n|$)/, ''),

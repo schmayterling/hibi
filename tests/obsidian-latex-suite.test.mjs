@@ -95,11 +95,35 @@ async function desktop(t, source) {
   return { plugin: new loaded.exports(), dispose: loaded.dispose }
 }
 
+test('portable plugin teardown can still require its own API until cleanup finishes', async (t) => {
+  const { plugin, dispose } = await portable(
+    t,
+    `
+    const api = require('obsidian')
+    module.exports = class extends api.Plugin {
+      onload() { this.register(() => { this.cleaned = require('obsidian') === api }) }
+      onunload() { this.released = require('obsidian') === api }
+    }
+  `,
+  )
+  dispose()
+  assert.deepEqual([plugin.released, plugin.cleaned], [true, true])
+})
+
 for (const load of [portable, desktop]) {
+  test(`${load.name} packaged defaults preserve CommonJS var redeclarations`, async (t) => {
+    const program = `${fixture}\nvar exports, module, require; exports.initial = true;`
+    const { plugin } = await load(
+      t,
+      await preparePluginModules(program, load.name),
+    )
+    assert.equal(await plugin.expand(), 'alpha!')
+  })
+
   test(`${load.name} plugins import packaged defaults without exposing the host or executing settings`, async (t) => {
     const { plugin, dispose } = await load(
       t,
-      await preparePluginModules(fixture),
+      await preparePluginModules(fixture, load.name),
     )
     assert.equal(await plugin.expand(), 'alpha!')
     assert.equal(

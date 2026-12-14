@@ -60,6 +60,10 @@ function renderMath(source: string, display: boolean) {
   const render = () =>
     math?.render(source, element, {
       displayMode: display,
+      // The math addon can be off, leaving both HTML and MathML visible.
+      output: 'mathml',
+      // Keep MathJax class contents without authorizing arbitrary HTML classes.
+      macros: { '\\class': '\\@secondoftwo{#1}{{#2}}' },
       throwOnError: false,
       strict: false,
       trust: false,

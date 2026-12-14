@@ -274,7 +274,12 @@ export async function obsidianPluginAsset(
   // Consume after authorization: concurrent tickets cannot replace a live grant.
   const load = consumePluginScriptLoad(id, hash, nonce, scope)
   if (!load) return null
-  const script = await preparePluginModules(source.main.toString('utf8'))
+  let script = preparePluginModules(source.main.toString('utf8'))
+  if (typeof script !== 'string') {
+    script = await script
+    // The package can be disabled or replaced while loading the parser.
+    await place.store.checkEnabled(id, hash)
+  }
   if (!load.isCurrent() || desktopWorkspaceState().trusted) return null
   return {
     body: wrapObsidianPlugin(

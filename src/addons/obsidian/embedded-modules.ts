@@ -58,7 +58,10 @@ function blobImport(statements: Statement[]) {
 const hidden =
   'module,exports,bridge,global,__filename,__dirname,process,Buffer,activeWindow,activeDocument,setImmediate,clearImmediate'
 
-export async function preparePluginModules(source: string): Promise<string> {
+export function preparePluginModules(
+  source: string,
+  mode: 'portable' | 'desktop' = 'portable',
+): string | Promise<string> {
   if (
     source.length > 1024 * 1024 ||
     !source.includes('createObjectURL') ||
@@ -67,6 +70,10 @@ export async function preparePluginModules(source: string): Promise<string> {
     source.startsWith('#!')
   )
     return source
+  return compileModules(source, mode)
+}
+
+async function compileModules(source: string, mode: 'portable' | 'desktop') {
   const { parse } = await import('@babel/parser')
   try {
     const program = parse(source, { sourceType: 'commonjs' }).program
@@ -151,6 +158,10 @@ return {default:(${expression})}
       return source
     // A fresh binding cannot shadow plugin identifiers, including Unicode escapes.
     const loader = `__hibi${crypto.randomUUID().replaceAll('-', '')}`
+    const parameters =
+      mode === 'desktop'
+        ? 'exports,require,module,__filename,__dirname'
+        : 'module,exports,require'
     const strict = program.directives.some(
       (item) => item.value.value === 'use strict',
     )
@@ -163,7 +174,7 @@ return {default:(${expression})}
       source.slice(site.to)
     // Only whole, parsed package literals become code. Runtime text is solely a lookup key.
     const prepared = `${strict ? '"use strict";' : ''}
-return ((${loader})=>{
+return ((${loader})=>function(${parameters}){
 ${original}
 })(((modules, footer, resolve) => async blob => {
   const text = (await blob.text()).replace(/\\n\\/\\/# sourceURL=[a-zA-Z0-9_.:-]+$/, '')
@@ -177,7 +188,7 @@ ${original}
 "use strict";
 ${footer}
 return require
-}))`
+})).apply(this,arguments)`
     parse(prepared, { sourceType: 'commonjs' })
     return prepared
   } catch (error) {

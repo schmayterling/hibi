@@ -534,22 +534,22 @@ test('semantic fixtures preserve source, headings and formatted counts', {
         const { tabId, revision, contentVersion } = await page.evaluate(() =>
           window.hibi.getDocument(),
         )
-        const reply = await page.waitForFunction(
-          ({ afterCount, tabId, revision, contentVersion }) =>
-            window.semanticCountReplies.findLast(
-              (reply) =>
-                reply.sequence > afterCount &&
-                reply.tabId === tabId &&
-                reply.revision === revision &&
-                reply.contentVersion === contentVersion,
-            )?.counts,
-          { afterCount, tabId, revision, contentVersion },
-        )
-        const counts = await reply.jsonValue()
-        await reply.dispose()
         await t.test(
           `${fixture.name}, pass ${pass}, ${disabled.length ? 'disabled' : 'default'} syntax`,
           async (t) => {
+            const reply = await page.waitForFunction(
+              ({ afterCount, tabId, revision, contentVersion }) =>
+                window.semanticCountReplies.findLast(
+                  (reply) =>
+                    reply.sequence > afterCount &&
+                    reply.tabId === tabId &&
+                    reply.revision === revision &&
+                    reply.contentVersion === contentVersion,
+                )?.counts,
+              { afterCount, tabId, revision, contentVersion },
+            )
+            const counts = await reply.jsonValue()
+            await reply.dispose()
             assert.deepEqual(counts, expected.counts)
             await page.waitForFunction(
               (label) =>

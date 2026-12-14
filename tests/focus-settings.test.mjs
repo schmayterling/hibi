@@ -106,7 +106,13 @@ for (const screen of ['editor', 'settings']) {
     await pressShortcut(app, `${mod}+Shift+o`)
     await waitForAsync(app, () => !!globalThis.releaseFolder)
     if (screen === 'editor') {
+      await page.evaluate(() => {
+        window.hibi.onCommand((command) => {
+          if (command === 'forward') window.forwardReceived = true
+        })
+      })
       await pressShortcut(app, `${mod}+]`)
+      await page.waitForFunction(() => window.forwardReceived)
       await clickMenu(app, 'Settings')
     }
     await pressShortcut(app, `${mod}+[`)

@@ -14,7 +14,9 @@ The timer covers Markdown parsing, cooperative indexing and the first backlink q
 
 In hidden Electron 45.2.1 windows, opening the Backlinks sidebar took 4,910 ms (3,875 to 6,029) before and 2,868 ms (1,833 to 3,961) after. This separate run used production assets and 1,024 notes with three links each. Each build had its own primed profile and ten measured relaunches in alternating order. Timing started at the sidebar toggle with the note already open and ended when all three expected paths appeared.
 
-Save the following as `/tmp/wiki-links.mjs`. From the candidate checkout, run `node /tmp/wiki-links.mjs /path/to/c072a7c8 1024` with the same dependencies installed in both checkouts. The checks after each timing verify every forward and reverse link.
+Build both checkouts with `npm run build`. From the candidate checkout, run `node scripts/benchmark-wiki-backlinks.mjs /path/to/c072a7c8 10`. The script primes each profile once and prints one JSON record per measured launch. It verifies the complete list and removes the temporary workspace and profiles when finished.
+
+For the reference index alone, save the following as `/tmp/wiki-links.mjs`. From the candidate checkout, run `node /tmp/wiki-links.mjs /path/to/c072a7c8 1024` with the same dependencies installed in both checkouts. The checks after each timing verify every forward and reverse link.
 
 ```mjs
 import assert from 'node:assert/strict'

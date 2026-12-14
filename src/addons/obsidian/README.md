@@ -18,6 +18,11 @@ settings when available, update, and removal. Each enabled plugin's settings
 also appear in the **Addon settings** sidebar. Commands, ribbon actions, and
 status items use Hibi's normal command palette, toolbar, and status area.
 
+LaTeX Suite 1.14.7 can expand its built-in snippets in Normal and Source views
+without full computer access. In `$x$`, type `@a` after the `x` to get
+`$x\alpha$`. Hibi only loads the snippet definitions bundled with the plugin.
+Editing the definitions in plugin settings may prevent snippets from loading.
+
 Theme rows offer **Preview**, **Apply**, update, and removal. A successful
 community theme install also offers Preview immediately. Theme choices appear
 in Appearance alongside Hibi's other colorschemes. Installed snippets have

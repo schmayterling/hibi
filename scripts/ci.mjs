@@ -459,42 +459,33 @@ export async function runCI({ dev = false } = {}) {
   const pause = (ms) => new Promise((done) => setTimeout(done, ms))
   // PowerShell alone can take seconds to start.
   const lookLimit = process.platform === 'win32' ? 20 : 5
-  const within = (promise, what, seconds = lookLimit) => {
+  const within = (promise, what, seconds = lookLimit, child) => {
     let timer
     return Promise.race([
       promise,
       new Promise((_, fail) => {
-        timer = setTimeout(
-          () => fail(new Error(`${what} took over ${seconds} s`)),
-          seconds * 1000,
-        )
+        timer = setTimeout(() => {
+          fail(new Error(`${what} took over ${seconds} s`))
+          child?.kill('SIGKILL')
+        }, seconds * 1000)
       }),
     ]).finally(() => clearTimeout(timer))
   }
-  const capture = (command, args, seconds = lookLimit) =>
-    within(
-      new Promise((settle, fail) => {
-        const child = spawn(command, args, {
-          stdio: ['ignore', 'pipe', 'ignore'],
-        })
-        let output = ''
-        child.stdout.on('data', (chunk) => {
-          output += chunk
-        })
-        const timer = setTimeout(() => child.kill('SIGKILL'), seconds * 1000)
-        child.once('error', (error) => {
-          clearTimeout(timer)
-          fail(error)
-        })
-        child.once('close', (status, signal) => {
-          clearTimeout(timer)
-          if (status === 0) settle(output)
-          else fail(new Error(`${command} exited ${status ?? signal}`))
-        })
-      }),
-      command,
-      seconds,
-    )
+  const capture = async (command, args, seconds = lookLimit) => {
+    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'ignore'] })
+    const output = new Promise((settle, fail) => {
+      let text = ''
+      child.stdout.on('data', (chunk) => {
+        text += chunk
+      })
+      child.once('error', fail)
+      child.once('close', (status, signal) => {
+        if (status === 0) settle(text)
+        else fail(new Error(`${command} exited ${status ?? signal}`))
+      })
+    })
+    return within(output, command, seconds, child)
+  }
   // Windows can't show another process's environment. There a file owns the
   // processes its runner started and theirs, learned by parent id from a look
   // every 2 s while files run, so a child whose parent has since exited stays

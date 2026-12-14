@@ -21,6 +21,7 @@ import {
   openInDocumentEditor,
   stopElectronTree,
   waitForAsync,
+  waitForElectronShutdown,
   waitForFormattedEditor,
 } from './electron.mjs'
 import { clickMenu, replaceRichText, splitTab } from './keyboard.mjs'
@@ -540,25 +541,31 @@ for (const mode of ['manual', 'quit']) {
     assert.equal(bypass.buttons[bypass.cancelId], 'Cancel')
     assert.match(bypass.detail, /permission|access|read.only/i)
     assert.equal(await readFile(file, 'utf8'), 'original')
+    const exited =
+      mode === 'quit' && process.platform !== 'darwin'
+        ? waitForElectronShutdown(child, app.waitForEvent('close'))
+        : null
     await app.evaluate(() => globalThis.historyChoice({ response: 0 }))
     await saving
-    await waitWhileRunning(
-      app,
-      child,
-      mode === 'quit'
-        ? ({ BrowserWindow }) =>
-            !BrowserWindow.getAllWindows().length ||
-            globalThis.historyPrompts.some((p) => p.type === 'error')
-        : async ({ BrowserWindow }) =>
-            globalThis.historyPrompts.some((p) => p.type === 'error') ||
-            // isDocumentEdited answers only on macOS; the document's own flag
-            // answers everywhere.
-            !(
-              await BrowserWindow.getAllWindows()[0].webContents.executeJavaScript(
-                'window.hibi.getDocument()',
-              )
-            ).dirty,
-    )
+    if (exited) await exited
+    else
+      await waitWhileRunning(
+        app,
+        child,
+        mode === 'quit'
+          ? ({ BrowserWindow }) =>
+              !BrowserWindow.getAllWindows().length ||
+              globalThis.historyPrompts.some((p) => p.type === 'error')
+          : async ({ BrowserWindow }) =>
+              globalThis.historyPrompts.some((p) => p.type === 'error') ||
+              // isDocumentEdited answers only on macOS; the document's own flag
+              // answers everywhere.
+              !(
+                await BrowserWindow.getAllWindows()[0].webContents.executeJavaScript(
+                  'window.hibi.getDocument()',
+                )
+              ).dirty,
+      )
     assert.equal(await readFile(file, 'utf8'), 'new text')
     if (mode === 'quit')
       assert.equal(

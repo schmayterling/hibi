@@ -52,12 +52,18 @@ export function executeDesktopPlugin(
         : Reflect.get(target, key, target)
     },
   })
+  const contextExtensions = [globals]
+  if ('window' in globalThis && 'document' in globalThis)
+    contextExtensions.push({
+      activeWindow: globalThis.window,
+      activeDocument: globalThis.document,
+    })
   const execute = compileFunction(
     source.replace(/^#![^\n]*(?:\n|$)/, ''),
     ['exports', 'require', 'module', '__filename', '__dirname'],
     {
       filename,
-      contextExtensions: [globals],
+      contextExtensions,
       importModuleDynamically: constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
     },
   )

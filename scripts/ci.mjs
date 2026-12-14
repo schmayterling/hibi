@@ -314,31 +314,44 @@ export function windowsProcesses(lineages, rows, now, tag) {
       (now >= since || row.created >= since) &&
       now < exited &&
       row.created <= exited
-    // A known id now on a process with another start time was freed and
-    // taken: that process isn't the file's, nor are its children.
+    // A child may first appear after its parent's id was reused. Keep the
+    // old parent for children born before reuse, but never target it again.
     for (const row of rows) {
       const entry = known.get(row.pid)
       if (!entry || row.created < entry.created) continue
       const direct = row.parent === process.pid || entry.parent === process.pid
       if (same(row, entry) && (!direct || isRunner(row)))
         entry.seen = Math.max(entry.seen, now)
-      else known.delete(row.pid)
+      else {
+        entry.replaced = Math.min(entry.replaced ?? Infinity, row.created)
+        entry.latest = Math.max(entry.latest ?? entry.created, row.created)
+      }
     }
     for (let grew = true; grew; ) {
       grew = false
       for (const row of rows) {
-        if (row.created < since - 2000 || known.has(row.pid)) continue
+        if (row.created < since - 2000) continue
+        const entry = known.get(row.pid)
+        if (
+          entry &&
+          (row.created <= entry.created || row.created !== entry.latest)
+        )
+          continue
         // A child starts after its parent, and while it was alive: a process
         // started after its parent's id was last seen isn't its child.
-        const parent = known.get(row.parent)
+        let parent = known.get(row.parent)
+        if (parent && row.created < parent.created) parent = parent.previous
         if (
           isRunner(row) ||
           (parent &&
             row.created >= parent.created &&
             row.created <= parent.seen + 1000 &&
+            row.created < (parent.replaced ?? Infinity) &&
             (parent.parent !== process.pid || row.created <= exited))
         ) {
-          known.set(row.pid, { ...row, seen: now })
+          // Keep one prior owner so row order cannot hide its children.
+          if (entry) entry.previous = undefined
+          known.set(row.pid, { ...row, seen: now, previous: entry })
           grew = true
         }
       }
@@ -349,11 +362,14 @@ export function windowsProcesses(lineages, rows, now, tag) {
   if (!file) return []
   // A pre-exit snapshot can still teach us the children after the runner dies.
   return rows
-    .filter(
-      (row) =>
-        same(row, file.known.get(row.pid)) &&
-        (row.parent !== process.pid || file.exited === undefined),
-    )
+    .filter((row) => {
+      const entry = file.known.get(row.pid)
+      return (
+        same(row, entry) &&
+        entry.replaced === undefined &&
+        (row.parent !== process.pid || file.exited === undefined)
+      )
+    })
     .map(({ pid, name }) => ({ pid, name }))
 }
 

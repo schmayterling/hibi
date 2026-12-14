@@ -1711,6 +1711,54 @@ test('on Windows, a scan can reuse a runner or worker id without becoming a leak
   )
 })
 
+const windowsWorker = () => {
+  const pid = process.pid + 1
+  const runner = { pid, parent: process.pid, created: 100, name: 'node.exe' }
+  const worker = { ...runner, pid: pid + 1, parent: pid, created: 200 }
+  const child = { ...worker, pid: pid + 2, parent: worker.pid, created: 600 }
+  const replacement = { ...worker, parent: pid + 3, created: 900 }
+  const file = { runner: pid, since: 0, known: new Map() }
+  const lineages = new Map([['file', file]])
+  windowsProcesses(lineages, [runner, worker], 500)
+  return { lineages, file, worker, child, replacement }
+}
+
+test('on Windows, a child first seen after worker id reuse must predate the replacement', () => {
+  const { lineages, file, child, replacement } = windowsWorker()
+  file.exited = 800
+  const stranger = {
+    ...child,
+    pid: child.pid + 2,
+    created: replacement.created,
+  }
+  const rows = [replacement, stranger, child]
+  assert.deepEqual(windowsProcesses(lineages, rows, 1000, 'file'), [
+    { pid: child.pid, name: child.name },
+  ])
+})
+
+test('on Windows, a delayed scan can reveal a child without targeting a replaced worker', () => {
+  const { lineages, file, worker, child, replacement } = windowsWorker()
+  file.exited = 800
+  windowsProcesses(lineages, [replacement], 1000)
+  assert.deepEqual(windowsProcesses(lineages, [worker, child], 700, 'file'), [
+    { pid: child.pid, name: child.name },
+  ])
+})
+
+test('on Windows, a child can appear after another worker in the same file takes the old id', () => {
+  const { lineages, worker, child, replacement } = windowsWorker()
+  windowsProcesses(lineages, [replacement], 1000)
+  const delayed = { ...worker, created: 800 }
+  assert.deepEqual(windowsProcesses(lineages, [delayed], 850, 'file'), [])
+  const next = { ...worker, created: 1200 }
+  const rows = [next, child]
+  assert.deepEqual(windowsProcesses(lineages, rows, 1300, 'file'), [
+    { pid: next.pid, name: next.name },
+    { pid: child.pid, name: child.name },
+  ])
+})
+
 test('on Windows, a delayed scan cannot give an old leak to a new runner with the same id', () => {
   const pid = process.pid + 1
   const old = { pid, parent: process.pid, created: 1000, name: 'node.exe' }
@@ -1772,7 +1820,8 @@ const image = (pid, name) => {
     return name.join(' ').split('/').at(-1)
   }
 }
-// Win32_Process gives each process a fixed creation time across scans.
+// Subtracting whole elapsed seconds from the current time would give the
+// same process a different creation time on every scan.
 const rows = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,lstart=,comm='], {
   encoding: 'utf8',
   env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },

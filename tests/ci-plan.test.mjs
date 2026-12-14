@@ -2384,6 +2384,46 @@ test("on Windows, a first look past the look limit isn't charged to the first fi
   assert.equal(run.status, 0, run.reds)
 })
 
+test('on Windows, a child born after its last observed parent is reported without a signal', {
+  skip: off,
+}, async (t) => {
+  const run = await onWindows(
+    t,
+    {
+      'tests/ambiguous.test.mjs': noting(`
+const { readFileSync, writeFileSync } = await import('node:fs')
+const rewrite = process.env.ROOT + '/rewrite.json'
+const listed = process.env.ROOT + '/listed'
+const worker = 100000001
+const show = (rows) => writeFileSync(rewrite, JSON.stringify({ rows }))
+show([[worker, process.ppid, Date.now(), 'worker.exe']])
+const ready = Date.now()
+let scan
+while (!scan) {
+  await new Promise((done) => setTimeout(done, 50))
+  if (existsSync(listed))
+    scan = readFileSync(listed, 'utf8').trim().split('\\n').map(JSON.parse).find(({ start }) => start > ready)
+}
+// The worker may have exited and its id been used by another parent
+// between looks. Neither that parent nor its exit appears in either look.
+show([
+  [worker, 1, scan.start + 300, 'replacement.exe'],
+  [worker + 1, worker, scan.start + 200, 'uncertain.exe'],
+  [worker + 2, worker + 1, scan.start + 250, 'descendant.exe'],
+])
+`),
+    },
+    { recordStops: true },
+  )
+  assert.equal(run.status, 1)
+  assert.deepEqual(
+    [run.note('taskkill'), run.note('signal')],
+    [undefined, undefined],
+  )
+  assert.match(run.reds, /could not verify cleanup: .*uncertain\.exe 100000002/)
+  assert.match(run.reds, /descendant\.exe 100000003/)
+})
+
 test('on Windows, a failed scan after exit leaves the old runner id alone', {
   skip: off,
 }, async (t) => {

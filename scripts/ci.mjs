@@ -329,6 +329,7 @@ export function windowsProcesses(lineages, rows, now, tag) {
   const file = lineages.get(tag)
   if (!file) return []
   const { known, runner, since, exited = Infinity } = file
+  file.unconfirmed = new Set()
   return rows
     .filter((row) => {
       let entry = known.get(row.pid)?.at(-1)
@@ -351,7 +352,13 @@ export function windowsProcesses(lineages, rows, now, tag) {
         // A child can outlive its parent. Allow a second from the last
         // scan that saw the parent, cut short by the runner's known exit.
         if (!entry || born > entry.seen + 1000) return false
-        if (entry.parent === process.pid && born > exited) return false
+        if (entry.parent === process.pid) {
+          if (born > exited) return false
+        } else if (born > entry.seen) {
+          // A worker's id may have changed hands between scans. The grace
+          // period can identify a possible leak, but cannot justify a signal.
+          file.unconfirmed.add(row.pid)
+        }
       }
       return (
         entry.pid === runner &&
@@ -553,8 +560,8 @@ export async function runCI({ dev = false } = {}) {
   // every 2 s while files run, so a child whose parent has since exited stays
   // its file's. ponytail: a process started and orphaned between two looks is
   // missed, and so is a real child started over 1 s after its parent was last
-  // seen; a process that takes a freed id and starts a child within 1 s, then
-  // exits before a look, can be claimed. When a look fails, the file is
+  // seen. A child born in that second without a later sighting of its parent
+  // makes cleanup unverifiable. When a look fails, the file is
   // stopped by taskkill /T, which walks the tree once: a process started while
   // it walks, as a test file is if the limit runs out while the runner is still
   // starting it, is missed and runs on with no parent. That stop is already a
@@ -734,12 +741,15 @@ export async function runCI({ dev = false } = {}) {
       for (const pid of stopped) signal(pid, 'SIGKILL')
     }
   }
+  const named = (found) =>
+    found.map(({ pid, name }) => `${name} ${pid}`).join(', ')
   // Kills what the file owns until two looks in a row find nothing. A process born mid-kill carries the tag too, so the next
   // look finds it. Resolves to what was left after a clean exit, what outlived
   // the kill, and any reason it couldn't tell.
   const cleanUp = async (tag, runner, exited) => {
     const left = new Map()
     let found = []
+    let uncertain = []
     try {
       // A process on its way out after a clean exit isn't left behind.
       for (let look = 0; look < 20; look++) {
@@ -749,6 +759,12 @@ export async function runCI({ dev = false } = {}) {
       }
       for (let quiet = 0, round = 0; quiet < 2 && round < 50; round++) {
         if (round) found = await owned(tag, runner)
+        const unconfirmed = lineages.get(tag)?.unconfirmed
+        if (unconfirmed) {
+          uncertain = found.filter(({ pid }) => unconfirmed.has(pid))
+          if (uncertain.length)
+            found = found.filter(({ pid }) => !unconfirmed.has(pid))
+        }
         // A later snapshot can be the first to identify a child as ours.
         if (exited) for (const row of found) left.set(row.pid, row)
         quiet = found.length ? 0 : quiet + 1
@@ -756,7 +772,13 @@ export async function runCI({ dev = false } = {}) {
         else for (const { pid } of found) signal(pid, 'SIGKILL')
         if (found.length) await pause(50)
       }
-      return { left: [...left.values()], outlived: found }
+      return {
+        left: [...left.values()],
+        outlived: found,
+        error: uncertain.length
+          ? `unconfirmed ancestry for ${named(uncertain)}`
+          : undefined,
+      }
     } catch (error) {
       // Nothing to go by: the runner and what's below it go the blunt way.
       // taskkill /T walks the tree from a live root, so it goes first.
@@ -884,8 +906,6 @@ export async function runCI({ dev = false } = {}) {
           ? 'stopped, but what it started could not be checked'
           : 'stopped with everything it started',
       })
-    const named = (found) =>
-      found.map(({ pid, name }) => `${name} ${pid}`).join(', ')
     const leftovers = [
       cleanup.left.length && `left ${named(cleanup.left)} running`,
       cleanup.outlived.length &&

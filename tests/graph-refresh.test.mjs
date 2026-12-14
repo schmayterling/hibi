@@ -346,17 +346,17 @@ test('graph and tag reads stop when the workspace goes away, retries included', 
     const query = handlers.get('workspace:query-references')
     const get = handlers.get('workspace:get')
     globalThis.reads = { graph: 0, tags: 0, tag: 0 }
-    globalThis.gets = 0
     globalThis.held = []
     globalThis.gone = false
-    handlers.set('workspace:get', async (...args) => {
-      globalThis.gets++
-      return globalThis.gone ? null : get(...args)
-    })
+    handlers.set('workspace:get', async (...args) =>
+      globalThis.gone ? null : get(...args),
+    )
     handlers.set('workspace:query-references', async (event, request) => {
       if (request?.kind in globalThis.reads) globalThis.reads[request.kind]++
       if (!globalThis.holding) return query(event, request)
-      await new Promise((resolve) => globalThis.held.push(resolve))
+      await new Promise((release) =>
+        globalThis.held.push({ kind: request.kind, release }),
+      )
       return { ok: false, code: 'stale', message: 'The workspace changed.' }
     })
   })
@@ -381,25 +381,19 @@ test('graph and tag reads stop when the workspace goes away, retries included', 
       for (const run of runs) run()
     }
   })
-  const inMain = async (check) => {
-    const deadline = performance.now() + 10000
-    while (!(await app.evaluate(check))) {
-      assert.ok(performance.now() < deadline, String(check))
-      await page.evaluate(
-        () => new Promise((done) => requestAnimationFrame(done)),
-      )
-    }
-  }
   const source = page.getByRole('textbox', { name: /markdown editor/i })
-  // Each edit runs what waits 150 ms until the change refresh reads the workspace.
-  const edit = async (text) => {
-    const gets = await app.evaluate(() => globalThis.gets)
+  // Other panels also read the workspace. Drive the refresh until this
+  // panel's queries arrive or it shows the expected workspace state.
+  const edit = async (text, ready) => {
     if (!(await source.isVisible())) await pressShortcut(app, `${mod}+Shift+]`)
     await replaceSourceText(page, source, text)
-    while ((await app.evaluate(() => globalThis.gets)) === gets) {
-      await page.waitForFunction(() => window.waiting() > 0)
-      await page.evaluate(() => window.runWaiting())
-      await page.evaluate(() => window.hibi.getDocument())
+    const deadline = performance.now() + 10000
+    while (!(await ready())) {
+      assert.ok(performance.now() < deadline, String(ready))
+      await page.evaluate(() => {
+        window.runWaiting()
+        return new Promise((done) => requestAnimationFrame(done))
+      })
     }
   }
   // An edit starts a read that waits in the main process; the workspace then
@@ -408,17 +402,25 @@ test('graph and tag reads stop when the workspace goes away, retries included', 
     await app.evaluate(() => {
       globalThis.holding = true
     })
-    await edit(`${alpha} ${text}`)
-    await inMain(() => globalThis.held.length > 0)
+    await edit(`${alpha} ${text}`, () =>
+      app.evaluate(
+        (_, kinds) =>
+          kinds.every((kind) =>
+            globalThis.held.some((read) => read.kind === kind),
+          ),
+        kinds,
+      ),
+    )
     await app.evaluate(() => {
       globalThis.gone = true
     })
-    await edit(`${alpha} ${text} again`)
-    await panel.getByText('No workspace open', { exact: true }).waitFor()
+    await edit(`${alpha} ${text} again`, () =>
+      panel.getByText('No workspace open', { exact: true }).isVisible(),
+    )
     const before = await app.evaluate(() => ({ ...globalThis.reads }))
     await app.evaluate(() => {
       globalThis.holding = false
-      for (const release of globalThis.held.splice(0)) release()
+      for (const { release } of globalThis.held.splice(0)) release()
     })
     await page.waitForFunction(
       (count) => window.waiting() >= count,
@@ -435,7 +437,9 @@ test('graph and tag reads stop when the workspace goes away, retries included', 
   }
   await goneWhileReading(graph, ['graph'], '[back](b.md)')
   // The tags panel's summary and its selected tag's notes stop as well.
-  await edit(alpha)
+  await edit(alpha, () =>
+    graph.getByText('2 of 2 notes · 1 connection', { exact: true }).isVisible(),
+  )
   await choose('Browse tags')
   const tags = page.getByRole('complementary', { name: /^tags$/i, exact: true })
   await tags.getByRole('button', { name: /^#work 2$/i, exact: true }).click()

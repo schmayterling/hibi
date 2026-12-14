@@ -71,6 +71,16 @@ test('formatted search parses a line spanning three windows only once', () => {
   assert.equal(index.counters().retainedWindows, 0)
 })
 
+test('rendered search sees emphasis closed beyond the first parse window', () => {
+  const prefix = 'abc\n'.repeat(7500) + 'x'.repeat(35000)
+  const text = prefix + ' **start' + 'z'.repeat(1000) + '\nend**\ntail'
+  const source = new SourceStore(text, { tabId: 'later-close', revision: 0 })
+  const index = new RenderedTextIndex(source.snapshot(), 0, renderedConfig)
+  finish(index.build())
+  assert.equal(render(index, prefix.length, prefix.length + 8), ' start')
+  assert.equal(render(index, text.length - 11), ' end tail')
+})
+
 test('page-derived line bounds agree with source line metadata at normalized seams and eof', () => {
   const body =
     '- alpha **bold**\n- beta\n\n> quote\n> continued\n\n\x60\x60\x60js\ncode\n\nlast code\n\x60\x60\x60\n\nlast'

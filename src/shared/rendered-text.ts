@@ -424,13 +424,18 @@ export class RenderedTextIndex {
     let from = 0
     while (from < end) {
       const { frames, to: coveredTo } = yield* this.#window(from, false)
-      // A physical line can span several windows. Reuse its parse only
-      // while it covers the entire next slice, keeping projection boundaries.
+      // A later line can close emphasis beyond the parser's lookahead.
+      // Only reuse the first parse when it covers one complete physical line.
+      const singleLine =
+        from === 0 &&
+        width < end &&
+        coveredTo === end &&
+        this.#reader.lineAt(0).to === end
       do {
         const to = Math.min(from + width, end)
         yield* this.#projectFrames(frames, { from, to }, resolveFootnotes)
         from = to
-      } while (from < end && Math.min(from + width, end) <= coveredTo)
+      } while (from < end && singleLine)
     }
     if (this.#plainTail) {
       yield* this.#mask.effect(

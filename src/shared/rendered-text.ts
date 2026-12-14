@@ -431,11 +431,13 @@ export class RenderedTextIndex {
         width < end &&
         coveredTo === end &&
         this.#reader.lineAt(0).to === end
-      do {
+      for (;;) {
         const to = Math.min(from + width, end)
         yield* this.#projectFrames(frames, { from, to }, resolveFootnotes)
         from = to
-      } while (from < end && singleLine)
+        if (!singleLine || from === end) break
+        yield
+      }
     }
     if (this.#plainTail) {
       yield* this.#mask.effect(

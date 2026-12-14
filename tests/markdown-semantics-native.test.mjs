@@ -442,7 +442,10 @@ test('semantic fixtures preserve source, headings and formatted counts', {
             if (data.kind !== 'count') return
             const request = pending.shift()
             if (request.mode === 'source' || !data.result) return
-            window.semanticCountReplies.push({ ...request, counts: data.result })
+            window.semanticCountReplies.push({
+              ...request,
+              counts: data.result,
+            })
           })
         }
         return worker

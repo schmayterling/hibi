@@ -545,9 +545,7 @@ function App() {
     addonViews.snapshot().activeTab ?? currentDocument.current?.tabId
   function dropWhileBusy() {
     return (
-      fileDialogOpen.current ||
-      focusUnsafe.current ||
-      sessionSuspended.current
+      fileDialogOpen.current || focusUnsafe.current || sessionSuspended.current
     )
   }
   function wait(key: string | symbol, run: Waiting, forTab = false): void {

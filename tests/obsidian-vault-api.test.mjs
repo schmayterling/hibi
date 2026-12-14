@@ -516,6 +516,31 @@ test('vault listeners resolve and shorten links against the reconciled tree', as
   ])
 })
 
+test('an external folder rename refreshes cached paths of its descendants', async (t) => {
+  const { vault, context, fixture } = await environment(t)
+  const { metadataCache, fileManager } = context.app
+  await vault.createFolder('old')
+  await vault.create('old/topic.md', '')
+  await vault.create('topic.md', '')
+  const check = (path) => {
+    const file = vault.getFileByPath(path)
+    assert.ok(file)
+    assert.equal(metadataCache.getFirstLinkpathDest(path, ''), file)
+    assert.equal(metadataCache.fileToLinktext(file, ''), path.slice(0, -3))
+    assert.equal(
+      fileManager.generateMarkdownLink(file, ''),
+      `[[${path.slice(0, -3)}]]`,
+    )
+    assert.ok(Object.keys(metadataCache.resolvedLinks).includes(path))
+  }
+  check('old/topic.md')
+  await rename(join(fixture.vault, 'old'), join(fixture.vault, 'new'))
+  await vault.refresh(['old/topic.md'])
+  check('new/topic.md')
+  assert.equal(metadataCache.getFirstLinkpathDest('old/topic.md', ''), null)
+  assert.ok(!Object.keys(metadataCache.resolvedLinks).includes('old/topic.md'))
+})
+
 test('file manager encodes root links separately from fragments and follows new-note folder settings', async (t) => {
   const env = await environment(t)
   const folder = await env.vault.createFolder('folder')

@@ -112,6 +112,8 @@ test('trusted fixture plugin loads, renders settings, persists overlay, runs com
     await page.evaluate(() => window.__hibiHostFixture.preview()),
     {
       formula: 'x^2',
+      atLimit: 'x',
+      literal: true,
       duplicate: false,
       cursor: 'z',
       styled: false,

@@ -10,6 +10,7 @@ import * as common from '@lezer/common'
 import * as highlight from '@lezer/highlight'
 import * as lr from '@lezer/lr'
 import type { CommandExecutionContext } from '../../../../shared/foundation-contracts'
+import { formulaLimit } from '../../../math/inline-display.ts'
 import { reportError } from '../core/events.ts'
 import { registerObsidianApi, registerObsidianHostModule } from '../registry.ts'
 import type { ApiContext, PluginInstance } from '../types'
@@ -57,6 +58,10 @@ async function loadMathJax() {
 
 function renderMath(source: string, display: boolean) {
   const element = document.createElement(display ? 'div' : 'span')
+  if (source.length > formulaLimit) {
+    element.textContent = source
+    return element
+  }
   const render = () =>
     math?.render(source, element, {
       displayMode: display,

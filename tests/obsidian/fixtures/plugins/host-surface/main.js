@@ -180,6 +180,9 @@ module.exports = class HostSurface extends Plugin {
       const rule = rules.default.find((item) => item.trigger === 'sq')
       await loadMathJax()
       const preview = renderMath(rule.expand(), false)
+      const limit = 'x' + ' '.repeat(9999)
+      const boundary = renderMath(limit, false)
+      const oversized = renderMath(limit + 'y', true)
       const cursor = renderMath('\\class{plugin-cursor}{z}', false)
       await finishRenderMath()
       addIcon(
@@ -198,6 +201,10 @@ module.exports = class HostSurface extends Plugin {
       }
       return {
         formula: preview.querySelector('annotation')?.textContent,
+        atLimit: boundary.querySelector('mi')?.textContent,
+        literal:
+          oversized.childElementCount === 0 &&
+          oversized.textContent === limit + 'y',
         duplicate: !!preview.querySelector('.katex-html'),
         cursor: cursor.querySelector('mi')?.textContent,
         styled: !!cursor.querySelector('.plugin-cursor'),

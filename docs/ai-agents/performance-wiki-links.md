@@ -12,7 +12,7 @@ The timer covers Markdown parsing, cooperative indexing and the first backlink q
 | 1,024 | 1,433 (1,311 to 1,530) | 128 (94 to 266) |
 | 2,048 | 5,545 (5,266 to 6,208) | 245 (205 to 354) |
 
-In hidden Electron 45.2.1 windows, opening the Backlinks sidebar took 4,910 ms (3,875 to 6,029) before and 2,868 ms (1,833 to 3,961) after. This separate run used production assets and 1,024 notes with three links each. Each build had its own primed profile and ten measured relaunches in alternating order. Timing started at the sidebar toggle with the note already open and ended when all three expected paths appeared.
+With the complete set of runtime changes, opening the Backlinks sidebar took 1,943 ms (1,698 to 2,886), down from 3,701 ms (2,955 to 6,688) at `c072a7c8`. This separate comparison used production assets in hidden Electron 45.2.1 windows and 1,024 notes with three links each. Each build had its own primed profile and ten measured relaunches in alternating order. With the note already open, the renderer timed the sidebar click through the first animation frame with all three paths visible. Playwright verified the full list after the measurement.
 
 Build both checkouts with `npm run build`. From the candidate checkout, run `node scripts/benchmark-wiki-backlinks.mjs /path/to/c072a7c8 10`. The script primes each profile once and prints one JSON record per measured launch. It verifies the complete list and removes the temporary workspace and profiles when finished.
 

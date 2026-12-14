@@ -59,19 +59,50 @@ async function measure(build, round) {
       await page.getByRole('menuitem', { name: 'Backlinks' }).click()
     }
     const sidebar = page.getByRole('complementary', { name: 'Backlinks' })
-    const start = performance.now()
-    if (round >= 0) await toggle.click()
+    if (round >= 0) {
+      await toggle.evaluate((button, paths) => {
+        const onClick = () => {
+          const start = performance.now()
+          const frame = () => {
+            const labels = Array.from(
+              document.querySelectorAll('.backlinks-sidebar .sidebar-label'),
+            )
+            const visible = labels.filter((label) =>
+              label.checkVisibility({
+                opacityProperty: true,
+                visibilityProperty: true,
+              }),
+            )
+            if (
+              paths.every((path) =>
+                visible.some((label) => label.textContent === path),
+              )
+            )
+              performance.measure('backlinks', { start })
+            else requestAnimationFrame(frame)
+          }
+          requestAnimationFrame(frame)
+        }
+        button.addEventListener('click', onClick, { capture: true, once: true })
+      }, expected)
+      await toggle.click()
+    }
     await Promise.all(
       expected.map((file) =>
         sidebar.getByText(file, { exact: true }).waitFor(),
       ),
     )
-    const ms = performance.now() - start
     assert.equal(await sidebar.getByRole('status').count(), 0)
     const links = await sidebar.locator('.sidebar-label').allTextContents()
     assert.deepEqual(links.sort(), expected)
     assert.deepEqual(errors, [])
-    if (round >= 0) console.log(JSON.stringify({ round, build, ms }))
+    if (round >= 0) {
+      const measurement = await page.waitForFunction(
+        () => performance.getEntriesByName('backlinks', 'measure')[0]?.duration,
+      )
+      const ms = await measurement.jsonValue()
+      console.log(JSON.stringify({ round, build, ms }))
+    }
   } finally {
     await app.close()
   }

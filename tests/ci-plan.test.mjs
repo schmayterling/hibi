@@ -2222,6 +2222,9 @@ test("on Windows, a process that took a used id is not the file's, nor its child
       during: async ({ root, noted, pids }) => {
         await noted('gone')
         const worker = await noted('worker')
+        // Give both simulated births the same clock. ps rounds the child's
+        // start down to seconds, which can put it before its new parent.
+        const replaced = Date.now()
         const child = spawn(
           process.execPath,
           ['-e', 'setInterval(() => {}, 1000)'],
@@ -2234,7 +2237,8 @@ test("on Windows, a process that took a used id is not the file's, nor its child
           join(root, 'rewrite.json'),
           JSON.stringify({
             parent: { [decoy]: worker },
-            rows: [[worker, 1, Date.now(), 'unrelated.exe']],
+            created: { [decoy]: Date.now() },
+            rows: [[worker, 1, replaced, 'unrelated.exe']],
           }),
         )
       },

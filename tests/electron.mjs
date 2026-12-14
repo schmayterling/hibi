@@ -481,9 +481,17 @@ export const electron = {
    * A test about autosave, or about what it saves, launches with `autosave: true`.
    */
   launch(options) {
+    const hook = hookLaunch.getStore()
+    if (hook?.aborted) return Promise.reject(hook.reason)
     const launch = { owner: running.at(-1) }
     const launching = electron.launchApp(options, launch)
-    if (hookLaunch.getStore()) return launching
+    if (hook)
+      return launching.then(async (application) => {
+        // A timed-out setup can finish launching after teardown found no app.
+        if (!hook.aborted) return application
+        await application.close()
+        throw hook.reason
+      })
     orphanable.add(launch)
     launch.closed = launching
       .then(

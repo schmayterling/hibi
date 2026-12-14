@@ -120,10 +120,13 @@ test('flavors auto-detect, persist overrides, render/edit math, and export it of
   })
   await app.evaluate(
     ({ dialog }, { file, root, output }) => {
-      dialog.showOpenDialog = async (_window, options) => ({
-        canceled: false,
-        filePaths: [options.properties.includes('openDirectory') ? root : file],
-      })
+      const reopen = Promise.withResolvers()
+      globalThis.releaseReopen = reopen.resolve
+      dialog.showOpenDialog = async (_window, options) => {
+        const directory = options.properties.includes('openDirectory')
+        if (!directory) await reopen.promise
+        return { canceled: false, filePaths: [directory ? root : file] }
+      }
       dialog.showSaveDialog = async (_window, options) => ({
         canceled: false,
         filePath:
@@ -375,13 +378,17 @@ test('flavors auto-detect, persist overrides, render/edit math, and export it of
   )
   const reopenRevision = (await page.evaluate(() => window.hibi.getDocument()))
     .revision
-  await pressShortcut(app, `${mod}+o`)
-  await page.waitForFunction(
-    () =>
-      document
-        .querySelector('.rich-pane [aria-label="Document editor"]')
-        ?.getAttribute('contenteditable') === 'false',
-  )
+  try {
+    await pressShortcut(app, `${mod}+o`)
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector('.rich-pane [aria-label="Document editor"]')
+          ?.getAttribute('contenteditable') === 'false',
+    )
+  } finally {
+    await app.evaluate(() => globalThis.releaseReopen())
+  }
   await waitForAsync(
     page,
     async (revision) => (await window.hibi.getDocument()).revision > revision,

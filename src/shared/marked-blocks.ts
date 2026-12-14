@@ -44,10 +44,33 @@ export const blockScanCounters = { calls: 0, units: 0, quoteLines: 0 }
 
 // Lines where the lexer's block extensions start. They interrupt paragraphs
 // there, so, as in lezer, they also end lazy quote lines and setext text.
-function extensionLines(tokenizer: Tokenizer) {
-  return (tokenizer.lexer.options.extensions?.startBlock ?? []).flatMap(
-    (start) => blockStartLines.get(start) ?? [],
-  )
+type StartLine = NonNullable<ReturnType<typeof blockStartLines.get>>
+const lineRules = new WeakMap<
+  object[],
+  { starts: object[]; all: StartLine[]; lazy: StartLine[] }
+>()
+
+function extensionLines(tokenizer: Tokenizer, lazy = false) {
+  const starts = tokenizer.lexer.options.extensions?.startBlock
+  if (!starts?.length) return []
+  let rules = lineRules.get(starts)
+  const previous = rules?.starts
+  // Marked.use appends to the same array. Also handle replaced start functions.
+  if (
+    !rules ||
+    !previous ||
+    previous.length !== starts.length ||
+    starts.some((start, index) => start !== previous[index])
+  ) {
+    const all = starts.flatMap((start) => blockStartLines.get(start) ?? [])
+    rules = {
+      starts: starts.slice(),
+      all,
+      lazy: all.filter((line) => line.lazyItem),
+    }
+    lineRules.set(starts, rules)
+  }
+  return lazy ? rules.lazy : rules.all
 }
 
 // The paragraph interruptions inside the native quote rule, or null when a
@@ -245,6 +268,8 @@ function withTextMerges<T>(
   tokens: Token[],
   read: () => T,
 ): T {
+  // A list item with at most one line break cannot repeatedly merge a prefix.
+  if (source.indexOf('\n') === source.lastIndexOf('\n')) return read()
   const text = tokenizer.text,
     at = tokens.at,
     descriptor = Object.getOwnPropertyDescriptor(tokens, 'at'),
@@ -399,11 +424,12 @@ function rememberQuote(
     cache.set(source.length, { source, quote: { ...quote } })
 }
 function quoteText(source: string, rules: Tokenizer['rules']) {
-  return source
-    .replace(rules.other.blockquoteSetextReplace, '\n    $1')
-    .replace(rules.other.blockquoteSetextReplace2, (prefix: string) =>
-      prefix.endsWith('\t') ? ' '.repeat(3 - ((prefix.length - 1) % 4)) : '',
-    )
+  const text = source.replace(rules.other.blockquoteSetextReplace, '\n    $1')
+  const strip = rules.other.blockquoteSetextReplace2
+  if (!text.includes('\t')) return text.replace(strip, '')
+  return text.replace(strip, (prefix: string) =>
+    prefix.endsWith('\t') ? ' '.repeat(3 - ((prefix.length - 1) % 4)) : '',
+  )
 }
 
 /**
@@ -551,6 +577,9 @@ function quoteListInput(
       lines.push(next)
     }
     const input = `${prefix}\n${lines.join('\n')}`
+    // An unindented quote interrupts a native list at every item indent.
+    if (lines.length < size || lines.some((line) => line.startsWith('>')))
+      return input
     const read = lexer.blockTokens
     const top = lexer.state.top
     lexer.blockTokens = () => Object.assign([], { links: lexer.tokens.links })
@@ -561,8 +590,7 @@ function quoteListInput(
       lexer.blockTokens = read
       lexer.state.top = top
     }
-    if (!list || lines.length < size || /\S/.test(input.slice(list.raw.length)))
-      return input
+    if (!list || /\S/.test(input.slice(list.raw.length))) return input
   }
 }
 
@@ -714,6 +742,79 @@ function readQuote(
   let paragraphTail:
     | { token: Token; length: number; newline: boolean }
     | undefined
+  const readChunk = (body: string) => {
+    // A final single line can inspect the accumulated raw at most once.
+    if (!body.includes('\n') && peek(0) === undefined) {
+      this.lexer.blockTokens(body, tokens, true)
+      return -1
+    }
+    const readers = {
+      code: this.code,
+      def: this.def,
+      paragraph: this.paragraph,
+    }
+    const parent = setextFrames.get(this)
+    let remaining = body.length
+    let definitionEnd = -1
+    let merge = false
+    const arm = <T>(token: T) => {
+      if (setextFrames.get(this)?.parent === parent && !this.options.pedantic)
+        merge = !!token
+      return token
+    }
+    this.code = function (input) {
+      if (setextFrames.get(this)?.parent === parent) remaining = input.length
+      return arm(readers.code.call(this, input))
+    }
+    this.def = function (input) {
+      const token = readers.def.call(this, input)
+      if (token && setextFrames.get(this)?.parent === parent)
+        definitionEnd = body.length - input.length + token.raw.length
+      return arm(token)
+    }
+    this.paragraph = function (input) {
+      const token = readers.paragraph.call(this, input)
+      if (token) nativeParagraphs.add(token)
+      return arm(token)
+    }
+    const at = tokens.at
+    const descriptor = Object.getOwnPropertyDescriptor(tokens, 'at')
+    Object.defineProperty(tokens, 'at', {
+      configurable: true,
+      value: (index: number) => {
+        const token = at.call(tokens, index)
+        const pending = merge
+        merge = false
+        if (
+          !pending ||
+          index !== -1 ||
+          !token ||
+          !nativeParagraphs.has(token) ||
+          (token.type !== 'paragraph' && token.type !== 'text')
+        )
+          return token
+        const offset = body.length - remaining
+        const newline =
+          offset > 0
+            ? body.charCodeAt(offset - 1) === 10
+            : offset === 0 &&
+                paragraphTail?.token === token &&
+                paragraphTail.length === token.raw.length
+              ? paragraphTail.newline
+              : undefined
+        if (newline === undefined) return token
+        return rawMergeView(token, newline)
+      },
+    })
+    try {
+      this.lexer.blockTokens(body, tokens, true)
+      return definitionEnd
+    } finally {
+      Object.assign(this, readers)
+      if (descriptor) Object.defineProperty(tokens, 'at', descriptor)
+      else Reflect.deleteProperty(tokens, 'at')
+    }
+  }
   try {
     while (lineAt() !== undefined) {
       const chunkRow = rows()
@@ -731,77 +832,17 @@ function readQuote(
         text = body
         textRows = rows()
       } else textRows = -1
-      const readers = {
-        code: this.code,
-        def: this.def,
-        paragraph: this.paragraph,
-      }
-      const parent = setextFrames.get(this)
-      let remaining = body.length
-      let definitionEnd = -1
-      let merge = false
-      const arm = <T>(token: T) => {
-        if (setextFrames.get(this)?.parent === parent && !this.options.pedantic)
-          merge = !!token
-        return token
-      }
-      this.code = function (input) {
-        if (setextFrames.get(this)?.parent === parent) remaining = input.length
-        return arm(readers.code.call(this, input))
-      }
-      this.def = function (input) {
-        const token = readers.def.call(this, input)
-        if (token && setextFrames.get(this)?.parent === parent)
-          definitionEnd = body.length - input.length + token.raw.length
-        return arm(token)
-      }
-      this.paragraph = function (input) {
-        const token = readers.paragraph.call(this, input)
-        if (token) nativeParagraphs.add(token)
-        return arm(token)
-      }
-      const at = tokens.at
-      const descriptor = Object.getOwnPropertyDescriptor(tokens, 'at')
-      Object.defineProperty(tokens, 'at', {
-        configurable: true,
-        value: (index: number) => {
-          const token = at.call(tokens, index)
-          const pending = merge
-          merge = false
-          if (
-            !pending ||
-            index !== -1 ||
-            !token ||
-            !nativeParagraphs.has(token) ||
-            (token.type !== 'paragraph' && token.type !== 'text')
-          )
-            return token
-          const offset = body.length - remaining
-          const newline =
-            offset > 0
-              ? body.charCodeAt(offset - 1) === 10
-              : offset === 0 &&
-                  paragraphTail?.token === token &&
-                  paragraphTail.length === token.raw.length
-                ? paragraphTail.newline
-                : undefined
-          if (newline === undefined) return token
-          return rawMergeView(token, newline)
-        },
-      })
       const before = { length: tokens.length, last: tokens.at(-1) }
       const top = this.lexer.state.top
       const previousLines = blockLinesOf.get(this)
       blockLinesOf.set(this, sourceLines(body, physical, chunkRow))
       this.lexer.state.top = true
+      let definitionEnd: number
       try {
-        this.lexer.blockTokens(body, tokens, true)
+        definitionEnd = readChunk(body)
       } finally {
         if (previousLines) blockLinesOf.set(this, previousLines)
         else blockLinesOf.delete(this)
-        Object.assign(this, readers)
-        if (descriptor) Object.defineProperty(tokens, 'at', descriptor)
-        else Reflect.deleteProperty(tokens, 'at')
         this.lexer.state.top = top
       }
       const last = tokens.at(-1)
@@ -898,7 +939,7 @@ function readQuote(
         break
       }
       if (last?.type === 'list') {
-        const starts = extensionLines(this).filter((start) => start.lazyItem)
+        const starts = extensionLines(this, true)
         const input = quoteListInput(this, last.raw, (index) => {
           const line = lineAt(index)
           if (
@@ -1654,6 +1695,7 @@ export class BlockTokenizer extends Tokenizer {
   override list(source: string, read = Tokenizer.prototype.list) {
     const lazy = lazyContinuation(this.lexer, source)
     if (lazy) return lazy as unknown as Tokens.List
+    if (!this.rules.block.list.test(source)) return read.call(this, source)
     return withQuoteScan(this, () =>
       withLeafBlocks(this, () =>
         BlockTokenizer.prototype.readList.call(this, source, read),
@@ -1666,7 +1708,6 @@ export class BlockTokenizer extends Tokenizer {
     read: typeof Tokenizer.prototype.list,
     physical?: BlockLines,
   ): ReturnType<Tokenizer['list']> {
-    if (!this.rules.block.list.test(source)) return read.call(this, source)
     const enclosing = blockLinesOf.get(this)
     const sourceView =
       physical ??
@@ -1786,7 +1827,7 @@ export class BlockTokenizer extends Tokenizer {
       // Native lists end before a lazy custom opener after an empty item,
       // heading or fence. Retain opted opening lines in that item's forward
       // extent, even when their body later decides they are literal text.
-      const starts = extensionLines(this).filter((start) => start.lazyItem)
+      const starts = extensionLines(this, true)
       const firstMarker = rules.block.list.exec(source)![1]!.trim()
       const markerKind = (marker: string) =>
         /[.)]$/.test(marker) ? marker.at(-1) : marker
@@ -1932,6 +1973,8 @@ export class BlockTokenizer extends Tokenizer {
   }
 
   override blockquote(source: string, read = readQuote) {
+    if (read === readQuote && !this.rules.other.blockquoteStart.test(source))
+      return
     return withQuoteScan(this, () =>
       withLeafBlocks(this, () => {
         const quote = read.call(this, source)

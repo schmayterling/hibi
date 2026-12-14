@@ -90,7 +90,7 @@ jobs:
           set -euo pipefail
           mkdir -p results
           sampler_files=()
-          for file in scripts/benchmark-startup.mjs scripts/benchmark-flows.mjs scripts/trace-stream.mjs tests/electron.mjs tests/electron-hooks.mjs tests/file-limit.mjs tests/keyboard.mjs tests/windows-native.mjs tests/windows-native.cs; do
+          for file in scripts/benchmark-startup.mjs scripts/benchmark-flows.mjs scripts/trace-stream.mjs tests/electron.mjs tests/electron-hooks.mjs tests/file-limit.mjs tests/fixtures/autosave-off.cjs tests/fixtures/preload-argv.cjs tests/keyboard.mjs tests/windows-native.mjs tests/windows-native.cs; do
             cp "candidate/$file" "baseline/$file"
             cmp "candidate/$file" "baseline/$file"
             sampler_files+=("candidate/$file")

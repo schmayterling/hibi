@@ -121,6 +121,17 @@ test("an app a before hook launches is still the file's after hook's to close", 
   assert.deepEqual(left, [])
 })
 
+test('an app that finishes launching after its before hook times out closes', {
+  timeout: 120000,
+}, async (t) => {
+  const { code, output, left } = await run(t, 'hook-timeout')
+  assert.equal(code, 1, output)
+  assert.match(output, /failed running before hook/)
+  assert.match(output, /late launch rejected with AbortError/)
+  assert.match(output, /the next suite reached its app/)
+  assert.deepEqual(left, [])
+})
+
 test('a slow quit names the profile files its processes still hold open', async (t) => {
   const profile = await mkdtemp(join(tmpdir(), 'hibi-snapshot-'))
   t.after(() => rm(profile, { recursive: true, force: true }))

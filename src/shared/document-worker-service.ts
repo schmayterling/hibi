@@ -816,11 +816,18 @@ export class DocumentWorkerService {
             const Model = request.frontmatter
               ? FrontmatterSourceModel!
               : MarkdownSourceModel
-            this.#model = new Model(
-              this.#store.snapshot(),
-              metadataParsers[request.dialect],
-              dialect,
-            )
+            // Owners use only block boundaries. References and semantic tokens
+            // have separate readers, so don't parse inline text a second time.
+            const blocks = metadataParsers[request.dialect].configure({
+              parseInline: [
+                {
+                  name: 'OwnerText',
+                  before: 'Escape',
+                  parse: (context) => context.end,
+                },
+              ],
+            })
+            this.#model = new Model(this.#store.snapshot(), blocks, dialect)
           }
           const requestedSyntax = request.semantic ?? request.reference
           if (requestedSyntax) {

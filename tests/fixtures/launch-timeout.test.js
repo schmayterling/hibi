@@ -27,6 +27,38 @@ if (scenario === 'hook') {
     await app.close()
   })
   test('skipped by the name pattern', () => {})
+} else if (scenario === 'hook-timeout') {
+  const finished = Promise.withResolvers()
+  describe('timed-out setup', () => {
+    let app
+    before(
+      async () => {
+        try {
+          app = await launch()
+        } catch (error) {
+          console.log('late launch rejected with', error.name)
+          throw error
+        } finally {
+          finished.resolve()
+        }
+      },
+      { timeout: 1 },
+    )
+    after(() => app?.close())
+    test('needs the shared app', () => {})
+  })
+  describe('next suite', () => {
+    let app
+    before(async () => {
+      await finished.promise
+      app = await launch()
+    })
+    after(() => app?.close())
+    test('uses its own app', async () => {
+      await app.evaluate(() => {})
+      console.log('the next suite reached its app')
+    })
+  })
 } else if (scenario === 'subtest') {
   // A subtest ending says nothing about a launch its parent still waits on.
   const ready = async (app) => {

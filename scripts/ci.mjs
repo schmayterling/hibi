@@ -459,42 +459,33 @@ export async function runCI({ dev = false } = {}) {
   const pause = (ms) => new Promise((done) => setTimeout(done, ms))
   // PowerShell alone can take seconds to start.
   const lookLimit = process.platform === 'win32' ? 20 : 5
-  const within = (promise, what, seconds = lookLimit) => {
+  const within = (promise, what, seconds = lookLimit, child) => {
     let timer
     return Promise.race([
       promise,
       new Promise((_, fail) => {
-        timer = setTimeout(
-          () => fail(new Error(`${what} took over ${seconds} s`)),
-          seconds * 1000,
-        )
+        timer = setTimeout(() => {
+          fail(new Error(`${what} took over ${seconds} s`))
+          child?.kill('SIGKILL')
+        }, seconds * 1000)
       }),
     ]).finally(() => clearTimeout(timer))
   }
-  const capture = (command, args, seconds = lookLimit) =>
-    within(
-      new Promise((settle, fail) => {
-        const child = spawn(command, args, {
-          stdio: ['ignore', 'pipe', 'ignore'],
-        })
-        let output = ''
-        child.stdout.on('data', (chunk) => {
-          output += chunk
-        })
-        const timer = setTimeout(() => child.kill('SIGKILL'), seconds * 1000)
-        child.once('error', (error) => {
-          clearTimeout(timer)
-          fail(error)
-        })
-        child.once('close', (status, signal) => {
-          clearTimeout(timer)
-          if (status === 0) settle(output)
-          else fail(new Error(`${command} exited ${status ?? signal}`))
-        })
-      }),
-      command,
-      seconds,
-    )
+  const capture = async (command, args, seconds = lookLimit) => {
+    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'ignore'] })
+    const output = new Promise((settle, fail) => {
+      let text = ''
+      child.stdout.on('data', (chunk) => {
+        text += chunk
+      })
+      child.once('error', fail)
+      child.once('close', (status, signal) => {
+        if (status === 0) settle(text)
+        else fail(new Error(`${command} exited ${status ?? signal}`))
+      })
+    })
+    return within(output, command, seconds, child)
+  }
   // Windows can't show another process's environment. There a file owns the
   // processes its runner started and theirs, learned by parent id from a look
   // every 2 s while files run, so a child whose parent has since exited stays
@@ -718,7 +709,7 @@ export async function runCI({ dev = false } = {}) {
   // look finds it. Resolves to what was left after a clean exit, what outlived
   // the kill, and any reason it couldn't tell.
   const cleanUp = async (tag, runner, exited) => {
-    let left = []
+    const left = new Map()
     let found = []
     try {
       // A process on its way out after a clean exit isn't left behind.
@@ -727,15 +718,16 @@ export async function runCI({ dev = false } = {}) {
         if (!found.length || !exited) break
         await pause(100)
       }
-      if (exited) left = found
       for (let quiet = 0, round = 0; quiet < 2 && round < 50; round++) {
         if (round) found = await owned(tag, runner)
+        // A later snapshot can be the first to identify a child as ours.
+        if (exited) for (const row of found) left.set(row.pid, row)
         quiet = found.length ? 0 : quiet + 1
         if (!exited && process.platform === 'darwin') await stopMacTree(found)
         else for (const { pid } of found) signal(pid, 'SIGKILL')
         if (found.length) await pause(50)
       }
-      return { left, outlived: found }
+      return { left: [...left.values()], outlived: found }
     } catch (error) {
       // Nothing to go by: the runner and what's below it go the blunt way.
       // taskkill /T walks the tree from a live root, so it goes first.
@@ -745,7 +737,7 @@ export async function runCI({ dev = false } = {}) {
         )
       signal(-runner, 'SIGKILL')
       signal(runner, 'SIGKILL')
-      return { left, outlived: [], error: error.message }
+      return { left: [...left.values()], outlived: [], error: error.message }
     }
   }
   const running = new Set()

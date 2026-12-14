@@ -1719,6 +1719,9 @@ const rows = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,etime=,comm='], { encod
 fs.appendFileSync(process.env.ROOT + '/listed', JSON.stringify({ start, pids: rows.map(([pid]) => pid) }) + '\\n')
 const listed = fs.readFileSync(process.env.ROOT + '/listed', 'utf8').trim().split('\\n').map((line) => JSON.parse(line))
 for (const [pid, parent, elapsed, ...name] of rows) {
+  // The first snapshot after this runner exits misses one of its children.
+  const runner = rewrite.omitOnceAfterExit?.[pid]
+  if (runner && listed.filter((look) => !look.pids.includes(runner)).length === 1) continue
   let created = rewrite.created?.[pid] ?? Date.now() - seconds(elapsed) * 1000
   let named = rewrite.parent?.[pid] ?? parent
   // Said to be its parent's child, started a while after the last look that
@@ -1938,6 +1941,30 @@ test('on Windows, a leak is learned while its file runs, with no other file to l
     /^ci: 1 failing tests\n {2}node {2}tests\/leak\.test\.mjs {2}did not stop what it started: left node \d+ running$/,
   )
   await stopped(run.note('leak'), 'leak')
+})
+
+test('on Windows, cleanup names a child missing from its first snapshot', {
+  skip: off,
+}, async (t) => {
+  const run = await onWindows(t, {
+    'tests/late.test.mjs': noting(`
+const { readFileSync, writeFileSync } = await import('node:fs')
+const left = hold()
+left.unref()
+note('leak', left.pid)
+writeFileSync(process.env.ROOT + '/rewrite.json', JSON.stringify({
+  omitOnceAfterExit: { [left.pid]: String(process.ppid) },
+}))
+const listed = process.env.ROOT + '/listed'
+while (!existsSync(listed) || !readFileSync(listed, 'utf8').includes(JSON.stringify(String(left.pid))))
+  await new Promise((done) => setTimeout(done, 50))
+`),
+  })
+  await stopped(run.note('leak'), 'leak')
+  assert.equal(
+    run.reds,
+    `ci: 1 failing tests\n  node  tests/late.test.mjs  did not stop what it started: left node ${run.note('leak')} running`,
+  )
 })
 
 test("on Windows, a process that took a used id is not the file's, nor its child", {

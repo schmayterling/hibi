@@ -238,11 +238,12 @@ test('obsidian vault fidelity through real desktop operations', async (t) => {
       await openNote('table.md')
       const cell = page.locator('.hibi-lp-table th').first()
       await cell.scrollIntoViewIfNeeded()
+      const { width, height } = await cell.boundingBox()
+      await cell.hover({ position: { x: width - 2, y: height / 2 } })
+      await page.locator('.hibi-lp-table[data-table-resize="column"]').waitFor()
       const box = await cell.boundingBox()
       const x = box.x + box.width - 2
       const y = box.y + box.height / 2
-      await page.mouse.move(x, y)
-      await page.locator('.hibi-lp-table[data-table-resize="column"]').waitFor()
       await page.mouse.down()
       for (let step = 1; step <= 4; step++)
         await page.mouse.move(x + step * 10, y)

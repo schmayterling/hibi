@@ -89,7 +89,7 @@ async function closeOrphanedLaunches() {
         }),
       ])
       clearTimeout(timer)
-      if (!settled && launch.child) stopElectronTree(launch.child)
+      if (!settled && launch.child) launch.host.stopElectronTree(launch.child)
     }),
   )
 }
@@ -475,15 +475,37 @@ export const electronGpuArgs =
   showTestWindows && process.platform === 'linux'
     ? ['--use-gl=angle', '--use-angle=swiftshader']
     : []
+const electronHost = {
+  launch: (options) => _electron.launch(options),
+  showTestWindows,
+  snapshotElectronProcesses,
+  stopElectronTree,
+}
+
 export const electron = {
   /**
    * Autosave starts off, so an edited note stays unsaved however slow the run.
    * A test about autosave, or about what it saves, launches with `autosave: true`.
    */
-  launch(options) {
-    const launch = { owner: running.at(-1) }
-    const launching = electron.launchApp(options, launch)
-    if (hookLaunch.getStore()) return launching
+  launch({ host = electronHost, ...options }) {
+    const hook = hookLaunch.getStore()
+    if (hook?.aborted) return Promise.reject(hook.reason)
+    const launch = { owner: running.at(-1), host }
+    const launching = electron.launchApp(options, launch).catch((error) => {
+      // A failure after spawn leaves the caller without an app to close.
+      if (launch.child) {
+        host.stopElectronTree(launch.child)
+        drainElectronStdio(launch.child)
+      }
+      throw error
+    })
+    if (hook)
+      return launching.then(async (application) => {
+        // A timed-out setup can finish launching after teardown found no app.
+        if (!hook.aborted) return application
+        await application.close()
+        throw hook.reason
+      })
     orphanable.add(launch)
     launch.closed = launching
       .then(
@@ -500,7 +522,8 @@ export const electron = {
     { diagnostics = true, autosave = false, positionalArgs = [], ...options },
     launch,
   ) {
-    const application = await _electron.launch({
+    const { host } = launch
+    const application = await host.launch({
       ...options,
       env: {
         HIBI_TEST_ADDON_REVOCATIONS_URL: new URL(
@@ -575,7 +598,7 @@ export const electron = {
     let quit = false
     let onQuit
     forwardElectronDiagnostics(launched.stderr).on('line', (line) => {
-      if (line !== 'electron-main-quit') return
+      if (quit || line !== 'electron-main-quit') return
       quit = true
       onQuit?.()
     })
@@ -621,7 +644,7 @@ export const electron = {
       // A failed startup wait closes the app; let its report finish first.
       await slowStart
       const child = launched
-      let timer, diagnosticTimer
+      let timer, diagnosticTimer, stopTimer
       try {
         diagnosticTimer = setTimeout(() => {
           try {
@@ -658,7 +681,7 @@ export const electron = {
             )
           } catch {}
           // Start while the processes still exist; the 20s kill never waits for it.
-          void snapshotElectronProcesses(child.pid).catch(() => {})
+          void host.snapshotElectronProcesses(child.pid).catch(() => {})
         }, 3000)
         diagnosticTimer.unref()
         const pendingClose = close()
@@ -681,39 +704,49 @@ export const electron = {
             // waits up to 10 s for the network service alone.
             onQuit = () => {
               clearTimeout(timer)
-              timer = setTimeout(async () => {
+              // A clean exit can still leave Playwright's close pending.
+              timer = setTimeout(() => {
+                reject(
+                  new Error(
+                    'Electron post-quit cleanup did not finish within 20 seconds',
+                  ),
+                )
+              }, 20000)
+              stopTimer = setTimeout(async () => {
+                if (child.exitCode !== null || child.signalCode !== null) return
                 console.error(
                   'electron-shutdown-after-quit: still running 15 s after quit; stopping it',
                 )
-                stopped = true
                 // Say what is still running, and in which store, before it goes.
-                await snapshotElectronProcesses(
-                  child.pid,
-                  child.spawnargs
-                    ?.find((arg) => arg.startsWith('--user-data-dir='))
-                    ?.slice('--user-data-dir='.length)
-                    .replace(/^\/private(?=\/)/, ''),
-                ).catch(() => {})
-                if (child.exitCode !== null || child.signalCode !== null) return
-                timer = setTimeout(() => {
-                  reject(
-                    new Error(
-                      'Electron post-quit cleanup did not finish within 20 seconds',
-                    ),
+                await host
+                  .snapshotElectronProcesses(
+                    child.pid,
+                    child.spawnargs
+                      ?.find((arg) => arg.startsWith('--user-data-dir='))
+                      ?.slice('--user-data-dir='.length)
+                      .replace(/^\/private(?=\/)/, ''),
                   )
-                }, 5000)
-                stopElectronTree(child)
+                  .catch(() => {})
+                if (
+                  !onQuit ||
+                  child.exitCode !== null ||
+                  child.signalCode !== null
+                )
+                  return
+                stopped = true
+                host.stopElectronTree(child)
               }, 15000)
             }
             if (quit) onQuit()
           }),
         ])
       } catch (error) {
-        stopElectronTree(child)
+        host.stopElectronTree(child)
         drainElectronStdio(child)
         throw error
       } finally {
         onQuit = undefined
+        clearTimeout(stopTimer)
         clearTimeout(timer)
         clearTimeout(diagnosticTimer)
       }
@@ -748,7 +781,7 @@ export const electron = {
       )
     }
     // Names the quit phase a slow shutdown stopped in.
-    if (diagnostics || showTestWindows) {
+    if (diagnostics || host.showTestWindows) {
       // The inspector may already be closed; keep only validated stdout events.
       let detachQuitTrace
       try {
@@ -1011,7 +1044,7 @@ export const electron = {
         } catch {}
       })
     }
-    if (showTestWindows) {
+    if (host.showTestWindows) {
       await application.evaluate(showElectronTestWindows)
       const reportSlowStart = async () => {
         try {

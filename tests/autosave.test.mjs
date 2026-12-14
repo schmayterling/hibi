@@ -871,6 +871,8 @@ test('a resting note gets its turn while another note is typed in', {
     async () => (await window.hibi.getDocument()).markdown === 'slow two',
   )
   await page.getByRole('tab', { name: 'quick.md' }).click()
+  // The new editor needs a frame to finish measuring its font.
+  await page.getByRole('tab', { name: 'quick.md', selected: true }).waitFor()
   await page.clock.runFor(100)
   await waitForDocumentEditor(app, page)
   for (let turn = 1; turn <= 6; turn++) {
@@ -961,6 +963,7 @@ test('a rested note due while the note before it saves goes next, though that no
     await typed('slow two')
     await page.getByRole('tab', { name: 'note.md' }).click()
     // The editor that shows the note waits on the page clock too.
+    await page.getByRole('tab', { name: 'note.md', selected: true }).waitFor()
     await runBetweenAttempts(7999)
     await waitForDocumentEditor(app, page)
     assert.equal(

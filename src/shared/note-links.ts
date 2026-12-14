@@ -57,6 +57,22 @@ export function wikiTargetName(target: string): string | null {
   return file
 }
 
+const fold = (value: string) => value.normalize('NFC').toLowerCase()
+const basename = (path: string) => path.slice(path.lastIndexOf('/') + 1)
+
+const uniqueMatch = (matches: string[]) =>
+  matches.length === 1 ? (matches[0] ?? null) : null
+
+export function indexNoteBasename(
+  basenames: Map<string, string[]>,
+  path: string,
+) {
+  const key = fold(basename(path))
+  const matches = basenames.get(key)
+  if (matches) matches.push(path)
+  else basenames.set(key, [path])
+}
+
 export function resolveWikiTarget(
   from: string,
   file: string,
@@ -64,18 +80,22 @@ export function resolveWikiTarget(
   basenames?: ReadonlyMap<string, readonly string[]>,
 ) {
   if (!file) return from
-  const fold = (value: string) => value.normalize('NFC').toLowerCase()
+  const matchingPaths = (candidates: string[]) => {
+    const keys = candidates.map((candidate) => fold(basename(candidate)))
+    if (basenames) return keys.flatMap((key) => basenames.get(key) ?? [])
+    return [...paths].filter((path) => keys.includes(fold(basename(path))))
+  }
   if (/^(?:\.{1,2}\/|\/)/.test(file)) {
     const path = localTargetPath(from, file)
     if (path === null) return null
     const exact = resolveLocalTarget(path, paths)
     if (exact) return exact
-    const matches = [...paths].filter(
-      (candidate) =>
-        fold(candidate) === fold(path) ||
-        fold(candidate) === fold(path + '.md'),
+    const candidates = [path, `${path}.md`]
+    const locations = candidates.map(fold)
+    const matches = matchingPaths(candidates).filter((candidate) =>
+      locations.includes(fold(candidate)),
     )
-    return matches.length === 1 ? (matches[0] ?? null) : null
+    return uniqueMatch(matches)
   }
   if (file.split('/').includes('..')) return null
   const name = file
@@ -86,34 +106,30 @@ export function resolveWikiTarget(
     const beside = parent ? `${parent}/${candidate}` : candidate
     if (paths.has(beside)) return beside
   }
+  const possible = matchingPaths(candidates)
   for (const candidate of candidates) {
     for (const location of [
       candidate,
       parent ? `${parent}/${candidate}` : candidate,
     ]) {
-      const matches = [...paths].filter((path) => fold(path) === fold(location))
-      if (matches.length) return matches.length === 1 ? matches[0]! : null
+      const key = fold(location)
+      const matches = possible.filter((path) => fold(path) === key)
+      if (matches.length) return uniqueMatch(matches)
     }
   }
   if (name.includes('/')) {
-    const matches = [...paths].filter((path) =>
+    const matches = possible.filter((path) =>
       candidates.some((candidate) =>
         fold(path).endsWith(`/${fold(candidate)}`),
       ),
     )
-    return matches.length === 1 ? matches[0]! : null
+    return uniqueMatch(matches)
   }
-  const exact =
-    basenames &&
-    candidates.flatMap((candidate) => basenames.get(candidate) ?? [])
-  const matches = exact?.length
-    ? exact
-    : [...paths].filter((path) =>
-        candidates.some(
-          (candidate) => fold(path.split('/').at(-1) ?? '') === fold(candidate),
-        ),
-      )
-  return matches.length === 1 ? (matches[0] ?? null) : null
+  if (basenames) {
+    const exact = possible.filter((path) => candidates.includes(basename(path)))
+    if (exact.length) return uniqueMatch(exact)
+  }
+  return uniqueMatch(possible)
 }
 
 export function wikiTarget(
@@ -128,12 +144,7 @@ export function wikiTarget(
 
 export function noteBasenames(paths: ReadonlySet<string>) {
   const basenames = new Map<string, string[]>()
-  for (const path of paths) {
-    const name = path.split('/').at(-1) ?? path
-    const matches = basenames.get(name)
-    if (matches) matches.push(path)
-    else basenames.set(name, [path])
-  }
+  for (const path of paths) indexNoteBasename(basenames, path)
   return basenames
 }
 

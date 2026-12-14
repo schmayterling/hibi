@@ -420,16 +420,22 @@ export class RenderedTextIndex {
   *#project(resolveFootnotes: boolean) {
     this.#mask.resetLeaves()
     const width = this.#windowSize
-    for (let from = 0; from < this.#syntaxInput.length; from += width) {
-      const window = yield* this.#window(from, false)
-      yield* this.#projectFrames(
-        window.frames,
-        {
-          from,
-          to: Math.min(from + width, this.#syntaxInput.length),
-        },
-        resolveFootnotes,
-      )
+    const end = this.#syntaxInput.length
+    let from = 0
+    while (from < end) {
+      const { frames, to: coveredTo } = yield* this.#window(from, false)
+      // A later line can close emphasis beyond the parser's lookahead.
+      // Only reuse the first parse when it covers one complete physical line.
+      const singleLine =
+        from === 0 &&
+        width < end &&
+        coveredTo === end &&
+        this.#reader.lineAt(0).to === end
+      do {
+        const to = Math.min(from + width, end)
+        yield* this.#projectFrames(frames, { from, to }, resolveFootnotes)
+        from = to
+      } while (from < end && singleLine)
     }
     if (this.#plainTail) {
       yield* this.#mask.effect(

@@ -1,5 +1,6 @@
 import { renderedDeletionRanges } from './rendered-replace.ts'
 import type { RenderedContainer, RenderedTextIndex } from './rendered-text.ts'
+import { foldSearchText } from './search-fold.ts'
 import {
   LiteralSearchMatcher,
   type LiteralSearchOptions,
@@ -43,6 +44,7 @@ export function* searchRenderedLiteral(
   if (!matcher.needle) return { scanned: 0, total: 0 }
   if (!projection.validStart(options.from ?? 0))
     throw new Error('Find starts outside a complete source character.')
+  const batchSize = 1024
   let total = 0,
     scanned = options.from ?? 0,
     work = 0
@@ -64,10 +66,18 @@ export function* searchRenderedLiteral(
     let at = run.from
     for (let from = run.from; from < run.to; ) {
       let text =
-        run.text ?? projection.text(from, Math.min(from + 4096, run.to))
+        run.text ??
+        projection.text(from, Math.min(from + batchSize - work, run.to))
       const to = from + text.length
       if (!atomic && to < run.to && /[\uD800-\uDBFF]$/.test(text))
         text += projection.text(to, to + 1)
+      // Fold a whole page only when normalization preserves scalar order
+      // and folding preserves offsets. Otherwise map each scalar separately.
+      let folded: string | undefined
+      if (!atomic && text.normalize('NFKD') === text) {
+        const value = options.caseSensitive ? text : foldSearchText(text)
+        if (value.length === text.length) folded = value
+      }
       let decodedAt = 0
       for (const character of text) {
         const sourceTo = atomic ? run.to : at + character.length
@@ -83,6 +93,7 @@ export function* searchRenderedLiteral(
                   decodedAt + character.length === text.length,
               }
             : { first: true, last: true },
+          folded?.slice(decodedAt, decodedAt + character.length),
         )
         if (match) {
           if (options.details === false) matches.push(match)
@@ -106,7 +117,7 @@ export function* searchRenderedLiteral(
           total++
           if (atomic) {
             scanned = Math.max(scanned, run.to)
-            if (++work >= 1024 || matches.length >= 128) {
+            if (++work >= batchSize || matches.length >= 128) {
               work = 0
               yield {
                 matches: Object.freeze(matches),
@@ -122,7 +133,7 @@ export function* searchRenderedLiteral(
         at = sourceTo
         decodedAt += character.length
         scanned = Math.max(scanned, sourceTo)
-        if (++work >= 1024 || matches.length >= 128) {
+        if (++work >= batchSize || matches.length >= 128) {
           work = 0
           yield {
             matches: Object.freeze(matches),

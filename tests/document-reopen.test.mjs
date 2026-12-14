@@ -585,7 +585,15 @@ test('opening the planned file of an unsaved draft discards or saves the draft',
   // Another app creates a file at the draft's planned name. Choosing it in
   // the explorer asks like Open…, and Cancel keeps the draft.
   const first = await draft('first')
+  const header = await page.evaluate(() => window.hibi.getWorkspaceHeader())
   await writeFile(first.file, 'outside first\n')
+  // The draft row already exists. The disk scan can disable and move it mid-click.
+  await waitForAsync(
+    page,
+    async (revision) =>
+      (await window.hibi.getWorkspaceHeader()).treeRevision > revision,
+    header.treeRevision,
+  )
   await select(note)
   await answer(2, first.file)
   const done = await replied(app, 'workspace:open-file')

@@ -89,16 +89,18 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p results
-          for file in scripts/benchmark-startup.mjs scripts/benchmark-flows.mjs tests/electron.mjs tests/electron-hooks.mjs tests/keyboard.mjs; do
+          sampler_files=()
+          for file in scripts/benchmark-startup.mjs scripts/benchmark-flows.mjs scripts/trace-stream.mjs tests/electron.mjs tests/electron-hooks.mjs tests/file-limit.mjs tests/fixtures/autosave-off.cjs tests/fixtures/preload-argv.cjs tests/keyboard.mjs tests/windows-native.mjs tests/windows-native.cs; do
             cp "candidate/$file" "baseline/$file"
             cmp "candidate/$file" "baseline/$file"
+            sampler_files+=("candidate/$file")
           done
           {
             printf 'baseline_ref=%s\n' "$BASELINE_REF"
             printf 'baseline=%s\ncandidate=%s\n' "$(git -C baseline rev-parse HEAD)" "$(git -C candidate rev-parse HEAD)"
             printf 'node=%s\nmacos=%s\nrunner=%s\n' "$(node --version)" "$(sw_vers -productVersion)" "${RUNNER_IMAGE:-unknown}"
             printf 'sampler_sha256:\n'
-            shasum -a 256 candidate/scripts/benchmark-startup.mjs candidate/scripts/benchmark-flows.mjs candidate/tests/electron.mjs candidate/tests/electron-hooks.mjs candidate/tests/keyboard.mjs
+            shasum -a 256 "${sampler_files[@]}"
             printf 'order=baseline,candidate,candidate,baseline per workload\n'
             printf 'startup_runs=11 per batch\n'
           } > results/manifest.txt

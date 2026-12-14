@@ -302,90 +302,63 @@ export function shardTests(selected, all, index, total) {
 }
 
 export function windowsProcesses(lineages, rows, now, tag) {
-  // One process, or a process that took a used one's id: start times tell.
-  const same = (row, known) => known && row.created === known.created
-  const knownAt = (known, pid, created) => {
-    const entry = known.get(pid)
-    return entry && created < entry.created ? entry.previous : entry
-  }
-  // A child can outlive its parent. Keep the one-second allowance from
-  // the last sighting, cut short by a known exit or reuse of the id.
-  const parentAtBirth = (file, child) => {
-    const parent = knownAt(file.known, child.parent, child.created)
-    if (
-      !parent ||
-      child.created < parent.created ||
-      child.created > parent.seen + 1000 ||
-      child.created >= (parent.replaced ?? Infinity) ||
-      (parent.parent === process.pid &&
-        child.created > (file.exited ?? Infinity))
-    )
-      return null
-    return parent
-  }
-  // `now` is when the look started: the rows are at least that fresh.
-  for (const file of lineages.values()) {
-    const { runner, since, known, exited = Infinity } = file
-    // Only the runner is our direct child for this file. A later scan can
-    // reuse its id, or a worker's, even in the same millisecond.
-    const isRunner = (row) =>
-      row.pid === runner &&
-      row.parent === process.pid &&
-      (now >= since || row.created >= since) &&
-      now < exited &&
-      row.created <= exited
-    // A child may first appear after its parent's id was reused. Keep the
-    // old parent for children born before reuse, but never target it again.
-    for (const row of rows) {
-      const entry = knownAt(known, row.pid, row.created)
-      if (!entry || row.created < entry.created) continue
-      const direct = row.parent === process.pid || entry.parent === process.pid
-      if (same(row, entry) && (!direct || isRunner(row)))
-        entry.seen = Math.max(entry.seen, now)
-      else {
-        entry.replaced = Math.min(entry.replaced ?? Infinity, row.created)
-        entry.latest = Math.max(entry.latest ?? entry.created, row.created)
+  // A delayed scan can identify the parent of a child we already saw.
+  // Keep each use of a pid in birth order for the lifetime of this file.
+  for (const { known, since } of lineages.values()) {
+    for (const { pid, parent, created } of rows) {
+      if (created < since - 2000) continue
+      let history = known.get(pid)
+      if (!history) {
+        history = []
+        known.set(pid, history)
       }
-    }
-    for (let grew = true; grew; ) {
-      grew = false
-      for (const row of rows) {
-        if (row.created < since - 2000) continue
-        const entry = known.get(row.pid)
-        if (
-          entry &&
-          (row.created <= entry.created || row.created !== entry.latest)
-        )
-          continue
-        if (isRunner(row) || parentAtBirth(file, row)) {
-          // Keep one prior owner so row order cannot hide its children.
-          if (entry) entry.previous = undefined
-          known.set(row.pid, { ...row, seen: now, previous: entry })
-          grew = true
+      const entry = history.findLast((item) => item.created === created)
+      if (entry) {
+        entry.seen = Math.max(entry.seen, now)
+        if (now < entry.first) {
+          entry.parent = parent
+          entry.first = now
         }
+      } else {
+        history.push({ pid, parent, created, first: now, seen: now })
+        if (history.length > 1) history.sort((a, b) => a.created - b.created)
       }
     }
   }
   if (tag === undefined) return
   const file = lineages.get(tag)
   if (!file) return []
-  // A pre-exit snapshot can still teach us the children after the runner dies.
+  const { known, runner, since, exited = Infinity } = file
   return rows
     .filter((row) => {
-      let entry = file.known.get(row.pid)
-      if (!same(row, entry) || entry.replaced !== undefined) return false
-      if (row.parent === process.pid && file.exited !== undefined) return false
-      // A late scan may identify a different parent with the same id.
-      // Resolve each edge at the child's birth, including the edges we
-      // learned before that parent was known.
+      let entry = known.get(row.pid)?.at(-1)
+      // Only the newest process with this id can still be running. A scan
+      // itself is our direct child and can reuse a dead runner's id.
+      if (!entry || entry.created !== row.created) return false
+      if (
+        row.parent === process.pid &&
+        (row.pid !== runner || file.exited !== undefined)
+      )
+        return false
       const seen = new Set()
       while (entry.parent !== process.pid) {
         if (seen.has(entry)) return false
         seen.add(entry)
-        entry = parentAtBirth(file, entry)
-        if (!entry) return false
+        const born = entry.created
+        entry = known
+          .get(entry.parent)
+          ?.findLast((item) => item.created <= born)
+        // A child can outlive its parent. Allow a second from the last
+        // scan that saw the parent, cut short by the runner's known exit.
+        if (!entry || born > entry.seen + 1000) return false
+        if (entry.parent === process.pid && born > exited) return false
       }
-      return entry.pid === file.runner
+      return (
+        entry.pid === runner &&
+        (entry.seen >= since || entry.created >= since) &&
+        entry.first < exited &&
+        entry.created <= exited
+      )
     })
     .map(({ pid, name }) => ({ pid, name }))
 }

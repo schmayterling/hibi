@@ -1779,6 +1779,41 @@ test('on Windows, a late scan can identify a second worker as the parent', () =>
   ])
 })
 
+test('on Windows, children survive repeated uses of a worker id in either scan order', () => {
+  for (const reversed of [false, true]) {
+    const { lineages, file, worker, child } = windowsWorker()
+    const first = { ...child, created: 300 }
+    const nested = {
+      ...first,
+      pid: child.pid + 1,
+      parent: first.pid,
+      created: 400,
+    }
+    const second = { ...child, pid: child.pid + 2, created: 750 }
+    const scans = [600, 900]
+    windowsProcesses(lineages, [first, nested], 510)
+    if (reversed) scans.reverse()
+    for (const created of scans)
+      windowsProcesses(lineages, [{ ...worker, created }], created + 100)
+    file.exited = 1050
+    const rows = [first, nested, second]
+    assert.deepEqual(
+      windowsProcesses(lineages, rows, 1100, 'file'),
+      rows.map(({ pid, name }) => ({ pid, name })),
+    )
+  }
+})
+
+test('on Windows, a delayed first sighting cannot target an id already taken by another process', () => {
+  const { lineages, file, worker, child, replacement } = windowsWorker()
+  const other = { ...replacement, pid: child.pid }
+  file.exited = 800
+  windowsProcesses(lineages, [other], 1000)
+  assert.deepEqual(windowsProcesses(lineages, [worker, child], 700, 'file'), [
+    { pid: worker.pid, name: worker.name },
+  ])
+})
+
 for (const later of ['scanner', 'worker']) {
   test(`on Windows, a delayed replacement excludes its descendants after a ${later} reuses the id`, () => {
     const { lineages, file, worker, child, replacement } = windowsWorker()

@@ -902,6 +902,8 @@ test('large formatted split follows distant carets without whole-text geometry r
     process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End',
   )
   await mirrored(page, 'source')
+  // Check that the source caret stays visible through the next paint.
+  await frames(page, 2)
   const atEnd = await page
     .locator('.source-pane .cm-content')
     .evaluate((content) => {

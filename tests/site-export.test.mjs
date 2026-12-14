@@ -39,6 +39,26 @@ const snapshot = {
   ],
 }
 
+test('site math keeps the SVG viewport and scaling for arrows and roots', () => {
+  const math = katex.renderToString(
+    String.raw`\sqrt{x}\xleftrightarrow{\text{content}}y`,
+    { displayMode: true },
+  )
+  const html = `<svg onload="alert(1)"><script>alert(2)</script></svg>${math}`
+  const site = prepareSite(
+    { name: 'Math', pages: [{ path: 'note.md', markdown: '', html }] },
+    exportOptions(),
+  )
+  const article = site.pages[0].html
+  assert.doesNotMatch(article, /onload|<script/i)
+  const geometry = (markup) =>
+    [...markup.matchAll(/\b(viewBox|preserveAspectRatio)="([^"]+)"/gi)].map(
+      ([, name, value]) => [name.toLowerCase(), value],
+    )
+  assert.ok(geometry(math).length > 0)
+  assert.deepEqual(geometry(article), geometry(math))
+})
+
 test('export options validate URLs, images and portable paths; protected files contain ciphertext only', async () => {
   assert.equal(exportOptions().singleFile, true)
   const logo = `data:image/png;base64,${'A'.repeat(4 * 1024 * 1024 + 4)}`

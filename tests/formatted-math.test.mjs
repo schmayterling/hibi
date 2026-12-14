@@ -894,3 +894,47 @@ test('2,000 formulas: only formulas near the viewport render and typing renders 
   assert.ok(scrolled.rendered < 200, JSON.stringify(scrolled))
   assert.ok(scrolled.renders < 200, JSON.stringify(scrolled))
 })
+
+test('wide inline and display equations scroll to both ends without widening the note', {
+  timeout: 90000,
+}, async () => {
+  const wide = 'abcdef'.repeat(24)
+  const source = `Start\n\n$${wide}$\n\n$$\n${wide}\n$$\n\nEnd\n`
+  await writeFile(join(folder, 'notes', 'overflow.md'), source)
+  await markers(false)
+  await open('overflow.md')
+  await page.waitForFunction(
+    (wide) =>
+      document.querySelectorAll(`.rich-pane [data-latex="${wide}"] .katex`)
+        .length === 2,
+    wide,
+  )
+  const layout = await page.evaluate(async () => {
+    await document.fonts.ready
+    const pane = document.querySelector('.rich-pane')
+    const equations = [...pane.querySelectorAll('.hibi-lp-math')].map(
+      (formula) => {
+        const base = formula.querySelector('.katex-base')
+        const box = formula.getBoundingClientRect()
+        const hit = document.elementFromPoint(
+          box.left + box.width / 2,
+          box.top + box.height / 2,
+        )
+        const start = base.getBoundingClientRect().left >= box.left - 1
+        const scroll = [...formula.querySelectorAll('*')].find(
+          (node) =>
+            node.scrollWidth > node.clientWidth &&
+            getComputedStyle(node).overflowX === 'auto',
+        )
+        if (!scroll) return null
+        scroll.scrollLeft = scroll.scrollWidth
+        const end = base.getBoundingClientRect().right <= box.right + 1
+        return { start, end, reachable: scroll.contains(hit) }
+      },
+    )
+    return { fits: pane.scrollWidth === pane.clientWidth, equations }
+  })
+  const visible = { start: true, end: true, reachable: true }
+  assert.deepEqual(layout, { fits: true, equations: [visible, visible] })
+  assert.equal(await documentText(), source)
+})

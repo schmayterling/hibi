@@ -19,4 +19,26 @@ export const mathStyles =
   // Accent marks and the overlays of laps (`\not`, `\neq`) paint after the glyph
   // under them, so their own opaque selection background would hide it
   // (`\bar x` selected read as `¯`).
-  '\n.hibi-lp-math{cursor:pointer;overflow-anchor:none}.hibi-lp-math[data-type="inline-math"]{display:inline-block}.hibi-lp-math[data-type="block-math"]{overflow-x:auto;padding:8px 0}.katex-display{overflow-x:auto;overflow-y:hidden;margin:.75em 0;padding:.25em 0}.katex{color:inherit}.katex :is(.accent-body,.katex-inner) ::selection{background:transparent}'
+  `
+.hibi-lp-math{cursor:pointer;overflow-anchor:none}
+.hibi-lp-math[data-type="inline-math"]{display:inline-block;max-inline-size:100%}
+.hibi-lp-math[data-type="block-math"]{overflow-x:auto;padding:8px 0}
+.katex-display{overflow-x:auto;overflow-y:hidden;margin:.75em 0;padding:.25em 0}
+.katex{color:inherit}
+.katex :is(.accent-body,.katex-inner) ::selection{background:transparent}
+/* A wide formula must not set the minimum width of CodeMirror's flex item. */
+.hibi-formatted .cm-lineWrapping:has(.hibi-lp-math){min-inline-size:0}
+@media screen {
+  /* Keep the text baseline and KaTeX's break points. Scroll only unbreakable runs. */
+  :not(.katex-display) > .katex > .katex-html {
+    display:inline-flex;
+    align-items:baseline;
+    flex-wrap:wrap;
+    max-inline-size:100%;
+    box-sizing:content-box;
+    overflow:auto hidden;
+    padding:.25em;
+    margin:-.25em;
+  }
+  .katex .katex-html > .katex-newline{flex-basis:100%}
+}`

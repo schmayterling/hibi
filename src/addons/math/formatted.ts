@@ -37,9 +37,8 @@ const editControl = {
  * A rendered formula over its source. The formula text shows until KaTeX
  * output arrives: on screen before the next paint, the rest when visible or
  * idle, as in the rich view. Clicking places the caret, which reveals the
- * source while Markdown markers show. With markers hidden, an edit control
- * covers the formula: a click, or Enter or Space once the arrow keys reach
- * it, opens the formula prompt, as clicking an equation does in the rich view.
+ * source while Markdown markers show. With markers hidden, clicking the
+ * formula or pressing Enter or Space on its edit control opens the prompt.
  */
 class FormulaWidget extends WidgetType {
   constructor(
@@ -89,7 +88,8 @@ class FormulaWidget extends WidgetType {
     const control = document.createElement('button')
     for (const [name, value] of Object.entries(editControl))
       control.setAttribute(name, value)
-    control.addEventListener('click', (event) => {
+    dom.addEventListener('click', (event) => {
+      if (view.state.facet(showMarkdownMarkers)) return
       event.preventDefault()
       void this.edit(view, dom)
     })
@@ -168,10 +168,10 @@ class FormulaWidget extends WidgetType {
     cancels.delete(dom)
   }
   override ignoreEvent(event: Event) {
-    // The edit control handles its own clicks and keys; elsewhere, a click places the caret.
+    // With markers hidden the widget handles clicks and the button handles keys.
     return (
       event.target instanceof Element &&
-      !!event.target.closest('.hibi-lp-formula-edit')
+      !!event.target.closest('.hibi-lp-markers-hidden .hibi-lp-math')
     )
   }
 }
@@ -373,7 +373,7 @@ export function mathContributions(host: MathHost) {
             fontSize: '0.85em',
           },
           '.hibi-lp-math': { position: 'relative' },
-          // The edit control covers its formula and takes the usual focus ring.
+          // Keep the focus ring over the formula, but let its scroller receive pointer input.
           '.hibi-lp-formula-edit': {
             position: 'absolute',
             inset: '0',
@@ -381,7 +381,7 @@ export function mathContributions(host: MathHost) {
             padding: '0',
             border: 'none',
             background: 'none',
-            cursor: 'pointer',
+            pointerEvents: 'none',
           },
           '&:not(.hibi-lp-markers-hidden) .hibi-lp-formula-edit': {
             display: 'none',

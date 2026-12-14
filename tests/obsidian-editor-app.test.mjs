@@ -69,6 +69,10 @@ test('obsidian editor extensions, commands and code blocks run in every pane and
   timeout: 120000,
 }, async (t) => {
   const fixture = await fixtureVault(t, 'editor-surface', { cleanup: false })
+  await writeFile(
+    join(fixture.overlay, 'addons.json'),
+    JSON.stringify({ math: true }),
+  )
   await writeFile(join(fixture.vault, 'note.md'), note)
   await writeFile(join(fixture.vault, 'other.md'), 'TODO other\r\n')
   const kept = async () =>
@@ -278,6 +282,43 @@ test('obsidian editor extensions, commands and code blocks run in every pane and
   assert.match(rendered, /<strong>bold<\/strong>/)
   assert.match(rendered, /cover/)
   assert.doesNotMatch(rendered, /style=/)
+
+  const layout = await page.evaluate(async () => {
+    const source = String.raw`$$
+z = a + bi \xleftrightarrow{\text{kinda like}} \begin{bmatrix}a\\b\end{bmatrix}
+$$
+
+<span class="katex" data-hibi-formula="0" style="position:fixed"><span class="katex-html" style="top:0">raw</span></span>
+<svg onload="alert(1)"><script>alert(2)</script></svg>`
+    const html = await window.__hibiEditorFixture.render(source)
+    const host = new DOMParser().parseFromString(html, 'text/html')
+    const display = host.querySelector('.katex-display')
+    document.body.append(display)
+    try {
+      await document.fonts.ready
+      const box = display.getBoundingClientRect()
+      const [a, b] = [...display.querySelectorAll('.mtable .mathnormal')].map(
+        (row) => row.getBoundingClientRect(),
+      )
+      const label = display
+        .querySelector('.katex-html .text')
+        .getBoundingClientRect()
+      const arrow = display.querySelector('svg').getBoundingClientRect()
+      return {
+        rows: a.top >= box.top && b.top > a.top && b.bottom <= box.bottom,
+        label:
+          label.top >= box.top &&
+          label.top < arrow.top &&
+          arrow.bottom <= box.bottom,
+        unsafe: !!host.querySelector(
+          '[data-hibi-formula][style], [data-hibi-formula] [style], [onload], script',
+        ),
+      }
+    } finally {
+      display.remove()
+    }
+  })
+  assert.deepEqual(layout, { rows: true, label: true, unsafe: false })
 
   // Unload removes every decoration, attribute and key.
   await clickMenu(app, 'Settings')

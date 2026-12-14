@@ -1,5 +1,6 @@
 import { renderedDeletionRanges } from './rendered-replace.ts'
 import type { RenderedContainer, RenderedTextIndex } from './rendered-text.ts'
+import { foldSearchText } from './search-fold.ts'
 import {
   LiteralSearchMatcher,
   type LiteralSearchOptions,
@@ -68,6 +69,13 @@ export function* searchRenderedLiteral(
       const to = from + text.length
       if (!atomic && to < run.to && /[\uD800-\uDBFF]$/.test(text))
         text += projection.text(to, to + 1)
+      // Fold a whole page only when normalization preserves scalar order
+      // and folding preserves offsets. Otherwise map each scalar separately.
+      let folded: string | undefined
+      if (!atomic && text.normalize('NFKD') === text) {
+        const value = options.caseSensitive ? text : foldSearchText(text)
+        if (value.length === text.length) folded = value
+      }
       let decodedAt = 0
       for (const character of text) {
         const sourceTo = atomic ? run.to : at + character.length
@@ -83,6 +91,7 @@ export function* searchRenderedLiteral(
                   decodedAt + character.length === text.length,
               }
             : { first: true, last: true },
+          folded?.slice(decodedAt, decodedAt + character.length),
         )
         if (match) {
           if (options.details === false) matches.push(match)

@@ -36,6 +36,18 @@ test('normalized query validation happens before projection work', () => {
   assert.equal(projection.counters().operations, 0)
 })
 
+test('rendered find folds a plain page together and keeps offsets across a ligature', (t) => {
+  const text = `${'A'.repeat(4095)}Fﬁce`
+  const lower = t.mock.method(String.prototype, 'toLowerCase')
+  const { index } = fixture(text, 'ffice')
+  lower.mock.restore()
+  assert.equal(index.state().total, 1)
+  assert.deepEqual(index.state().first.match.segments, [
+    { from: 4095, to: 4099 },
+  ])
+  assert.ok(lower.mock.callCount() < 16, 'fold the page instead of each letter')
+})
+
 test('rendered current index uses the exact source envelope', () => {
   const { index } = fixture('hello **world** hello world', 'hello world')
   const match = index.state().first.match

@@ -80,8 +80,8 @@ export class LiteralSearchMatcher {
     start: number,
     end: number,
     atom?: { first: boolean; last: boolean },
+    folded = this.#normalize(character),
   ): SourceMatch | null {
-    const folded = this.#normalize(character)
     let from = start,
       precise = atom?.first ?? true
     for (let index = 0; index < folded.length; index++) {

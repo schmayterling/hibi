@@ -288,15 +288,22 @@ test('obsidian editor extensions, commands and code blocks run in every pane and
 z = a + bi \xleftrightarrow{\text{kinda like}} \begin{bmatrix}a\\b\end{bmatrix}
 $$
 
+$${'abcdef'.repeat(12)}$
+
 <span class="katex" data-hibi-formula="0" style="position:fixed"><span class="katex-html" style="top:0">raw</span></span>
 <svg onload="alert(1)"><script>alert(2)</script></svg>`
     const html = await window.__hibiEditorFixture.render(source)
     const host = new DOMParser().parseFromString(html, 'text/html')
     const display = host.querySelector('.katex-display')
-    document.body.append(display)
+    const inline = host.querySelector('p > .katex')
+    const preview = document.createElement('div')
+    preview.style.width = '320px'
+    preview.append(display, inline)
+    document.body.append(preview)
     try {
       await document.fonts.ready
       const box = display.getBoundingClientRect()
+      const scroll = inline.querySelector('.katex-html')
       const [a, b] = [...display.querySelectorAll('.mtable .mathnormal')].map(
         (row) => row.getBoundingClientRect(),
       )
@@ -307,10 +314,14 @@ $$
         .querySelector('.katex-stretchy')
         .getBoundingClientRect()
       return {
+        fits:
+          preview.scrollWidth === preview.clientWidth &&
+          scroll.scrollWidth > scroll.clientWidth,
         rows: a.top >= box.top && b.top > a.top && b.bottom <= box.bottom,
         label:
           label.top >= box.top &&
           label.top < arrow.top &&
+          label.bottom < arrow.top + arrow.height / 2 &&
           label.left >= arrow.left &&
           label.right <= arrow.right &&
           arrow.bottom <= box.bottom,
@@ -319,10 +330,15 @@ $$
         ),
       }
     } finally {
-      display.remove()
+      preview.remove()
     }
   })
-  assert.deepEqual(layout, { rows: true, label: true, unsafe: false })
+  assert.deepEqual(layout, {
+    fits: true,
+    rows: true,
+    label: true,
+    unsafe: false,
+  })
 
   // Unload removes every decoration, attribute and key.
   await clickMenu(app, 'Settings')

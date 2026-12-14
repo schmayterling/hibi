@@ -34,11 +34,14 @@ export const mathStyles =
     display:inline-flex;
     align-items:baseline;
     flex-wrap:wrap;
-    max-inline-size:100%;
+    max-inline-size:calc(100% - .25em);
     box-sizing:content-box;
     overflow:auto hidden;
     padding:.25em;
     margin:-.25em;
   }
+  /* Bare previews need room for the end padding. The editor widget already
+     shrink-wraps the equation, so subtracting it there would scroll short math. */
+  .hibi-lp-math > .katex > .katex-html{max-inline-size:100%}
   .katex .katex-html > .katex-newline{flex-basis:100%}
 }`

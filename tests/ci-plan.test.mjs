@@ -1411,6 +1411,7 @@ test("on macOS, a process's arguments read only in the kernel's own layout, and 
     'python3',
     [
       '-I',
+      '-B',
       '-c',
       "import importlib.util, json, sys\nspec = importlib.util.spec_from_file_location('owned', sys.argv[1])\nowned = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(owned)\nfor hexed in json.load(sys.stdin):\n    parsed = owned.parse(bytes.fromhex(hexed))\n    print(json.dumps(parsed and [parsed[0].decode(), [entry.decode() for entry in parsed[1]], owned.tagged(parsed[1], 'tag')]))",
       resolve('scripts/ci-owned.py'),

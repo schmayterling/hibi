@@ -1724,6 +1724,18 @@ const windowsWorker = () => {
   return { lineages, file, worker, child, replacement }
 }
 
+test('on Windows, conflicting creators at the same start time exclude the whole chain', () => {
+  for (const delayed of [false, true]) {
+    const { lineages, file, worker, child, replacement } = windowsWorker()
+    const other = { ...replacement, created: worker.created }
+    const nested = { ...child, pid: child.pid + 2, parent: child.pid }
+    windowsProcesses(lineages, [other], delayed ? 400 : 700)
+    file.exited = 800
+    const rows = [delayed ? worker : other, child, nested]
+    assert.deepEqual(windowsProcesses(lineages, rows, 1000, 'file'), [])
+  }
+})
+
 test('on Windows, a child first seen after worker id reuse must predate the replacement', () => {
   const { lineages, file, child, replacement } = windowsWorker()
   file.exited = 800
@@ -1907,14 +1919,21 @@ const rows = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,lstart=,comm='], {
   encoding: 'utf8',
   env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
 }).trim().split('\\n').map((line) => line.trim().split(/\\s+/))
-fs.appendFileSync(process.env.ROOT + '/listed', JSON.stringify({ start, pids: rows.map(([pid]) => pid) }) + '\\n')
+// Unix reassigns orphans. Win32_Process keeps the creator, so use the first
+// parent seen for each process start, before applying any test overrides.
+const births = Object.fromEntries(rows.map(([pid, parent, , month, day, time, year]) => [
+  pid, { parent: Number(parent), created: Date.parse([day, month, year, time, 'GMT'].join(' ')) },
+]))
+fs.appendFileSync(process.env.ROOT + '/listed', JSON.stringify({ start, pids: Object.keys(births), births }) + '\\n')
 const listed = fs.readFileSync(process.env.ROOT + '/listed', 'utf8').trim().split('\\n').map((line) => JSON.parse(line))
-for (const [pid, parent, , month, day, time, year, ...name] of rows) {
+for (const row of rows) {
+  const pid = row[0]
   // The first snapshot after this runner exits misses one of its children.
   const runner = rewrite.omitOnceAfterExit?.[pid]
   if (runner && listed.filter((look) => !look.pids.includes(runner)).length === 1) continue
-  let created = rewrite.created?.[pid] ?? Date.parse([day, month, year, time, 'GMT'].join(' '))
-  let named = rewrite.parent?.[pid] ?? parent
+  const first = listed.find((look) => look.births[pid]?.created === births[pid].created)
+  let created = rewrite.created?.[pid] ?? births[pid].created
+  let named = rewrite.parent?.[pid] ?? first.births[pid].parent
   // Said to be its parent's child, started a while after the last look that
   // saw the parent began.
   const late = rewrite.late?.[pid]
@@ -1923,7 +1942,7 @@ for (const [pid, parent, , month, day, time, year, ...name] of rows) {
     named = late.parent
     created = seen.start + late.after
   }
-  console.log([pid, named, created, image(pid, name)].join('\\t'))
+  console.log([pid, named, created, image(pid, row.slice(7))].join('\\t'))
 }
 for (const row of rewrite.rows ?? []) console.log(row.join('\\t'))
 // A slow look: what it read is as old as when it started.

@@ -315,10 +315,10 @@ export function windowsProcesses(lineages, rows, now, tag) {
       const entry = history.findLast((item) => item.created === created)
       if (entry) {
         entry.seen = Math.max(entry.seen, now)
-        if (now < entry.first) {
-          entry.parent = parent
-          entry.first = now
-        }
+        entry.first = Math.min(entry.first, now)
+        // Win32_Process reports the creator. Conflicting creators in the
+        // same millisecond leave no safe way to identify this process.
+        if (entry.parent !== parent) entry.parent = null
       } else {
         history.push({ pid, parent, created, first: now, seen: now })
         if (history.length > 1) history.sort((a, b) => a.created - b.created)
@@ -342,7 +342,7 @@ export function windowsProcesses(lineages, rows, now, tag) {
         return false
       const seen = new Set()
       while (entry.parent !== process.pid) {
-        if (seen.has(entry)) return false
+        if (entry.parent === null || seen.has(entry)) return false
         seen.add(entry)
         const born = entry.created
         entry = known

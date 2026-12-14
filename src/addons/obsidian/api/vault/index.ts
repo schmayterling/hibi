@@ -11,6 +11,7 @@ import type { AddonContext } from '../../../api'
 import { Events, reportError } from '../core/events'
 import { registerObsidianApi } from '../registry'
 import type { ApiContext } from '../types'
+import { releaseLinkPaths, resetLinkPaths } from './link-paths'
 import { vaultPath } from './paths'
 import type { FileStats, VaultEntry, VaultInfo, VaultPage } from './types'
 
@@ -147,6 +148,7 @@ export class Vault extends Events {
   }
   dispose() {
     this.#disposed = true
+    releaseLinkPaths(this)
     this.#stop?.()
     this.#stop = undefined
   }
@@ -343,6 +345,7 @@ export class Vault extends Events {
         file.parent = parent instanceof TFolder ? parent : null
         file.parent?.children.push(file)
       }
+    resetLinkPaths(this)
     for (const [name, file, oldPath] of changes)
       this.trigger(name, file, ...(oldPath === undefined ? [] : [oldPath]))
   }

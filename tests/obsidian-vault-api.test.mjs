@@ -467,6 +467,55 @@ test('frontmatter edit keeps raw body/delimiters and no-op bytes across line end
   )
 })
 
+test('a plugin link batch enumerates the file tree at most once', async (t) => {
+  const { vault, context } = await environment(t)
+  const { metadataCache, fileManager } = context.app
+  const file = vault.getFileByPath('untouched.md')
+  const getFiles = vault.getFiles.bind(vault)
+  let scans = 0
+  vault.getFiles = () => {
+    scans++
+    return getFiles()
+  }
+
+  assert.equal(metadataCache.getFirstLinkpathDest('untouched', ''), file)
+  assert.equal(metadataCache.fileToLinktext(file, ''), 'untouched')
+  assert.equal(fileManager.generateMarkdownLink(file, ''), '[[untouched]]')
+  await vault.refresh(['untouched.md'])
+  assert.equal(metadataCache.getFirstLinkpathDest('./untouched', ''), file)
+  assert.ok(scans <= 1, `Enumerated the file tree ${scans} times`)
+})
+
+test('vault listeners resolve and shorten links against the reconciled tree', async (t) => {
+  const { vault, context } = await environment(t)
+  const { metadataCache, fileManager } = context.app
+  await vault.createFolder('one')
+  await vault.createFolder('two')
+  const file = await vault.create('one/topic.md', '')
+  const snapshots = []
+  const capture = () => {
+    snapshots.push([
+      metadataCache.getFirstLinkpathDest('topic', '')?.path,
+      metadataCache.getFirstLinkpathDest('moved', '')?.path,
+      metadataCache.fileToLinktext(file, ''),
+      fileManager.generateMarkdownLink(file, ''),
+    ])
+  }
+  capture()
+  vault.on('create', capture)
+  vault.on('rename', capture)
+  vault.on('delete', capture)
+  const duplicate = await vault.create('two/topic.md', '')
+  await vault.rename(duplicate, 'two/moved.md')
+  await vault.delete(duplicate)
+  assert.deepEqual(snapshots, [
+    ['one/topic.md', undefined, 'topic', '[[topic]]'],
+    [undefined, undefined, 'one/topic', '[[one/topic]]'],
+    ['one/topic.md', 'two/moved.md', 'topic', '[[topic]]'],
+    ['one/topic.md', undefined, 'topic', '[[topic]]'],
+  ])
+})
+
 test('file manager encodes root links separately from fragments and follows new-note folder settings', async (t) => {
   const env = await environment(t)
   const folder = await env.vault.createFolder('folder')

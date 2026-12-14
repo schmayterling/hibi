@@ -49,9 +49,12 @@ export class LiteralSearchMatcher {
   #matched = 0
   #fed = 0
   constructor(query: string, caseSensitive = false, provenance = false) {
-    this.#normalize = caseSensitive
-      ? (text) => text.normalize('NFKD')
-      : (text) => foldSearchText(text.normalize('NFKD'))
+    this.#normalize = (text) => {
+      if (text.length === 1 && text.charCodeAt(0) < 128)
+        return caseSensitive ? text : text.toLowerCase()
+      const normalized = text.normalize('NFKD')
+      return caseSensitive ? normalized : foldSearchText(normalized)
+    }
     this.needle = literalSearchQuery(query, caseSensitive)
     this.#failure = new Uint32Array(this.needle.length)
     for (let index = 1, prefix = 0; index < this.needle.length; index++) {

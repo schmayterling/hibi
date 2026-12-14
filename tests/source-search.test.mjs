@@ -88,6 +88,18 @@ test('ENG25: chunked literal search agrees with native search across Unicode and
   }
 })
 
+test('literal find skips per-character normalization for ASCII around expanded text', (t) => {
+  const store = new SourceStore(`${'ABC '.repeat(100)}ofﬁce`, {
+    tabId: 'find',
+    revision: 0,
+  })
+  const normalize = t.mock.method(String.prototype, 'normalize')
+  const found = collect(searchSourceLiteral(store.snapshot(), 'OFFICE'))
+  normalize.mock.restore()
+  assert.deepEqual(found.matches, [{ from: 400, to: 405, precise: true }])
+  assert.ok(normalize.mock.callCount() <= 2)
+})
+
 test('source find matches Greek sigma forms at word ends, inside words and beside punctuation', () => {
   const text = '😀ΟΔΟΣ οδος οδοσ;ΟΔΟΣ! ΑΣΑ ΑςΑ ΑσΑ ΣΣΣΣ,ΣΣ.'
   for (const chunkUnits of [16, 17, 19, 32]) {

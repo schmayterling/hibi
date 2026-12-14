@@ -36,6 +36,33 @@ test('sparse find checkpoints bound retained matches and seek near the selected 
   assert.equal(store.counters().materializations, 0)
 })
 
+for (const [label, query, from, to] of [
+  ['when nothing matches', 'missing', 0, 12],
+  ['before the first hit', 'tag', 0, 4],
+  ['after the last hit', 'tag', 11, 12],
+]) {
+  test(`completed find answers navigation and highlights ${label} without rereading source`, () => {
+    const store = new SourceStore('one tag tag!', {
+      tabId: 'find',
+      revision: 0,
+    })
+    const index = new SourceSearchIndex(store.snapshot(), query)
+    const { first, last, total } = finish(index.build()).result
+    store.counters(true)
+    assert.deepEqual(finish(index.locate(from, to)).result, {
+      current: 0,
+      total,
+      previous: last,
+      next: first,
+    })
+    assert.deepEqual(finish(index.highlights({ from, to })).result, {
+      matches: [],
+      next: null,
+    })
+    assert.equal(store.counters().sourceUnitsRead, 0)
+  })
+}
+
 test('checkpoint resume preserves expanded characters and normalized line endings', () => {
   const store = new SourceStore('é\r\n'.repeat(3000), {
     tabId: 'find',

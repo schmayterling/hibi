@@ -304,8 +304,28 @@ export function shardTests(selected, all, index, total) {
 export function windowsProcesses(lineages, rows, now, tag) {
   // One process, or a process that took a used one's id: start times tell.
   const same = (row, known) => known && row.created === known.created
+  const knownAt = (known, pid, created) => {
+    const entry = known.get(pid)
+    return entry && created < entry.created ? entry.previous : entry
+  }
+  // A child can outlive its parent. Keep the one-second allowance from
+  // the last sighting, cut short by a known exit or reuse of the id.
+  const parentAtBirth = (file, child) => {
+    const parent = knownAt(file.known, child.parent, child.created)
+    if (
+      !parent ||
+      child.created < parent.created ||
+      child.created > parent.seen + 1000 ||
+      child.created >= (parent.replaced ?? Infinity) ||
+      (parent.parent === process.pid &&
+        child.created > (file.exited ?? Infinity))
+    )
+      return null
+    return parent
+  }
   // `now` is when the look started: the rows are at least that fresh.
-  for (const { runner, since, known, exited = Infinity } of lineages.values()) {
+  for (const file of lineages.values()) {
+    const { runner, since, known, exited = Infinity } = file
     // Only the runner is our direct child for this file. A later scan can
     // reuse its id, or a worker's, even in the same millisecond.
     const isRunner = (row) =>
@@ -314,14 +334,10 @@ export function windowsProcesses(lineages, rows, now, tag) {
       (now >= since || row.created >= since) &&
       now < exited &&
       row.created <= exited
-    const knownAt = (pid, created) => {
-      const entry = known.get(pid)
-      return entry && created < entry.created ? entry.previous : entry
-    }
     // A child may first appear after its parent's id was reused. Keep the
     // old parent for children born before reuse, but never target it again.
     for (const row of rows) {
-      const entry = knownAt(row.pid, row.created)
+      const entry = knownAt(known, row.pid, row.created)
       if (!entry || row.created < entry.created) continue
       const direct = row.parent === process.pid || entry.parent === process.pid
       if (same(row, entry) && (!direct || isRunner(row)))
@@ -341,25 +357,10 @@ export function windowsProcesses(lineages, rows, now, tag) {
           (row.created <= entry.created || row.created !== entry.latest)
         )
           continue
-        // A child starts after its parent, and while it was alive: a process
-        // started after its parent's id was last seen isn't its child.
-        const parent = knownAt(row.parent, row.created)
-        if (
-          isRunner(row) ||
-          (parent &&
-            row.created >= parent.created &&
-            row.created <= parent.seen + 1000 &&
-            row.created < (parent.replaced ?? Infinity) &&
-            (parent.parent !== process.pid || row.created <= exited))
-        ) {
+        if (isRunner(row) || parentAtBirth(file, row)) {
           // Keep one prior owner so row order cannot hide its children.
           if (entry) entry.previous = undefined
-          known.set(row.pid, {
-            ...row,
-            seen: now,
-            previous: entry,
-            owner: parent,
-          })
+          known.set(row.pid, { ...row, seen: now, previous: entry })
           grew = true
         }
       }
@@ -374,13 +375,17 @@ export function windowsProcesses(lineages, rows, now, tag) {
       let entry = file.known.get(row.pid)
       if (!same(row, entry) || entry.replaced !== undefined) return false
       if (row.parent === process.pid && file.exited !== undefined) return false
-      // A delayed scan can shorten an ancestor's lifetime after we learned
-      // its descendants. Follow the original processes through any id reuse.
-      while (entry.owner) {
-        if (entry.created >= (entry.owner.replaced ?? Infinity)) return false
-        entry = entry.owner
+      // A late scan may identify a different parent with the same id.
+      // Resolve each edge at the child's birth, including the edges we
+      // learned before that parent was known.
+      const seen = new Set()
+      while (entry.parent !== process.pid) {
+        if (seen.has(entry)) return false
+        seen.add(entry)
+        entry = parentAtBirth(file, entry)
+        if (!entry) return false
       }
-      return true
+      return entry.pid === file.runner
     })
     .map(({ pid, name }) => ({ pid, name }))
 }

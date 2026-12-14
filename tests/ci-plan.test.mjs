@@ -1760,6 +1760,25 @@ test('on Windows, a child can appear after another worker in the same file takes
   ])
 })
 
+test('on Windows, a late scan can identify a second worker as the parent', () => {
+  const { lineages, file, worker, child } = windowsWorker()
+  const next = { ...worker, created: 600 }
+  const held = { ...child, created: 750 }
+  const nested = {
+    ...held,
+    pid: held.pid + 1,
+    parent: held.pid,
+    created: 770,
+  }
+  windowsProcesses(lineages, [held, nested], 1000)
+  windowsProcesses(lineages, [next], 700)
+  file.exited = 1050
+  assert.deepEqual(windowsProcesses(lineages, [held, nested], 1100, 'file'), [
+    { pid: held.pid, name: held.name },
+    { pid: nested.pid, name: nested.name },
+  ])
+})
+
 for (const later of ['scanner', 'worker']) {
   test(`on Windows, a delayed replacement excludes its descendants after a ${later} reuses the id`, () => {
     const { lineages, file, worker, child, replacement } = windowsWorker()

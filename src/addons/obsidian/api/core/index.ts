@@ -58,6 +58,8 @@ export function createCoreApi(
     Component,
     Events,
     Platform,
+    // Hibi offers a subset of the API and cannot promise a complete Obsidian release.
+    requireApiVersion: (_version: string) => false,
     Keymap,
     Scope,
     arrayBufferToBase64,

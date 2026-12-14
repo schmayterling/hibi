@@ -33,22 +33,26 @@ export function DomMount({
   return <div ref={ref} className="hibi-obsidian" />
 }
 
-export class PluginSettingTab {
-  containerEl: HTMLDivElement
+class SettingTab {
+  containerEl = document.createElement('div')
+  icon = 'settings'
+  display(): void {}
+  hide(): void {}
+}
+
+export class PluginSettingTab extends SettingTab {
   id: string
   name: string
-  icon = 'settings'
   constructor(
     readonly app: App,
     readonly plugin: PluginInstance,
   ) {
-    this.containerEl = ownElement(document.createElement('div'), plugin)
+    super()
+    ownElement(this.containerEl, plugin)
     this.containerEl.className = 'hibi-obsidian'
     this.id = plugin.manifest.id
     this.name = plugin.manifest.name
   }
-  display(): void {}
-  hide(): void {}
 }
 
 let closeActiveMenu: (() => void) | null = null
@@ -531,6 +535,7 @@ export function createUiApi(context: UiContext) {
     prepareFuzzySearch,
     Menu,
     MenuItem,
+    SettingTab,
     PluginSettingTab,
   }
 }

@@ -75,8 +75,10 @@ function loadScript(
     let loaded = false
     scripts.set(identity, {
       activate,
-      require: (name) =>
-        name === 'obsidian' ? api : requireObsidianHostModule(name),
+      require: (name) => {
+        if (owner.isUnloaded) throw new Error('This plugin has unloaded.')
+        return name === 'obsidian' ? api : requireObsidianHostModule(name)
+      },
       loaded: (value) => {
         loaded = true
         resolve(value)

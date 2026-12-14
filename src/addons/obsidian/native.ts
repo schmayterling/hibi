@@ -36,6 +36,7 @@ import {
   desktopWorkspaceState,
   fullAccessChallenge,
 } from './desktop-native'
+import { preparePluginModules } from './embedded-modules'
 import {
   type CommunityPluginSource,
   type InstalledPlugin,
@@ -263,27 +264,26 @@ export async function obsidianPluginAsset(
   const place = await obsidianGlobalStore()
   const source = await place.store.enabledPackage(id, hash)
   if (!scope.isCurrent()) return null
+  if (name === 'styles.css') {
+    if (!source.styles) return null
+    return {
+      body: source.styles.toString('utf8'),
+      type: 'text/css; charset=utf-8',
+    }
+  }
   // Consume after authorization: concurrent tickets cannot replace a live grant.
-  const load =
-    name === 'main.js'
-      ? consumePluginScriptLoad(id, hash, nonce, scope)
-      : undefined
-  if (name === 'main.js' && !load) return null
-  return name === 'main.js' && load
-    ? {
-        body: wrapObsidianPlugin(
-          source.main.toString('utf8'),
-          `${identity}:${id}:${hash}:${nonce}`,
-          mintPluginRequestCapability(id, hash, load, false),
-        ),
-        type: 'text/javascript; charset=utf-8',
-      }
-    : source.styles
-      ? {
-          body: source.styles.toString('utf8'),
-          type: 'text/css; charset=utf-8',
-        }
-      : null
+  const load = consumePluginScriptLoad(id, hash, nonce, scope)
+  if (!load) return null
+  const script = await preparePluginModules(source.main.toString('utf8'))
+  if (!load.isCurrent() || desktopWorkspaceState().trusted) return null
+  return {
+    body: wrapObsidianPlugin(
+      script,
+      `${identity}:${id}:${hash}:${nonce}`,
+      mintPluginRequestCapability(id, hash, load, false),
+    ),
+    type: 'text/javascript; charset=utf-8',
+  }
 }
 
 function vaultQuery(

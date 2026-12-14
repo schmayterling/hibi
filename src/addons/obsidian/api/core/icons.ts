@@ -3,6 +3,15 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
 const custom = new Map<string, SVGSVGElement[]>()
+const paint = new Map([
+  ['fill', /^(none|currentColor)$/],
+  ['stroke', /^(none|currentColor)$/],
+  ['stroke-width', /^\d+(\.\d+)?$/],
+  ['stroke-miterlimit', /^\d+(\.\d+)?$/],
+  ['stroke-dasharray', /^none$/],
+  ['stroke-linecap', /^round$/],
+  ['stroke-linejoin', /^round$/],
+])
 const aliases: Record<string, string> = {
   gear: 'settings',
   'cross-in-box': 'square-x',
@@ -47,10 +56,21 @@ export function addIcon(id: string, svgContent: string) {
     for (const attr of [...element.attributes])
       if (
         /^on/i.test(attr.name) ||
-        /href|style/i.test(attr.name) ||
+        (attr.name !== 'style' && /href|style/i.test(attr.name)) ||
         /url\s*\(|javascript:/i.test(attr.value)
       )
         throw new Error('Plugin icons cannot load resources or run code.')
+    // Preserve static SVG paint without letting arbitrary CSS into the editor.
+    const style = element.getAttribute('style')
+    if (style === null) continue
+    element.removeAttribute('style')
+    for (const part of style.split(';')) {
+      if (!part.trim()) continue
+      const [name, value, ...extra] = part.split(':').map((item) => item.trim())
+      if (!name || !value || extra.length || !paint.get(name)?.test(value))
+        throw new Error('Plugin icons cannot load resources or run code.')
+      element.setAttribute(name, value)
+    }
   }
   const icon = svg as unknown as SVGSVGElement
   const entries = custom.get(id) ?? []

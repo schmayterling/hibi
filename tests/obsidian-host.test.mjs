@@ -108,6 +108,16 @@ test('trusted fixture plugin loads, renders settings, persists overlay, runs com
     }),
     [true, true, true, true, true, true],
   )
+  assert.deepEqual(
+    await page.evaluate(() => window.__hibiHostFixture.preview()),
+    {
+      formula: 'x^2',
+      stroke: 'currentColor',
+      width: '1.5',
+      style: null,
+      blocked: true,
+    },
+  )
   await page.getByText('Fixture notice', { exact: true }).waitFor()
   await page.evaluate(() =>
     window.__hibiHostFixture.notice.setMessage('Updated fixture notice'),
@@ -280,6 +290,14 @@ test('trusted fixture plugin loads, renders settings, persists overlay, runs com
     .getByRole('checkbox', { name: 'Enable Host surface', exact: true })
     .click()
   await page.waitForFunction(() => window.__hibiHostFixture.unloaded === 1)
+  assert.deepEqual(
+    await page.evaluate(() => [
+      typeof window.i18next,
+      typeof window.createEl,
+      'win' in HTMLElement.prototype,
+    ]),
+    ['undefined', 'undefined', false],
+  )
   assert.equal(
     await page.evaluate(() => typeof HTMLElement.prototype.createEl),
     'undefined',

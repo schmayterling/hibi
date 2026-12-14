@@ -18,8 +18,8 @@ export type OutlineLabelReply =
   | { result: SourceOutlineLabelResult }
   | { error: string }
 
-// Built-in inline tokenizers start fresh arrays. Replay a parent after its child
-// is cached, including the child's lexer state, instead of nesting JS calls.
+// Let Marked parse shallow siblings in one pass. At the stack limit, resume
+// the parent by replaying it with the child's cached tokens and lexer state.
 function stackSafeLabels(parser: ReturnType<typeof markdownSourceParser>) {
   type State = typeof parser.Lexer.prototype.state
   type Frame = { source: string; state: State; key: string }
@@ -30,21 +30,24 @@ function stackSafeLabels(parser: ReturnType<typeof markdownSourceParser>) {
   > extends BaseLexer<ParserOutput, RendererOutput> {
     readonly #cache = new Map<string, { tokens: Token[]; state: State }>()
     readonly #suspend = Symbol('nested label')
-    #active = false
+    #depth = 0
     #pending: Frame | null = null
+
     override inlineTokens(source: string): Token[] {
       const key = `${JSON.stringify(this.state)}:${source}`,
         frame = { source, key, state: { ...this.state } }
-      if (this.#active) {
+      if (this.#depth) {
         const cached = this.#cache.get(key)
         if (cached) {
           Object.assign(this.state, cached.state)
           return cached.tokens
         }
-        this.#pending = frame
-        throw this.#suspend
+        if (this.#depth === 8) {
+          this.#pending = frame
+          throw this.#suspend
+        }
       }
-      this.#active = true
+      this.#depth++
       const frames = [frame]
       let result: Token[] = []
       try {
@@ -65,9 +68,9 @@ function stackSafeLabels(parser: ReturnType<typeof markdownSourceParser>) {
         }
         return result
       } finally {
-        this.#active = false
+        this.#depth--
         this.#pending = null
-        this.#cache.clear()
+        if (!this.#depth) this.#cache.clear()
       }
     }
   }

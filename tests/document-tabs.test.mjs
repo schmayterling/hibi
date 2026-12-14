@@ -1878,6 +1878,39 @@ async function launchHolding(t, prefix, files, channels, profileFiles = {}) {
   return { app, page, editor, paths, idle, commands }
 }
 
+test('a tab queued behind Save switches without closing newer Settings history', {
+  timeout: 30000,
+}, async (t) => {
+  const { app, page, idle } = await launchHolding(
+    t,
+    'hibi-queued-tab-settings-',
+    { 'b.md': 'note b', 'a.md': 'note a' },
+    [],
+  )
+  const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+  await app.evaluate(() => globalThis.hold('document:save'))
+  await clickMenu(app, 'Save')
+  await app.evaluate(() => globalThis.held['document:save'])
+  await page.getByRole('tab', { name: 'b.md', exact: true }).click()
+  await clickMenu(app, 'Settings')
+  await page.getByRole('tab', { name: 'Appearance', exact: true }).click()
+  await page.getByRole('tab', { name: 'Hotkeys', exact: true }).click()
+  await pressShortcut(app, `${mod}+[`)
+  await page.getByRole('tab', { name: 'Appearance', selected: true }).waitFor()
+  await app.evaluate(() => globalThis.release['document:save']())
+  await waitForAsync(
+    page,
+    async () => (await window.hibi.getDocument()).name === 'b.md',
+  )
+  await idle()
+  assert.equal(
+    await page.locator('.app').getAttribute('data-screen'),
+    'settings',
+  )
+  await pressShortcut(app, `${mod}+]`)
+  await page.getByRole('tab', { name: 'Hotkeys', selected: true }).waitFor()
+})
+
 test('save, close tab and save pressed during a save run in that order', {
   timeout: 30000,
 }, async (t) => {

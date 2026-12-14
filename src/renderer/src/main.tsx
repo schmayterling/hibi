@@ -636,18 +636,18 @@ function App() {
     back: [] as { open: boolean; category: string }[],
     forward: [] as { open: boolean; category: string }[],
   })
-  useEffect(() => {
+  const recordSettings = useCallback((open: boolean, category: string) => {
     const history = settingsNavigation.current
-    if (
-      history.current.open === settingsOpen &&
-      history.current.category === settingsCategory
-    )
+    if (history.current.open === open && history.current.category === category)
       return
     history.back.push(history.current)
     if (history.back.length > 100) history.back.shift()
     history.forward = []
-    history.current = { open: settingsOpen, category: settingsCategory }
-  }, [settingsOpen, settingsCategory])
+    history.current = { open, category }
+  }, [])
+  useEffect(() => {
+    recordSettings(settingsOpen, settingsCategory)
+  }, [recordSettings, settingsOpen, settingsCategory])
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [PaletteBody, setPaletteBody] =
     useState<typeof import('./CommandPalette').PaletteBody>()
@@ -1267,7 +1267,10 @@ function App() {
     setPaletteOpen(true)
   }
 
-  function openSettings() {
+  function openSettings(category = settingsCategory) {
+    // An addon can open a page and go Back in the same callback.
+    recordSettings(true, category)
+    setSettingsCategory(category)
     settingsIntent.current++
     settingsLeaving.current = false
     settingsFocus.current = null
@@ -1310,8 +1313,7 @@ function App() {
   }
 
   function openSetting(category: string, id?: string) {
-    openSettings()
-    setSettingsCategory(category)
+    openSettings(category)
     setSettingTarget(id ?? null)
     if (sidebarResize.overlay) setSettingsSidebarOpen(false)
   }
@@ -2235,6 +2237,7 @@ function App() {
   async function focusDocument(tabId: string) {
     if (!currentDocument.current?.tabs.some((tab) => tab.id === tabId))
       return false
+    const intent = settingsIntent.current
     const split = splitTabsRef.current
     const side = split
       ? split.left === tabId && split.right === tabId
@@ -2248,11 +2251,15 @@ function App() {
     if (side) await focusSplitTab(side)
     else if (currentDocument.current.tabId !== tabId)
       await applyDocumentOperation(() => window.hibi.selectDocumentTab(tabId))
-    if (currentDocument.current?.tabId !== tabId) return false
-    addonViews.selectDocument()
-    setSettingsOpen(false)
+    if (currentDocument.current?.tabId !== tabId || settingsOpenedSince(intent))
+      return false
+    showDocument(intent)
     requestAnimationFrame(() => {
-      if (currentDocument.current?.tabId !== tabId) return
+      if (
+        currentDocument.current?.tabId !== tabId ||
+        settingsOpenedSince(intent)
+      )
+        return
       focusEditor({
         preventScroll: true,
       })
@@ -2262,13 +2269,13 @@ function App() {
 
   const tabOpen = (id: string) =>
     currentDocument.current?.tabs.some((tab) => tab.id === id)
-  function selectTab(id: string): void {
+  function selectTab(id: string, intent = settingsIntent.current): void {
     if (focusUnsafe.current) {
       if (id === currentDocument.current?.tabId) void retryDocumentFocus()
       return
     }
     if (busyRef.current) {
-      wait('select', (go) => go && tabOpen(id) && selectTab(id))
+      wait('select', (go) => go && tabOpen(id) && selectTab(id, intent))
       return
     }
     addonViews.selectDocument()
@@ -2283,7 +2290,10 @@ function App() {
             : 'right'
       void focusSplitTab(side)
     } else if (id !== currentDocument.current?.tabId)
-      void applyDocumentOperation(() => window.hibi.selectDocumentTab(id))
+      void applyDocumentOperation(
+        () => window.hibi.selectDocumentTab(id),
+        settingsIntent.current === intent,
+      )
   }
 
   // Like a note's tab, latest click wins; it runs while the addon tab is open.

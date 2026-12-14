@@ -387,10 +387,13 @@ test('untouched recovered text waits for edit or explicit save with autosave on'
   await page.getByRole('button', { name: 'normal', exact: true }).click()
   assert.equal((await attempt()).status, 'skipped')
   await page.clock.runFor(10000)
-  assert.equal(
-    await page.locator('[data-status-id="autosave"]').innerText(),
-    'Autosave · waiting for an edit',
-  )
+  // The renderer's clock fires the timer before the main process replies.
+  const status = page.locator('[data-status-id="autosave"]')
+  const waiting = 'Autosave · waiting for an edit'
+  await status
+    .filter({ hasText: waiting })
+    .waitFor({ timeout: APP_STATE_TIMEOUT })
+  assert.equal(await status.innerText(), waiting)
   assert.equal(await readFile(file, 'utf8'), 'original')
   assert.equal(
     (await page.evaluate(() => window.hibi.getDocument())).dirty,

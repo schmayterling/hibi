@@ -9,7 +9,6 @@ import { PassThrough } from 'node:stream'
 import test from 'node:test'
 import {
   electron,
-  electronGpuArgs,
   forwardElectronDiagnostics,
   installElectronDiagnostics,
   showElectronTestWindows,
@@ -151,13 +150,24 @@ test('late ready-to-show skips windows that are closing, destroyed or quitting',
   }
 })
 
+const electronProcess = () =>
+  Object.assign(new EventEmitter(), {
+    exitCode: null,
+    signalCode: null,
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+  })
+
 test('hosted visibility policy lets a worker-only fixture launch and close', async (t) => {
-  const child = { stdout: new PassThrough(), stderr: new PassThrough() }
+  const child = electronProcess()
+  let visibilityChecks = 0
   let windowWaits = 0
   let closed = 0
   const application = {
     process: () => child,
-    evaluate: async () => {},
+    evaluate: async (fn) => {
+      if (fn === showElectronTestWindows) visibilityChecks++
+    },
     windows: () => [],
     firstWindow: async () => {
       windowWaits++
@@ -165,6 +175,8 @@ test('hosted visibility policy lets a worker-only fixture launch and close', asy
     },
     close: async () => {
       closed++
+      child.exitCode = 0
+      child.emit('exit', 0, null)
     },
   }
   t.after(async () => {
@@ -173,28 +185,15 @@ test('hosted visibility policy lets a worker-only fixture launch and close', asy
     child.stderr.destroy()
   })
   // Exercise hosted policy without revealing a native window.
-  const launch = new Function(
-    '_electron',
-    'showTestWindows',
-    'electronGpuArgs',
-    'forwardElectronDiagnostics',
-    'showElectronTestWindows',
-    'waitForElectronShutdown',
-    'moduleUrl',
-    `return ({${electron.launch.toString().replace('import.meta.url', 'moduleUrl')}}).launch`,
-  )(
-    { launch: async () => application },
-    true,
-    electronGpuArgs,
-    () => new EventEmitter(),
-    showElectronTestWindows,
-    (_child, pending) => pending,
-    new URL('../electron.mjs', import.meta.url).href,
-  )
   assert.equal(
-    await launch({ args: ['worker-only'], diagnostics: false }),
+    await electron.launch({
+      args: ['worker-only'],
+      diagnostics: false,
+      host: { launch: async () => application, showTestWindows: true },
+    }),
     application,
   )
+  assert.equal(visibilityChecks, 1)
   assert.equal(windowWaits, 0)
   await application.close()
   assert.equal(closed, 1)
@@ -548,50 +547,28 @@ test('cleanup stops Electron 15 s after quit, and still fails a quit that never 
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const errors = t.mock.method(console, 'error', () => {})
   const start = async (killExits = true) => {
-    const child = Object.assign(new EventEmitter(), {
-      pid: 1,
-      stdout: new PassThrough(),
-      stderr: new PassThrough(),
-    })
-    let exit
+    const child = electronProcess()
     const result = { child, stopped: 0 }
     const application = {
       process: () => child,
       evaluate: async () => {},
       close: () => new Promise(() => {}),
     }
-    const launch = new Function(
-      '_electron',
-      'showTestWindows',
-      'electronGpuArgs',
-      'forwardElectronDiagnostics',
-      'waitForElectronShutdown',
-      'stopElectronTree',
-      'drainElectronStdio',
-      'snapshotElectronProcesses',
-      'moduleUrl',
-      `return ({${electron.launch.toString().replace('import.meta.url', 'moduleUrl')}}).launch`,
-    )(
-      { launch: async () => application },
-      false,
-      electronGpuArgs,
-      forwardElectronDiagnostics,
-      () =>
-        new Promise((_, reject) => {
-          exit = reject
-        }),
-      () => {
-        result.stopped++
-        if (killExits)
-          exit(new Error('Electron exited with code null, signal SIGKILL'))
+    await electron.launch({
+      args: [],
+      diagnostics: false,
+      host: {
+        launch: async () => application,
+        showTestWindows: false,
+        snapshotElectronProcesses: async () => {},
+        stopElectronTree() {
+          result.stopped++
+          if (killExits) child.emit('exit', null, 'SIGKILL')
+        },
       },
-      () => {},
-      async () => {},
-      new URL('../electron.mjs', import.meta.url).href,
-    )
-    await launch({ args: [], diagnostics: false })
+    })
     result.closing = application.close()
-    result.exit = (error) => exit(error)
+    await new Promise(setImmediate)
     return result
   }
 
@@ -601,6 +578,7 @@ test('cleanup stops Electron 15 s after quit, and still fails a quit that never 
   t.mock.timers.tick(14999)
   assert.equal(quit.stopped, 0)
   t.mock.timers.tick(1)
+  await new Promise(setImmediate)
   assert.equal(quit.stopped, 1)
   await quit.closing
 
@@ -611,12 +589,13 @@ test('cleanup stops Electron 15 s after quit, and still fails a quit that never 
 
   const crashed = await start()
   crashed.child.stderr.write('electron-main-quit\n')
-  crashed.exit(new Error('Electron exited with code null, signal SIGSEGV'))
+  crashed.child.emit('exit', null, 'SIGSEGV')
   await assert.rejects(crashed.closing, /SIGSEGV/)
 
   const transport = await start(false)
   transport.child.stderr.write('electron-main-quit\n')
   t.mock.timers.tick(15000)
+  await new Promise(setImmediate)
   assert.equal(transport.stopped, 1)
   t.mock.timers.tick(5000)
   await assert.rejects(transport.closing, /post-quit cleanup did not finish/)

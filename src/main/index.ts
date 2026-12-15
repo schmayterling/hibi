@@ -3233,6 +3233,7 @@ if (!app.requestSingleInstanceLock()) {
           )
           if (saved)
             await documentFileChanged(
+              window,
               previous,
               getDocumentPath(),
               pending || previous !== getDocumentPath(),
@@ -3263,7 +3264,7 @@ if (!app.requestSingleInstanceLock()) {
                 isAddonActivationCurrent(activation.id, activation.generation),
             )
             if (result.status === 'saved' && path)
-              await documentFileChanged(path, path, false)
+              await documentFileChanged(window, path, path, false)
             return result
           })
         },
@@ -3298,7 +3299,7 @@ if (!app.requestSingleInstanceLock()) {
               return { status: 'held', document: null }
             }
             if (result.status === 'saved')
-              await documentFileChanged(target, target, false)
+              await documentFileChanged(window, target, target, false)
             return result
           })
         },
@@ -3325,7 +3326,12 @@ if (!app.requestSingleInstanceLock()) {
                   ],
           )
           if (previous !== getDocumentPath())
-            await documentFileChanged(previous, getDocumentPath(), !pending)
+            await documentFileChanged(
+              window,
+              previous,
+              getDocumentPath(),
+              !pending,
+            )
           return renamed
         }),
       )

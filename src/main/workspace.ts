@@ -8,6 +8,7 @@ import type {
   WorkspaceChangeEvent,
   WorkspaceTarget,
 } from '../shared/foundation-contracts'
+import { HISTORY_CHANNELS } from '../shared/history'
 import { wikiTarget } from '../shared/note-links'
 import type { SourceSnapshot } from '../shared/source-buffer'
 import type {
@@ -595,7 +596,15 @@ export async function notifyWorkspaceContent(
   return getWorkspace(undefined, includeEntries)
 }
 
+function markWorkspaceStale() {
+  if (workspaceScanFailed) return
+  workspaceScanFailed = true
+  workspaceStream.publish('resync', null)
+}
+
+/** The file change has committed. A refresh failure must not reject its receipt. */
 export async function documentFileChanged(
+  window: BrowserWindow,
   previous: string | null,
   next: string | null,
   treeChanged: boolean,
@@ -608,8 +617,20 @@ export async function documentFileChanged(
     ),
   ]
   if (!paths.length) return
-  if (treeChanged) await refreshWorkspace(paths, false)
-  else await notifyWorkspaceContent(paths, false)
+  const target = workspaceTarget
+  try {
+    if (treeChanged) await refreshWorkspace(paths, false)
+    else await notifyWorkspaceContent(paths, false)
+  } catch (error) {
+    console.error('Workspace refresh after file change failed:', error)
+    if (!isCurrentWorkspaceTarget(target)) return
+    markWorkspaceStale()
+    if (!window.isDestroyed())
+      window.webContents.send(
+        HISTORY_CHANNELS.notice,
+        'The file change succeeded, but the file list may be out of date. Run Refresh workspace to update it.',
+      )
+  }
 }
 
 function cachedEntry(path: string): WorkspaceEntry | undefined {
@@ -654,10 +675,7 @@ async function flushWatcherEvents(selected: string, target: WorkspaceTarget) {
   } catch (error) {
     if (isCurrentWorkspaceTarget(target)) {
       unknownWatcherEvent = true
-      if (!workspaceScanFailed) {
-        workspaceScanFailed = true
-        workspaceStream.publish('resync', null)
-      }
+      markWorkspaceStale()
     }
     throw error
   } finally {

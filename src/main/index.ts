@@ -996,10 +996,30 @@ async function lockFileOperation<T>(
 async function readAfterFileOperation<T>(
   event: IpcMainInvokeEvent,
   read: (window: BrowserWindow) => Promise<T>,
-  window = trustedWindow(event),
+  sender = trustedWindow,
 ) {
   while (fileOperation) await fileOperation.catch(() => undefined)
-  return read(window)
+  return read(sender(event))
+}
+
+function queuedAddonRequest(
+  id: unknown,
+  method: unknown,
+  input: unknown,
+  kind: 'invoke' | 'query',
+) {
+  const owner =
+    typeof id === 'string' && typeof method === 'string'
+      ? currentAddonOwner(id)
+      : null
+  if (!owner) throw new Error('Enable this addon in Settings → Addons first.')
+  return (window: BrowserWindow) => {
+    if (!isAddonActivationCurrent(owner.addonId, owner.activationGeneration))
+      throw new Error(
+        'This addon was disabled. Enable it in Settings → Addons to continue.',
+      )
+    return invokeAddon(window, owner.addonId, method, input, kind)
+  }
 }
 
 /** Remote images of the note in `tab` are kept with its workspace, or else with the app. */
@@ -2368,12 +2388,7 @@ if (!app.requestSingleInstanceLock()) {
       handle(
         ADDON_CHANNELS.invoke,
         (event, id: unknown, method: unknown, input: unknown) => {
-          const owner =
-            typeof id === 'string' && typeof method === 'string'
-              ? currentAddonOwner(id)
-              : null
-          if (!owner)
-            throw new Error('Enable this addon in Settings → Addons first.')
+          const invoke = queuedAddonRequest(id, method, input, 'invoke')
           const { tabId, revision } = getDocumentSource().snapshot().document
           const workspace = currentWorkspaceTarget()
           return runFileOperation(event, async (window) => {
@@ -2386,24 +2401,16 @@ if (!app.requestSingleInstanceLock()) {
               throw new Error(
                 'The document or workspace changed. Try the action again.',
               )
-            if (
-              !isAddonActivationCurrent(
-                owner.addonId,
-                owner.activationGeneration,
-              )
-            )
-              throw new Error(
-                'This addon was disabled. Enable it in Settings → Addons to continue.',
-              )
-            return invokeAddon(window, id, method, input)
+            return invoke(window)
           })
         },
       )
       handle(
         ADDON_CHANNELS.query,
         (event, id: unknown, method: unknown, input: unknown) =>
-          readAfterFileOperation(event, (window) =>
-            invokeAddon(window, id, method, input, 'query'),
+          readAfterFileOperation(
+            event,
+            queuedAddonRequest(id, method, input, 'query'),
           ),
       )
       handle(
@@ -2473,11 +2480,11 @@ if (!app.requestSingleInstanceLock()) {
       ipcMain.handle(
         ADDON_WINDOW_CHANNELS.query,
         (event, method: unknown, input: unknown) => {
-          const { window, addonId } = addonWindowSender(event)
+          const { addonId } = addonWindowSender(event)
           return readAfterFileOperation(
             event,
-            () => invokeAddon(window, addonId, method, input, 'query'),
-            window,
+            queuedAddonRequest(addonId, method, input, 'query'),
+            (sender) => addonWindowSender(sender).window,
           )
         },
       )
@@ -2485,10 +2492,10 @@ if (!app.requestSingleInstanceLock()) {
         ADDON_WINDOW_CHANNELS.invoke,
         (event, method: unknown, input: unknown) => {
           const { window, addonId } = addonWindowSender(event)
-          return lockFileOperation(window, () => {
-            addonWindowSender(event)
-            return invokeAddon(window, addonId, method, input)
-          })
+          const invoke = queuedAddonRequest(addonId, method, input, 'invoke')
+          return lockFileOperation(window, () =>
+            invoke(addonWindowSender(event).window),
+          )
         },
       )
       handle(HOTKEY_CHANNELS.get, (event) => {

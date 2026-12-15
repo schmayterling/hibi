@@ -287,7 +287,9 @@ async function create(
   try {
     await window.loadURL(url)
   } catch (error) {
-    destroy(entry)
+    // A failed opening has no placement to remember or close to announce.
+    if (entries.get(windowKey) === entry) entries.delete(windowKey)
+    if (!window.isDestroyed()) window.destroy()
     throw error
   }
   await testPause('addon-window-loaded')

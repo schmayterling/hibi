@@ -996,10 +996,10 @@ async function lockFileOperation<T>(
 async function readAfterFileOperation<T>(
   event: IpcMainInvokeEvent,
   read: (window: BrowserWindow) => Promise<T>,
-  sender = trustedWindow,
+  window = trustedWindow(event),
 ) {
   while (fileOperation) await fileOperation.catch(() => undefined)
-  return read(sender(event))
+  return read(window)
 }
 
 function queuedAddonRequest(
@@ -2407,11 +2407,12 @@ if (!app.requestSingleInstanceLock()) {
       )
       handle(
         ADDON_CHANNELS.query,
-        (event, id: unknown, method: unknown, input: unknown) =>
-          readAfterFileOperation(
-            event,
-            queuedAddonRequest(id, method, input, 'query'),
-          ),
+        (event, id: unknown, method: unknown, input: unknown) => {
+          const query = queuedAddonRequest(id, method, input, 'query')
+          return readAfterFileOperation(event, () =>
+            query(trustedWindow(event)),
+          )
+        },
       )
       handle(
         ADDON_CHANNELS.profile,
@@ -2480,11 +2481,12 @@ if (!app.requestSingleInstanceLock()) {
       ipcMain.handle(
         ADDON_WINDOW_CHANNELS.query,
         (event, method: unknown, input: unknown) => {
-          const { addonId } = addonWindowSender(event)
+          const { window, addonId } = addonWindowSender(event)
+          const query = queuedAddonRequest(addonId, method, input, 'query')
           return readAfterFileOperation(
             event,
-            queuedAddonRequest(addonId, method, input, 'query'),
-            (sender) => addonWindowSender(sender).window,
+            () => query(addonWindowSender(event).window),
+            window,
           )
         },
       )

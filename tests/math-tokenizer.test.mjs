@@ -203,7 +203,12 @@ test('the math addon exports headings after an unclosed block when block math is
     appType: 'custom',
   })
   t.after(() => server.close())
-  const { startMath } = await server.ssrLoadModule('/src/addons/math/engine.ts')
+  const { default: addon } = await server.ssrLoadModule(
+    '/src/addons/math/index.ts',
+  )
+  const { formattedRegistry } = await server.ssrLoadModule(
+    '/src/renderer/src/formatted-registry.ts',
+  )
   // Export renders synchronously; no formula is mounted for observation.
   const observers = ['IntersectionObserver', 'ResizeObserver']
   const previous = observers.map((name) => globalThis[name])
@@ -215,22 +220,30 @@ test('the math addon exports headings after an unclosed block when block math is
   )
   let flavor
   let blocks = false
-  t.after(
-    startMath({
-      editor: {
-        registerSyntax() {},
-        registerSource() {},
-        registerFlavor(value) {
-          flavor = value
-        },
-        isSyntaxEnabled: () => blocks,
-        onDocumentChange() {},
+  const context = {
+    editor: {
+      registerDocumentFormat() {},
+      registerDocumentSyntax() {},
+      registerCodeLanguage() {},
+      registerSyntax() {},
+      registerSource() {},
+      registerFlavor(value) {
+        flavor = value
       },
-      styles: { register() {} },
-      commands: { register() {} },
-      toolbar: { register: () => ({ update() {} }) },
-    }),
-  )
+      isSyntaxEnabled: () => blocks,
+      onDocumentChange() {},
+    },
+    styles: { register() {} },
+    commands: { register() {} },
+    toolbar: { register: () => ({ update() {} }) },
+  }
+  const initial = formattedRegistry.entries()
+  const loading = addon.start(context)
+  addon.stop()
+  await loading
+  assert.deepEqual(formattedRegistry.entries(), initial)
+  t.after(() => addon.stop())
+  await addon.start(context)
   const parser = new Marked(...flavor.export.extensions)
   const source = '$$\n**bold**\n\n# after\n'
   assert.match(parser.parse(source), /<strong>bold<\/strong>/)

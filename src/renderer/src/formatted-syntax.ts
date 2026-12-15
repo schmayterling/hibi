@@ -544,6 +544,22 @@ function hidden(element: HTMLElement) {
   )
 }
 
+/** Parse ahead when unparsed text comes within half the reach. */
+function idleWindow(
+  tree: Tree,
+  { from, to }: Demand,
+  chunkSize: number,
+): Demand | null {
+  const reach = 16 * chunkSize
+  const start = Math.max(0, from - reach / 2)
+  const end = Math.min(tree.length, to + reach / 2)
+  if (!uncovered(tree, start, end)) return null
+  return {
+    from: Math.max(0, from - reach),
+    to: Math.min(tree.length, to + reach),
+  }
+}
+
 /** Keeps the parsed region on the viewport, one idle slice at a time. */
 function driver(
   { field, chunkedFor, prefixOf }: ReturnType<typeof syntaxField>,
@@ -778,23 +794,18 @@ function driver(
         const syntax = state.field(field)
         if (!syntax.complete || this.timer !== null || this.idle) return
         const { from, to } = view.viewport
-        const reach = 16 * chunkedFor(state).chunkSize,
-          length = state.doc.length
-        if (!syntax.ahead) {
-          const tried = this.nearFor
-          // Once per tree and viewport, and only when unparsed text comes within half the reach.
-          if (
-            (tried?.tree === syntax.tree &&
-              tried.from === from &&
-              tried.to === to) ||
-            !uncovered(
-              syntax.tree,
-              Math.max(0, from - reach / 2),
-              Math.min(length, to + reach / 2),
-            )
-          )
-            return
-        }
+        const tried = this.nearFor
+        if (
+          !syntax.ahead &&
+          tried?.tree === syntax.tree &&
+          tried.from === from &&
+          tried.to === to
+        )
+          return
+        const window =
+          syntax.ahead?.window ??
+          idleWindow(syntax.tree, view.viewport, chunkedFor(state).chunkSize)
+        if (!window) return
         // A frame, input or other task is pending: wait for a quiet main thread.
         if (deadline.timeRemaining() < 40) {
           this.scheduleNear()
@@ -802,13 +813,7 @@ function driver(
         }
         keepReading(view)
         view.dispatch({
-          effects: parseAhead.of({
-            window: syntax.ahead?.window ?? {
-              from: Math.max(0, from - reach),
-              to: Math.min(length, to + reach),
-            },
-            deadline,
-          }),
+          effects: parseAhead.of({ window, deadline }),
         })
         const parsed = view.state.field(field)
         if (!parsed.ahead) this.nearFor = { tree: parsed.tree, from, to }

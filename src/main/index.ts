@@ -1012,12 +1012,19 @@ function queuedAddonRequest(
     typeof id === 'string' && typeof method === 'string'
       ? currentAddonOwner(id)
       : null
-  if (!owner) throw new Error('Enable this addon in Settings → Addons first.')
+  const inactive = 'Enable this addon in Settings → Addons first.'
+  if (!owner) throw new Error(inactive)
   return (window: BrowserWindow) => {
-    if (!isAddonActivationCurrent(owner.addonId, owner.activationGeneration))
+    if (!isAddonActivationCurrent(owner.addonId, owner.activationGeneration)) {
+      if (
+        kind === 'query' &&
+        getAddonActivationGeneration(owner.addonId) === null
+      )
+        throw new Error(inactive)
       throw new Error(
         'This addon was disabled. Enable it in Settings → Addons to continue.',
       )
+    }
     return invokeAddon(window, owner.addonId, method, input, kind)
   }
 }

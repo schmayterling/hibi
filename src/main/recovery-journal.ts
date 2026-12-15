@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import {
   type FileHandle,
@@ -111,6 +111,8 @@ const restored = new Map<string, Waiting>()
 const owned = [written, restored]
 /** Files a program held when they were to go; each queue turn tries again. */
 const leftover = new Set<string>()
+/** A discard marker covers a whole chain of copies, even after the held file goes. */
+const retired = new Set<string>()
 let dismissed = false
 let writeFailed = false
 const tooLarge = new Set<string>()
@@ -159,11 +161,15 @@ async function drop(file: string) {
 async function dropLeftovers() {
   for (const file of [...leftover]) await drop(file)
 }
+async function retire(id: string) {
+  retired.add(id)
+  await writeFile(join(folder(), `${id}.gone`), '').catch(() => {})
+}
 /** A tab's copy was given up. If a program still holds one of its files, the next launch must not offer it. */
 async function giveUp(id: string, file: string) {
   await drop(file)
   if ([...leftover].some((other) => basename(other).startsWith(id)))
-    await writeFile(join(folder(), `${id}.gone`), '').catch(() => {})
+    await retire(id)
 }
 
 async function readAt(file: FileHandle, position: number, length: number) {
@@ -478,7 +484,10 @@ async function writeCopy(note: UnsavedNote, key: string) {
   }
   tooLarge.delete(note.tabId)
   await mkdir(folder(), { recursive: true, mode: 0o700 })
-  const file = join(folder(), `${note.tabId}.${++generation}.recovery`)
+  let id = previous?.id ?? note.tabId
+  if (retired.has(id)) id = randomUUID()
+  writing = { tabId: note.tabId, id }
+  const file = join(folder(), `${id}.${++generation}.recovery`)
   const handle = await open(file, 'wx', 0o600)
   try {
     const textDigest = createHash('sha256')
@@ -504,7 +513,7 @@ async function writeCopy(note: UnsavedNote, key: string) {
   }
   await handle.close()
   await syncFolder(folder())
-  written.set(note.tabId, { id: note.tabId, key, file, size, name: note.name })
+  written.set(note.tabId, { id, key, file, size, name: note.name })
   if (previous) await drop(previous.file)
   const old = restored.get(note.tabId)
   if (old) {
@@ -545,8 +554,8 @@ async function removeSettled() {
         tooLarge.delete(tabId)
       }
 }
-/** The tab whose copy was last started, which may still be being written. */
-let writing: string | undefined
+/** A slow first write can outlast the wait at quit, before it reaches `written`. */
+let writing: { tabId: string; id: string } | undefined
 /** Writes what changed; returns how many bytes that took. */
 async function writeDue(only?: string) {
   await removeSettled()
@@ -558,11 +567,12 @@ async function writeDue(only?: string) {
     if (only && note.tabId !== only) continue
     const key = noteKey(note)
     if (written.get(note.tabId)?.key === key) continue
-    writing = note.tabId
     try {
       bytes += await writeCopy(note, key)
     } catch (error) {
       failure ??= { error }
+    } finally {
+      writing = undefined
     }
   }
   if (failure) throw failure.error
@@ -653,9 +663,8 @@ export async function recoveryWritten() {
   const gone = new Set<string>()
   for (const copies of owned)
     for (const [tabId, copy] of copies) if (!open.has(tabId)) gone.add(copy.id)
-  if (writing && !open.has(writing)) gone.add(writing)
-  for (const id of gone)
-    await writeFile(join(folder(), `${id}.gone`), '').catch(() => {})
+  if (writing && !open.has(writing.tabId)) gone.add(writing.id)
+  for (const id of gone) await retire(id)
 }
 
 const offeredName = (file: string, now: number) => {

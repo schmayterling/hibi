@@ -314,13 +314,7 @@ function snapshot() {
 }
 function storeTab() {
   if (!activeTabOpen) {
-    if (
-      !source.snapshot().utf16Length &&
-      !path &&
-      !pendingPath &&
-      untitledName === 'untitled.md'
-    )
-      return
+    if (isEmptyTab()) return
     activeTabOpen = true
   }
   const draft = snapshot()
@@ -364,11 +358,13 @@ async function startTab(window: BrowserWindow, reuseEmpty = false) {
   return true
 }
 function isEmptyTab() {
+  const text = source.snapshot()
   return (
     !path &&
     !pendingPath &&
-    !source.snapshot().utf16Length &&
-    untitledName === 'untitled.md'
+    !text.utf16Length &&
+    untitledName === 'untitled.md' &&
+    recovered.get(source) !== text.version
   )
 }
 export function getOpenDocuments() {

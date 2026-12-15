@@ -484,6 +484,7 @@ async function writeCopy(note: UnsavedNote, key: string) {
   }
   tooLarge.delete(note.tabId)
   await mkdir(folder(), { recursive: true, mode: 0o700 })
+  if (keepAfterTimeout && !keepAfterTimeout.has(note.tabId)) return 0
   let id = previous?.id ?? note.tabId
   if (retired.has(id)) id = randomUUID()
   writing = { tabId: note.tabId, id }
@@ -556,6 +557,8 @@ async function removeSettled() {
 }
 /** A slow first write can outlast the wait at quit, before it reaches `written`. */
 let writing: { tabId: string; id: string } | undefined
+/** Only tabs still unsaved at the quit deadline may start files from this batch. */
+let keepAfterTimeout: Set<string> | undefined
 /** Writes what changed; returns how many bytes that took. */
 async function writeDue(only?: string) {
   await removeSettled()
@@ -563,6 +566,7 @@ async function writeDue(only?: string) {
   if (!(await recoverySettings()).keep) return bytes
   // A note that can't be written must not cost the notes after it their copies.
   let failure: { error: unknown } | undefined
+  keepAfterTimeout = undefined
   for (const note of unsavedNotes?.() ?? []) {
     if (only && note.tabId !== only) continue
     const key = noteKey(note)
@@ -660,6 +664,7 @@ export async function recoveryWritten() {
   // A long write outlasted the wait and held removals up: the quit goes on, and
   // what those removals were for must still not come back.
   const open = new Set(unsavedNotes?.().map(({ tabId }) => tabId))
+  keepAfterTimeout = open
   const gone = new Set<string>()
   for (const copies of owned)
     for (const [tabId, copy] of copies) if (!open.has(tabId)) gone.add(copy.id)

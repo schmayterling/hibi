@@ -669,11 +669,12 @@ export function checkClosingTabs({ versions, keepChanged }: ClosingTabs) {
     const draft = id === activeTab ? snapshot() : tabs.get(id)
     if (!draft) throw new Error('This tab is no longer open.')
     if (draft.source.ownsCurrentSnapshot(confirmed)) continue
-    const name = basename(draft.path ?? draft.pendingPath ?? draft.untitledName)
-    const message = `The tab for ${name} stayed open because it changed while Hibi was closing it.`
-    if (!keepChanged) throw new Error(message)
+    const changed = new Error(
+      `The tab for ${basename(draft.path ?? draft.pendingPath ?? draft.untitledName)} stayed open because it changed while Hibi was closing it.`,
+    )
+    if (!keepChanged) throw changed
     versions.delete(id)
-    keepChanged(message)
+    keepChanged(changed.message)
   }
 }
 

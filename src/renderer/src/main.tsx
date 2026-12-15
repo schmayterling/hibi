@@ -90,6 +90,7 @@ import { subscribeDocumentShell } from './document-shell'
 import { EditorToolbar } from './EditorToolbar'
 import { isEditorCommandTargetCurrent } from './editor-command-targets'
 import { focusEditor } from './editor-focus'
+import { focusEditor as focusEditorNow } from './editor-focus-restore'
 import { setEditorCommandMenu } from './editor-interaction-presence'
 import { editorPreferences, useEditorPreference } from './editor-preferences'
 import { editorViewRegistry } from './editor-view-api'
@@ -1083,7 +1084,8 @@ function App() {
       !(active instanceof HTMLElement && active.closest('.settings-screen'))
     )
       return
-    focusEditor()
+    // A deferred focus would take control back from a pane scrolled after Settings closed.
+    focusEditorNow()
   }, [settingsOpen])
   const sidebarViews = [
     ...builtInViews,

@@ -222,6 +222,7 @@ import { manualFetch } from './manual-fetch'
 import { attachMedia } from './media'
 import { notePlacesWritten, rememberNotePlace } from './note-places'
 import { exportPdf, readPdfImage } from './pdf-export'
+import { beginQuit, cancelQuit, quitting } from './quit'
 import {
   getKnownWorkspaces,
   getRecentWorkspaces,
@@ -645,7 +646,6 @@ let fileOperation: Promise<unknown> | null = null
 const pendingFileOperations = new Set<Promise<void>>()
 let closing: 'switching' | 'flushing' | 'committed' | null = null
 let closeAfterSwitch = false
-let quitting = false
 let windowControlsRestartRequested = false
 let recordingHotkey = false
 const globalShortcuts = new GlobalShortcuts(globalShortcut)
@@ -778,7 +778,7 @@ app.on('open-file', (event, path) => {
   queueExternalFiles([path])
 })
 app.on('before-quit', () => {
-  quitting = true
+  beginQuit()
   // With no main window to confirm, kept-alive addon windows must not block quitting.
   if (!mainWindow) releaseAddonWindows()
 })
@@ -1338,7 +1338,7 @@ function createWindow(
   onUpdateInstallFailure(() => {
     if (mainWindow === window && closing === 'committed') closing = null
     allowClose = false
-    quitting = false
+    cancelQuit()
   })
   let confirmingClose = false
   let rendererGone = false
@@ -1456,7 +1456,7 @@ function createWindow(
         checkClosingTabs(confirmed)
         const installed = finishUpdateInstall()
         if (installed === false) {
-          quitting = false
+          cancelQuit()
           return
         }
         closing = 'committed'
@@ -1472,12 +1472,12 @@ function createWindow(
         }
       } else {
         cancelUpdateInstall()
-        quitting = false
+        cancelQuit()
       }
     })()
       .catch((error: unknown) => {
         cancelUpdateInstall()
-        quitting = false
+        cancelQuit()
         dialog.showErrorBox(
           failureTitle,
           error instanceof Error ? error.message : 'Try again.',

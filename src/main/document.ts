@@ -278,18 +278,26 @@ export async function loadDocumentPreferences() {
 
 export async function setTabsEnabled(window: BrowserWindow, enabled: unknown) {
   if (typeof enabled !== 'boolean') throw new Error('Invalid tabs preference.')
-  const closing = enabled
-    ? []
-    : getOpenDocuments().filter((draft) => draft.tabId !== activeTab)
-  for (const draft of closing)
-    if (!(await confirmTabDiscard(window, draft.tabId))) return getDocument()
+  storeTab()
+  const ids = enabled ? [] : [...tabs.keys()].filter((id) => id !== activeTab)
+  const closing = await confirmClosingTabs(window, ids)
+  if (!closing) return getDocument()
+  await flushUndoHistory(window)
+  assertClosingTabsCurrent(closing)
   await writeText(tabsPreferencePath(), JSON.stringify(enabled))
+  try {
+    assertClosingTabsCurrent(closing)
+  } catch (error) {
+    // An edit arrived while the preference was being written.
+    await writeText(tabsPreferencePath(), JSON.stringify(tabsEnabled))
+    throw error
+  }
   tabsEnabled = enabled
   if (!enabled) {
     back = []
     forward = []
   }
-  return removeTabs(window, new Set(closing.map((draft) => draft.tabId)))
+  return forgetTabs(window, closing)
 }
 
 function snapshot() {
@@ -484,6 +492,7 @@ export async function selectDocumentTab(
   id: unknown,
   remember = true,
   refresh: boolean | 'discard' = false,
+  closing?: ClosingTabs,
 ): Promise<DocumentState> {
   storeTab()
   if (typeof id !== 'string' || !tabs.has(id))
@@ -501,6 +510,7 @@ export async function selectDocumentTab(
   const modified = dirty(draft.source, draft.saved)
   const discard = refresh === 'discard'
   const file = draft.path ?? (discard ? draft.pendingPath : null)
+  let refreshed: ReturnType<typeof snapshot> | undefined
   let missing: string | null = null
   if (file && (discard || !modified)) {
     const target = draft.source.snapshot(),
@@ -536,15 +546,17 @@ export async function selectDocumentTab(
       throw new Error('The document changed while switching tabs. Try again.')
     if (changed && content) {
       // Reads can replace the active tab's cached entry while the file loads.
-      tabs.set(id, {
+      refreshed = {
         ...latest,
         source: content,
         saved: content.snapshot(),
         path: file,
         pendingPath: null,
-      })
+      }
     }
   }
+  if (closing) assertClosingTabsCurrent(closing)
+  if (refreshed) tabs.set(id, refreshed)
   if (remember && id !== activeTab) rememberLocation()
   activateTab(id)
   advanceRevision()
@@ -627,6 +639,39 @@ async function confirmTabDiscard(
     refreshDirtyIndicator(window)
   }
 }
+type ClosingTabs = ReadonlyMap<string, SourceSnapshot>
+
+async function confirmClosingTabs(
+  window: BrowserWindow,
+  ids: Iterable<string>,
+) {
+  const closing = new Map<string, SourceSnapshot>()
+  for (const id of ids) {
+    const current = getDocumentSourceFor(id).snapshot()
+    const draft = tabs.get(id)
+    if (!draft) throw new Error('This tab is no longer open.')
+    if (
+      (draft.pendingPath || dirty(draft.source, draft.saved)) &&
+      !(await confirmTabDiscard(window, id))
+    )
+      return null
+    closing.set(id, current)
+  }
+  return closing
+}
+
+/** Journal edits can arrive outside the file-operation lock while a close waits. */
+export function assertClosingTabsCurrent(closing: ClosingTabs) {
+  for (const [id, confirmed] of closing) {
+    const draft = id === activeTab ? snapshot() : tabs.get(id)
+    if (!draft) throw new Error('This tab is no longer open.')
+    if (!draft.source.ownsCurrentSnapshot(confirmed))
+      throw new Error(
+        `The tab for ${basename(draft.path ?? draft.pendingPath ?? draft.untitledName)} stayed open because it changed while Hibi was closing it.`,
+      )
+  }
+}
+
 export async function confirmDiscardAll(
   window: BrowserWindow,
   within?: string,
@@ -634,10 +679,15 @@ export async function confirmDiscardAll(
   const affected = getOpenDocuments().filter(
     (draft) => !within || containsPath(within, draft.file),
   )
-  for (const draft of affected)
-    if (draft.dirty && !(await confirmTabDiscard(window, draft.tabId)))
-      return false
-  return true
+  // An empty editor only appears in the tabs map after its first edit.
+  const empty =
+    !within && !activeTabOpen ? getDocumentSource().snapshot() : null
+  const closing = await confirmClosingTabs(
+    window,
+    affected.map((draft) => draft.tabId),
+  )
+  if (closing && empty) closing.set(empty.document.tabId, empty)
+  return closing
 }
 function containsPath(parent: string, file: string | null) {
   if (!file) return false
@@ -645,45 +695,49 @@ function containsPath(parent: string, file: string | null) {
 }
 async function removeTabs(
   window: BrowserWindow,
-  ids: Set<string>,
+  closing: ClosingTabs,
   preferredTab?: string,
 ) {
   // Saves made in the prompts reach the closing tabs' undo histories first.
   await flushUndoHistory(window)
+  assertClosingTabsCurrent(closing)
   storeTab()
-  if (ids.has(activeTab)) {
+  if (closing.has(activeTab)) {
     const order = [...tabs.keys()]
     const next =
       (preferredTab && tabs.has(preferredTab) ? preferredTab : undefined) ??
-      order.slice(order.indexOf(activeTab) + 1).find((id) => !ids.has(id)) ??
-      order.findLast((id) => !ids.has(id))
-    const closing = source.snapshot()
+      order
+        .slice(order.indexOf(activeTab) + 1)
+        .find((id) => !closing.has(id)) ??
+      order.findLast((id) => !closing.has(id))
     // The tab shown next is checked for outside changes, as a tab switch does.
     if (next)
-      await selectDocumentTab(window, next, false).catch((error: unknown) => {
-        // Edits made meanwhile keep the closing tab open.
-        if (!source.ownsCurrentSnapshot(closing))
-          throw new Error(
-            `The tab for ${basename(path ?? pendingPath ?? untitledName)} stayed open because it changed while Hibi was closing it.`,
+      await selectDocumentTab(window, next, false, false, closing).catch(
+        (error: unknown) => {
+          assertClosingTabsCurrent(closing)
+          // A next tab whose file cannot be checked still shows its text, and
+          // the close says why.
+          if (!tabs.has(next)) throw error
+          activateTab(next)
+          advanceRevision()
+          window.webContents.send(
+            HISTORY_CHANNELS.notice,
+            error instanceof Error ? error.message : String(error),
           )
-        // A next tab whose file cannot be checked still shows its text, and
-        // the close says why.
-        if (!tabs.has(next)) throw error
-        activateTab(next)
-        advanceRevision()
-        window.webContents.send(
-          HISTORY_CHANNELS.notice,
-          error instanceof Error ? error.message : String(error),
-        )
-      })
+        },
+      )
   }
-  for (const id of ids) {
+  return forgetTabs(window, closing)
+}
+
+function forgetTabs(window: BrowserWindow, closing: ClosingTabs) {
+  for (const id of closing.keys()) {
     tabs.delete(id)
     dirtyTabs.delete(id)
   }
-  back = back.filter((id) => !ids.has(id))
-  forward = forward.filter((id) => !ids.has(id))
-  if (ids.has(activeTab)) {
+  back = back.filter((id) => !closing.has(id))
+  forward = forward.filter((id) => !closing.has(id))
+  if (closing.has(activeTab)) {
     activeTab = randomUUID()
     activeTabOpen = false
     clearDocument(window, false)
@@ -709,11 +763,14 @@ export async function closeDocumentTabs(
   if (typeof preferredTab === 'string' && closing.has(preferredTab))
     throw new Error('The preferred tab must remain open.')
   // Confirm in visible order; cancelling any prompt closes nothing.
-  for (const id of tabs.keys())
-    if (closing.has(id) && !(await confirmTabDiscard(window, id))) return null
+  const confirmed = await confirmClosingTabs(
+    window,
+    [...tabs.keys()].filter((id) => closing.has(id)),
+  )
+  if (!confirmed) return null
   return removeTabs(
     window,
-    closing,
+    confirmed,
     typeof preferredTab === 'string' ? preferredTab : undefined,
   )
 }
@@ -744,16 +801,13 @@ export function moveDocumentTab(id: unknown, beforeId: unknown) {
 export async function closeDeletedDocuments(
   window: BrowserWindow,
   parent: string,
+  confirmed: ClosingTabs,
 ) {
   try {
-    return await removeTabs(
-      window,
-      new Set(
-        getOpenDocuments()
-          .filter((draft) => containsPath(parent, draft.file))
-          .map((draft) => draft.tabId),
-      ),
-    )
+    const closing = new Map(confirmed)
+    for (const draft of getOpenDocuments())
+      if (!containsPath(parent, draft.file)) closing.delete(draft.tabId)
+    return await removeTabs(window, closing)
   } finally {
     // Deleted notes' kept undo history goes too, once their closing tabs
     // have sent the steps their last saves left.

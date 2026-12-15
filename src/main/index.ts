@@ -152,6 +152,7 @@ import { fileHeldOpen, fileReadOnly } from './atomic-rename'
 import { autosavePreferences } from './autosave-preferences'
 import { BackgroundMode } from './background'
 import {
+  assertClosingTabsCurrent,
   autosaveDocument,
   closeDocumentTab,
   closeDocumentTabs,
@@ -1422,11 +1423,13 @@ function createWindow(
         hasUnsavedDocuments()
       )
         showMainWindow()
-      if (await confirmDiscardAll(window)) {
+      const confirmed = await confirmDiscardAll(window)
+      if (confirmed) {
         // Saves made in the prompts reach the notes' undo histories first.
         if (journalReady && !rendererGone) await flushUndoHistory(window)
         await undoHistoryWritten()
         await notePlacesWritten()
+        assertClosingTabsCurrent(confirmed)
         const installed = finishUpdateInstall()
         if (installed === false) {
           quitting = false

@@ -1878,6 +1878,75 @@ async function launchHolding(t, prefix, files, channels, profileFiles = {}) {
   return { app, page, editor, paths, idle, commands }
 }
 
+test('an acknowledged inactive edit during close stays open and marks the window dirty', {
+  timeout: 30000,
+}, async (t) => {
+  const { app, page, paths } = await launchHolding(
+    t,
+    'hibi-tab-late-edit-',
+    { 'first.md': 'first' },
+    [],
+  )
+  const first = await page.evaluate(() => window.hibi.getDocument())
+  const next = await page.evaluate(() => window.hibi.newDocument())
+  await app.evaluate(({ BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows()[0]
+    const setEdited = window.setDocumentEdited.bind(window)
+    globalThis.dirtyChanges = []
+    window.setDocumentEdited = (edited) => {
+      globalThis.dirtyChanges.push(edited)
+      setEdited(edited)
+    }
+    // The editor normally replies to the flush before a late edit can arrive.
+    globalThis.hold('undo-history:flushed')
+  })
+  const closing = page
+    .evaluate((id) => window.hibi.closeDocumentTab(id), first.tabId)
+    .then(
+      () => '',
+      (error) => error.message,
+    )
+  await app.evaluate(() => globalThis.held['undo-history:flushed'])
+  const ack = await page.evaluate(
+    (before) =>
+      window.hibi.appendSourceOperation({
+        document: { tabId: before.tabId, revision: before.revision },
+        operationId: 'inactive-during-close',
+        baseVersion: before.contentVersion,
+        contentVersion: before.contentVersion + 1,
+        origin: 'source',
+        historyGroup: 'typing',
+        changes: [{ from: 5, to: 5, insert: ' live' }],
+      }),
+    first,
+  )
+  const dirty = await app.evaluate(() => {
+    globalThis.release['undo-history:flushed']()
+    return globalThis.dirtyChanges.slice()
+  })
+  assert.equal(ack.tabId, first.tabId)
+  const message = await closing
+  await t.test(
+    'the edit updates native dirty state before a metadata read',
+    () => {
+      assert.deepEqual(dirty, [true])
+    },
+  )
+  assert.match(message, /first\.md stayed open because it changed/)
+  assert.equal(
+    (await page.evaluate(() => window.hibi.getDocument())).tabId,
+    next.tabId,
+  )
+  const retained = await page.evaluate(
+    (id) => window.hibi.selectDocumentTab(id),
+    first.tabId,
+  )
+  assert.equal(retained.markdown, 'first live')
+  assert.equal(retained.dirty, true)
+  assert.equal(retained.contentVersion, ack.contentVersion)
+  assert.equal(await readFile(paths['first.md'], 'utf8'), 'first')
+})
+
 test('a tab queued behind Save switches without closing newer Settings history', {
   timeout: 30000,
 }, async (t) => {

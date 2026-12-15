@@ -1026,7 +1026,8 @@ export async function deleteKnownWorkspace(
     containsAppPath
   )
     throw new Error('This folder cannot be moved to Trash from Hibi.')
-  if (!(await confirmDiscardAll(window, item.path))) return false
+  const confirmed = await confirmDiscardAll(window, item.path)
+  if (!confirmed) return false
   const removedCaches = new Set([item.id])
   let stopping: Promise<void> | undefined
   if (root === item.path || root?.startsWith(`${item.path}${sep}`)) {
@@ -1034,7 +1035,7 @@ export async function deleteKnownWorkspace(
     if (currentId) removedCaches.add(currentId)
   }
   await shell.trashItem(item.path)
-  await closeDeletedDocuments(window, item.path)
+  await closeDeletedDocuments(window, item.path, confirmed)
   if (root === item.path || root?.startsWith(`${item.path}${sep}`)) {
     cancelWorkspaceLoad()
     watcher?.close()

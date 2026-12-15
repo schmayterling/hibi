@@ -962,7 +962,7 @@ test('scrolling up through known code blocks keeps the scroll position and full 
   const session = await harness.context().newCDPSession(harness)
   await session.send('Emulation.setFocusEmulationEnabled', { enabled: true })
   /** How far the scroll position moves by itself after each step up the note. */
-  const scrollUp = (known) =>
+  const scrollUp = (known, source = doc) =>
     harness.evaluate(
       async ({ doc, known }) => {
         const pane = document.querySelector('.rich-pane')
@@ -1025,12 +1025,12 @@ test('scrolling up through known code blocks keeps the scroll position and full 
           heights: [...heights],
         }
       },
-      { doc, known },
+      { doc: source, known },
     )
   for (const classic of [false, true])
     await t.test(
       classic ? '15px scrollbars' : 'native scrollbars',
-      async () => {
+      async (scrollbars) => {
         await harness.reload()
         await harness.waitForFunction(() => !!window.livePreview)
         const style = classic
@@ -1065,6 +1065,17 @@ test('scrolling up through known code blocks keeps the scroll position and full 
           // has transient movement from parsing and measuring code.
           assert.deepEqual(known.moved, Array(known.moved.length).fill(0))
           assert.deepEqual(known.heights, [known.height])
+          await scrollbars.test(
+            'an unclosed fence keeps its scrollbar at the end of the note',
+            async () => {
+              const rows = Array(150).fill('x'.repeat(160))
+              const open = await scrollUp(
+                false,
+                `First paragraph.\n\n~~~\n${rows.join('\n')}`,
+              )
+              assert.deepEqual(open.heights, [open.height])
+            },
+          )
         } finally {
           if (style) await style.evaluate((node) => node.remove())
         }

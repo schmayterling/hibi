@@ -40,15 +40,27 @@ const patches = [
   // The bottom of a wrapper (such as a code box's horizontal scrollbar)
   // counts toward the next line. When a virtual gap starts in the wrapper,
   // the scan stops at the gap and would miss the wrapper's bottom edge.
+  // A wrapper through the last line of the gap has no following line there
+  // to carry that height. Subtracting it would shorten an unclosed fence.
   [
     `                if (pos > to)
                     break;
                 let child = tile.children[i], end = pos + child.length;`,
     `                let child = tile.children[i], end = pos + child.length;
                 if (pos > to) {
-                    if (measureBounds && i == tile.children.length - 1
-                        && child.isWidget() && child.widget instanceof BlockGapWidget)
-                        spaceAbove += measureBounds.bottom - child.dom.getBoundingClientRect().bottom;
+                    if (!measureBounds || i != tile.children.length - 1 ||
+                        !child.isWidget() || !(child.widget instanceof BlockGapWidget))
+                        break;
+                    let below = measureBounds.bottom - child.dom.getBoundingClientRect().bottom;
+                    if (below <= 0)
+                        break;
+                    let last = this.view.state.doc.lineAt(end).from;
+                    for (let wrap = RangeSet.iter(this.blockWrappers, pos); wrap.value && wrap.from <= pos; wrap.next()) {
+                        if (wrap.to < last && tile.wrapper.eq(wrap.value)) {
+                            spaceAbove += below;
+                            break;
+                        }
+                    }
                     break;
                 }`,
   ],

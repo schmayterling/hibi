@@ -420,15 +420,17 @@ export function MarkdownEditor({
     if (pendingAnchor.current !== null)
       setAnchor({ target: pendingAnchor.current })
   }
-  // A link to a heading through a note's file, this note's too, reopens the
-  // note, so the view the link shows moves to the heading.
+  // A file link can arrive before the new editor registers its selection.
+  // Keep the destination until the pane that will move the caret is ready.
+  const targetReady = findTarget === 'rich' ? formattedReady : sourceReady
   const followedAnchor = useRef<typeof linkAnchor>(null)
   // biome-ignore lint/correctness/useExhaustiveDependencies: each link is followed once, when its note shows.
   useEffect(() => {
-    if (!linkAnchor || followedAnchor.current === linkAnchor) return
+    if (!linkAnchor || !targetReady || followedAnchor.current === linkAnchor)
+      return
     followedAnchor.current = linkAnchor
     followLink(linkAnchor.anchor)
-  }, [linkAnchor])
+  }, [linkAnchor, targetReady])
   const richView = () => {
     const element = content.current?.querySelector<HTMLElement>(
       '.rich-pane .cm-content',

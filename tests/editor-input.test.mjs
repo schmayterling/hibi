@@ -1184,40 +1184,66 @@ test('cut over a native table pick copies as copy does and deletes as Delete doe
       await page.keyboard.press('ControlOrMeta+z')
       await waitForInputSource(page, source)
     })
-  await t.test('synthetic cut does not create user activation', async () => {
-    const source = note.replace('before', 'before' + crypto.randomUUID())
-    const { app, page, rich } = await openInputFixture(source)
-    await pick(
-      page,
-      rich,
-      source,
-      [source.slice(0, source.indexOf('\n')), 3],
-      ['abc', 1],
-      false,
-    )
-    const sentinel = 'hibi-cut-untrusted-' + crypto.randomUUID()
-    await app.evaluate(
-      ({ clipboard }, sentinel) => clipboard.writeText(sentinel),
-      sentinel,
-    )
-    await expireActivation(app)
-    const active = await app.evaluate(({ BrowserWindow }) =>
-      BrowserWindow.getAllWindows()[0].webContents.executeJavaScript(
-        `document.querySelector('.rich-pane [aria-label="Document editor"]')
-          .cmTile.root.view.contentDOM.dispatchEvent(new ClipboardEvent('cut', {
-            bubbles: true, cancelable: true, clipboardData: new DataTransfer()
-          }));
-        navigator.userActivation.isActive`,
+  for (const [name, active] of [
+    ['synthetic cut does not create user activation', false],
+    [
+      'synthetic cut cannot use a recent keypress to copy and delete a pick',
+      true,
+    ],
+  ])
+    await t.test(name, async () => {
+      const source = note.replace('before', 'before' + crypto.randomUUID())
+      const { app, page, rich } = await openInputFixture(source)
+      await pick(
+        page,
+        rich,
+        source,
+        [source.slice(0, source.indexOf('\n')), 3],
+        ['abc', 1],
         false,
-      ),
-    )
-    assert.equal(active, false)
-    assert.equal(
-      await app.evaluate(({ clipboard }) => clipboard.readText()),
-      sentinel,
-    )
-    assert.equal((await acceptedInput(page)).markdown, source)
-  })
+      )
+      if (active) await page.keyboard.press('Shift')
+      else await expireActivation(app)
+
+      // Another app can change the clipboard while activation expires.
+      // Bracket just the cut, without granting the page a new gesture.
+      const result = await app.evaluate(
+        async ({ BrowserWindow, clipboard }, sentinel) => {
+          const { webContents } = BrowserWindow.getAllWindows()[0]
+          await clipboard.writeText(sentinel)
+          const ready = (await clipboard.readText()) === sentinel
+          const activation = await webContents.executeJavaScript(
+            `(() => {
+              const before = navigator.userActivation.isActive
+              document.querySelector('.rich-pane [aria-label="Document editor"]')
+                .cmTile.root.view.contentDOM.dispatchEvent(new ClipboardEvent('cut', {
+                  bubbles: true, cancelable: true, clipboardData: new DataTransfer()
+                }))
+              return [before, navigator.userActivation.isActive]
+            })()`,
+            false,
+          )
+          return {
+            ready,
+            activation,
+            unchanged: (await clipboard.readText()) === sentinel,
+          }
+        },
+        `hibi-cut-untrusted-${crypto.randomUUID()}`,
+      )
+      assert.equal(
+        result.ready,
+        true,
+        'the clipboard holds the marker before cut',
+      )
+      assert.deepEqual(result.activation, [active, active])
+      assert.equal(
+        result.unchanged,
+        true,
+        'the clipboard still holds the marker after cut',
+      )
+      assert.equal((await acceptedInput(page)).markdown, source)
+    })
   for (const mode of ['blocked', 'empty'])
     for (const what of ['into', 'rows'])
       for (const menu of [false, true])

@@ -3703,6 +3703,8 @@ const tableEditing = ViewPlugin.fromClass(
       const { view } = this
       if (!view.state.field(pickedTable)) return
       event.preventDefault()
+      // A synthetic cut can still use a recent keypress's activation for copy.
+      if (!event.isTrusted) return
       const doc = view.dom.ownerDocument
       let copied = false
       const takeCopy = (event: ClipboardEvent) => {

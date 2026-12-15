@@ -644,6 +644,7 @@ function resetAddonSessions(): void {
 let fileOperation: Promise<unknown> | null = null
 const pendingFileOperations = new Set<Promise<void>>()
 let closing: 'switching' | 'flushing' | 'committed' | null = null
+let closeAfterSwitch = false
 let quitting = false
 let windowControlsRestartRequested = false
 let recordingHotkey = false
@@ -1197,7 +1198,12 @@ async function ensureDesktopWorkspace() {
           else app.commandLine.appendSwitch('enable-sandbox')
         },
         settled: () => {
-          if (closing === 'switching') closing = null
+          if (closing !== 'switching') return
+          closing = null
+          if (closeAfterSwitch) {
+            closeAfterSwitch = false
+            mainWindow?.close()
+          }
         },
         documents: () => [
           ...new Map(
@@ -1419,6 +1425,11 @@ function createWindow(
     if (confirmingClose) return
     if (background.enabled && !quitting) {
       window.hide()
+      return
+    }
+    // Only the window that survives a workspace switch can confirm the close.
+    if (closing === 'switching') {
+      closeAfterSwitch = true
       return
     }
     confirmingClose = true

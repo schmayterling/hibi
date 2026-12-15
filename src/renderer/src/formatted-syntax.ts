@@ -40,6 +40,7 @@ import {
   type ChunkedMarkdownProbe,
   type ChunkedPartialParse,
   type Demand,
+  parsedChunks,
   spliceBoundaryFragments,
   uncovered,
   unindexedFrom,
@@ -544,7 +545,6 @@ function hidden(element: HTMLElement) {
   )
 }
 
-/** Parse ahead when unparsed text comes within half the reach. */
 function idleWindow(
   tree: Tree,
   { from, to }: Demand,
@@ -554,10 +554,24 @@ function idleWindow(
   const start = Math.max(0, from - reach / 2)
   const end = Math.min(tree.length, to + reach / 2)
   if (!uncovered(tree, start, end)) return null
-  return {
+
+  const window = {
     from: Math.max(0, from - reach),
     to: Math.min(tree.length, to + reach),
   }
+  // Growing a window backwards rebuilds the block. Reuse a buffered suffix
+  // only if it's complete: an unscanned tail can hold more items to renumber.
+  const [current] = parsedChunks(tree, { from, to: from })
+  if (current && current.from <= start) {
+    const blockEnd = current.from + current.chunk.length
+    const before = Math.max(0, from - chunkSize)
+    if (
+      unindexedFrom(tree) !== blockEnd &&
+      !uncovered(tree, before, Math.max(blockEnd, window.to))
+    )
+      return null
+  }
+  return window
 }
 
 /** Keeps the parsed region on the viewport, one idle slice at a time. */

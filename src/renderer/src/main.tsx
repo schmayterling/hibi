@@ -1704,15 +1704,27 @@ function App() {
     try {
       const next = await window.hibi.openWorkspaceFile(path, target)
       if (next) {
+        const split = splitTabsRef.current
         // Reopening can replace edits after the discard prompt, as Open… does.
         await acceptOperationDocument(next, true)
-        // A reused empty tab opens in place. Otherwise complete the split before releasing the queue.
-        if (
-          beside &&
-          shown &&
-          (next.tabId !== shown.tabId || next.id === shown.id)
-        )
-          showRightPane(beside.left, next.tabId, beside.leftMode)
+        const replacedLeft =
+          next.tabId === beside?.left &&
+          next.tabId === shown?.tabId &&
+          next.id !== shown.id
+        if (beside && !replacedLeft) {
+          // Keep the tab chosen at the click, but honor a later view change on that tab.
+          const current = split?.left === beside.left ? split : undefined
+          const rightMode =
+            current?.active === 'left'
+              ? current.leftMode
+              : (current?.rightMode ?? mode)
+          showRightPane(
+            beside.left,
+            next.tabId,
+            current?.leftMode ?? beside.leftMode,
+            rightMode,
+          )
+        }
         const views = addonViews.snapshot()
         const selected = views.instances.find(
           (view) => view.id === views.activeTab,
@@ -1985,9 +1997,14 @@ function App() {
     }
   }
 
-  function showRightPane(left: string, right: string, leftMode: ViewMode) {
+  function showRightPane(
+    left: string,
+    right: string,
+    leftMode: ViewMode,
+    rightMode = mode,
+  ) {
     if (!tabOpen(left) || !tabOpen(right)) return
-    replaceSplit({ left, right, active: 'right', leftMode, rightMode: mode })
+    replaceSplit({ left, right, active: 'right', leftMode, rightMode })
     focusSplitSide.current = 'right'
   }
 

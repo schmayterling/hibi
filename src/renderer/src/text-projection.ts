@@ -1,4 +1,4 @@
-import type { Token } from 'marked'
+import type { Token, Tokens } from 'marked'
 import type { TextProjection } from '../../shared/document-projection.ts'
 import { readFrontmatter } from '../../shared/frontmatter.ts'
 import { cellContent, parseRow } from '../../shared/markdown-table-source.ts'
@@ -57,7 +57,30 @@ export function textProjection(
       from += line.length + 1
     }
   }
-  const visit = (tokens: readonly Token[], raw: string, base: number) => {
+  const visitCell = (cell: Tokens.TableCell, raw: string, start: number) => {
+    if (raw === cell.text) {
+      visit(cell.tokens, raw, start)
+      return
+    }
+    const trimmed = raw.trimStart()
+    const base = start + raw.length - trimmed.length
+    const content = cellContent(trimmed.trimEnd())
+    if (content.text !== cell.text) return
+    // Marked strips the backslash before a pipe. Only literal runs map one to one.
+    visit(cell.tokens, content.text, 0, (text, at) => {
+      for (const part of text.split('|')) {
+        const position = content.source[at]
+        if (part && position !== undefined) append(part, base + position)
+        at += part.length + 1
+      }
+    })
+  }
+  const visit = (
+    tokens: readonly Token[],
+    raw: string,
+    base: number,
+    emit = append,
+  ) => {
     let cursor = 0
     for (const token of tokens) {
       const at = raw.indexOf(token.raw, cursor)
@@ -66,7 +89,7 @@ export function textProjection(
       const start = base + at
       if (['code', 'codespan', 'image', 'html', 'def'].includes(token.type))
         continue
-      if (token.type === 'list') visit(token.items, token.raw, start)
+      if (token.type === 'list') visit(token.items, token.raw, start, emit)
       else if (token.type === 'table') {
         // Marked omits the delimiter row and cells beyond the header width.
         let lineStart = 0
@@ -84,13 +107,11 @@ export function textProjection(
           for (const [column, cell] of row.entries()) {
             const range = cells[column]
             if (!range) break
-            const sourceCell = token.raw.slice(range.from, range.to)
-            if (
-              sourceCell !== cell.text &&
-              cellContent(sourceCell.trim()).text !== cell.text
+            visitCell(
+              cell,
+              token.raw.slice(range.from, range.to),
+              start + range.from,
             )
-              continue
-            visit(cell.tokens, sourceCell, start + range.from)
           }
         }
       } else if (
@@ -114,13 +135,13 @@ export function textProjection(
                       )?.[0].length ?? 0)
                     : 0
         if (token.raw.slice(prefix, prefix + token.text.length) === token.text)
-          visit(token.tokens, token.text, start + prefix)
+          visit(token.tokens, token.text, start + prefix, emit)
       } else if (
         token.type === 'text' &&
         token.raw === token.text &&
         !/[\\&]/.test(token.raw)
       )
-        append(token.text, start)
+        emit(token.text, start)
     }
   }
   visit(lexMarkdown(source), source, offset)

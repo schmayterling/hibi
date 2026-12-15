@@ -221,14 +221,13 @@ export class RenderedTextIndex {
       config.prefix !== prefix ||
       config.textFeatures.some((id) => !textFeatures.has(id))
     )
-      throw new Error('Formatted find configuration is unsupported.')
+      throw new UnsupportedRenderedFind()
     const base = boundaryParser({
       ...config,
       syntax: config.textSyntax ?? config.syntax,
     })
     const inline = boundaryInlineParser(config)
-    if (!base || !inline)
-      throw new Error('Formatted find configuration is unsupported.')
+    if (!base || !inline) throw new UnsupportedRenderedFind()
     this.#source = source
     this.#referenceResolver = references
     this.prefix = prefix

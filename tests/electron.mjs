@@ -558,7 +558,10 @@ export const electron = {
     stopAtFileLimit(launched, async (child, signal) => {
       if (process.platform !== 'win32' || host !== electronHost)
         return host.stopElectronTree(child)
-      // The file's fallback timer has to run even when taskkill stalls.
+      // At the cutoff the worker exits before an async rejection can run.
+      signal.addEventListener('abort', () => killElectron(child), {
+        once: true,
+      })
       try {
         await execute('taskkill', taskkillArgs(child), {
           windowsHide: true,

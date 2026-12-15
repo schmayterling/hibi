@@ -6,13 +6,8 @@ const limit = Number(process.env.CI_FILE_LIMIT_MS) || 20 * 60 * 1000
 const apps = new Set()
 let stopping
 
-function finish() {
-  stopping.abort()
-  process.exit(1)
-}
-
 function finishIfEmpty() {
-  if (!apps.size) finish()
+  if (!apps.size) process.exit(1)
 }
 
 export function stopAtFileLimit(child, stopTree) {
@@ -23,16 +18,20 @@ export function stopAtFileLimit(child, stopTree) {
   )
     return
   const stop = async () => {
+    // The app can exit while its tree command is still stopping descendants.
+    const exited = new Promise((resolve) => child.once('exit', resolve))
     try {
       await stopTree(child, stopping.signal)
     } catch (error) {
       console.error('Failed to stop Electron', child.pid, error)
     }
+    await exited
+    apps.delete(stop)
+    setImmediate(finishIfEmpty)
   }
   apps.add(stop)
   child.once('exit', () => {
-    apps.delete(stop)
-    if (stopping) setImmediate(finishIfEmpty)
+    if (!stopping) apps.delete(stop)
   })
   if (stopping) void stop()
 }
@@ -47,6 +46,9 @@ if (process.env.NODE_TEST_CONTEXT)
     process.exitCode = 1
     stopping = new AbortController()
     finishIfEmpty()
-    setTimeout(finish, 1000)
-    for (const stop of apps) void stop()
+    setTimeout(() => {
+      stopping.abort()
+      process.exit(1)
+    }, 1000)
+    for (const stop of [...apps]) void stop()
   }, limit).unref()

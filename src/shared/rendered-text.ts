@@ -326,7 +326,10 @@ export class RenderedTextIndex {
       if (tree) return tree
     }
   }
-  *#window(at: number, retain = true): Generator<void, Window> {
+  *#window(
+    at: number,
+    project?: (range: RenderedRange) => PartialParse,
+  ): Generator<void, Window> {
     if (at >= this.#syntaxInput.length)
       return { from: at, to: this.length, frames: [], nodes: 0 }
     const width = this.#windowSize
@@ -336,14 +339,15 @@ export class RenderedTextIndex {
       (value) => value.from <= from && value.to >= to,
     )
     if (found) return found
-    const tree = yield* this.#advance(
-      this.#parser.startChunkedParse(
-        this.#syntaxInput,
-        this.#fragments,
-        { from, to },
-        this.prefix,
-      ),
-    )
+    const parse = project
+      ? project({ from, to })
+      : this.#parser.startChunkedParse(
+          this.#syntaxInput,
+          this.#fragments,
+          { from, to },
+          this.prefix,
+        )
+    const tree = yield* this.#advance(parse)
     const frames = parsedChunks(tree, { from, to })
     let coveredTo = to
     for (const frame of frames)
@@ -359,7 +363,7 @@ export class RenderedTextIndex {
     }
     this.#maximumWindowNodes = Math.max(this.#maximumWindowNodes, nodes)
     const result = { from, to: coveredTo, frames, nodes }
-    if (retain) {
+    if (!project) {
       this.#windows.push(result)
       if (this.#windows.length > 2) this.#windows.shift()
     }
@@ -427,9 +431,14 @@ export class RenderedTextIndex {
     this.#mask.resetLeaves()
     const width = this.#windowSize
     const end = this.#syntaxInput.length
+    const project = this.#parser.projection(
+      this.#syntaxInput,
+      this.#fragments,
+      this.prefix,
+    )
     let from = 0
     while (from < end) {
-      const { frames, to: coveredTo } = yield* this.#window(from, false)
+      const { frames, to: coveredTo } = yield* this.#window(from, project)
       // A later line can close emphasis beyond the parser's lookahead.
       // Only reuse the first parse when it covers one complete physical line.
       const singleLine =

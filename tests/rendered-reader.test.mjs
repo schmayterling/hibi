@@ -45,6 +45,12 @@ test('list projection derives line bounds without per-item source tree seeks', (
     JSON.stringify({ length: text.length, seeks, counters: index.counters() }),
   )
   assert.ok(seeks <= Math.ceil(text.length / 4096) * 10, String(seeks))
+  // A forward scan of plain list items has a budget of two operations per source unit.
+  const { operations } = index.counters()
+  assert.ok(
+    operations <= text.length * 2,
+    `${operations} operations for ${text.length} units`,
+  )
   assert.ok(
     index.counters().maximumWindowNodes <= 49152,
     JSON.stringify(index.counters()),

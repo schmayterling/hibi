@@ -358,22 +358,33 @@ export function windowsProcesses(lineages, rows, now, tag, uncertain) {
       seen.add(entry)
       const { created: born, parentCreated } = entry
       entry = known.get(entry.parent)?.findLast((item) => item.created <= born)
-      // A child can outlive its parent. Allow a second from the last
-      // scan that saw the parent, cut short by the runner's known exit.
-      if (!entry || born > entry.seen + 1000) return
+      if (!entry) return
+      if (entry.ended !== undefined && born > entry.ended) return 'other'
+      const together = parentCreated === entry.created
+      if (born > entry.seen + 1000) {
+        // A slow stop can lose the parent before it opens a handle.
+        // Its completion bounds the gap but cannot prove ownership.
+        if (entry.stopBefore === undefined || born >= entry.stopBefore) return
+        if (!together) verified = false
+      }
       if (entry.parent === process.pid) {
-        if (born > exited) return 'other'
-      } else if (born >= entry.seen && parentCreated !== entry.created) {
+        // The runner's exit event has only millisecond precision.
+        if (entry.ended === undefined && born > exited) {
+          if (Math.floor(born) > exited) return 'other'
+          if (!together) verified = false
+        }
+      } else if (born >= entry.seen && !together) {
         // A worker's id may have changed hands between scans. The grace
         // period can identify a possible leak, but cannot justify a signal.
         verified = false
       }
     }
+    const runnerEnd = entry.ended ?? exited
     if (
       entry.pid !== runner ||
       (entry.seen < since && entry.created < since) ||
-      entry.first >= exited ||
-      entry.created > exited
+      entry.first >= runnerEnd ||
+      entry.created > runnerEnd
     )
       return 'other'
     return verified ? 'owned' : 'possible'
@@ -564,9 +575,15 @@ export async function runCI({ dev = false } = {}) {
       }),
     ]).finally(() => clearTimeout(timer))
   }
-  const capture = async (command, args, seconds = lookLimit) => {
-    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'ignore'] })
+  const capture = async (command, args, seconds = lookLimit, input) => {
+    const child = spawn(command, args, {
+      stdio: [input ? 'pipe' : 'ignore', 'pipe', 'ignore'],
+    })
     const output = new Promise((settle, fail) => {
+      if (input) {
+        child.stdin.once('error', fail)
+        child.stdin.end(input)
+      }
       let text = ''
       child.stdout.on('data', (chunk) => {
         text += chunk
@@ -594,6 +611,19 @@ export async function runCI({ dev = false } = {}) {
   // PowerShell's first start on a fresh runner can take over 20 s while it
   // builds its module cache (actions/runner-images#8380): until a look comes
   // back, looks get longer, so that start isn't charged to the first files.
+  // Keep the microseconds in CIM timestamps. A process can start and
+  // its parent can exit within the same millisecond.
+  const windowsTime = `
+function Get-CiTime([DateTime] $Value) {
+  $time = [DateTimeOffset]::new($Value)
+  "$($time.ToUnixTimeMilliseconds()).$($time.ToString('ffffff').Substring(3))"
+}
+`
+  const processTime = (value) =>
+    /^\d+(?:\.\d{3})?$/.test(value) &&
+    Number(value) <= Number.MAX_SAFE_INTEGER / 1000
+      ? Number(value)
+      : Number.NaN
   let warm = false
   const windowsLook = () =>
     capture(
@@ -603,7 +633,12 @@ export async function runCI({ dev = false } = {}) {
         '-NonInteractive',
         '-Command',
         // A process with no start time, as the idle one can be, is left out.
-        'Get-CimInstance Win32_Process | Where-Object { $_.CreationDate } | ForEach-Object { "$($_.ProcessId)`t$($_.ParentProcessId)`t$([DateTimeOffset]::new($_.CreationDate).ToUnixTimeMilliseconds())`t$($_.Name)" }',
+        `${windowsTime}
+Get-CimInstance Win32_Process |
+  Where-Object { $_.CreationDate } |
+  ForEach-Object {
+    "$($_.ProcessId)\`t$($_.ParentProcessId)\`t$(Get-CiTime $_.CreationDate)\`t$($_.Name)"
+  }`,
       ],
       warm ? lookLimit : 120,
     ).then((output) => {
@@ -616,10 +651,14 @@ export async function runCI({ dev = false } = {}) {
           const row = {
             pid: Number(pid),
             parent: Number(parent),
-            created: Number(created),
+            created: processTime(created),
             name: name.join('\t'),
           }
-          if (![row.pid, row.parent, row.created].every(Number.isSafeInteger))
+          if (
+            !Number.isSafeInteger(row.pid) ||
+            !Number.isSafeInteger(row.parent) ||
+            !Number.isFinite(row.created)
+          )
             throw new Error(
               `powershell.exe gave an unreadable line: ${line.slice(0, 80)}`,
             )
@@ -634,10 +673,96 @@ export async function runCI({ dev = false } = {}) {
     const scan = windowsLook()
     pendingLooks.add(scan)
     try {
-      return windowsProcesses(lineages, await scan, now, tag, uncertain)
+      const found = windowsProcesses(lineages, await scan, now, tag, uncertain)
+      if (!uncertain) return found
+      // Keep the lifetime chosen by this scan across any later scans.
+      const { known } = lineages.get(tag)
+      return found.map((row) => ({
+        ...row,
+        lifetime: known.get(row.pid).at(-1),
+      }))
     } finally {
       pendingLooks.delete(scan)
     }
+  }
+  // A child may be born after the last scan but before we stop its
+  // parent. Pin the handles before stopping any of them, so a parent
+  // exiting also can't take away our evidence of a worker's lifetime.
+  const stopWindows = async (found) => {
+    const targets = new Map(found.map(({ pid, lifetime }) => [pid, lifetime]))
+    const input = found
+      .map(({ pid, lifetime }) => `${pid}:${lifetime.created.toFixed(3)}`)
+      .join(',')
+    const output = await capture(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `${windowsTime}
+$ErrorActionPreference = 'Stop'
+$targets = @{}
+foreach ($item in [Console]::In.ReadToEnd().Split(',')) {
+  $id, $birth = $item.Split(':')
+  try {
+    $p = [Diagnostics.Process]::GetProcessById([int]$id)
+    $null = $p.Handle
+    if ((Get-CiTime $p.StartTime) -eq $birth) {
+      $targets[$id] = $p
+    } else {
+      $p.Dispose()
+    }
+  } catch [ArgumentException], [InvalidOperationException] {
+    continue
+  } catch {
+    "$id\`terror"
+  }
+}
+$missed = @{}
+foreach ($id in $targets.Keys) {
+  try { $targets[$id].Kill() } catch { $missed[$id] = $true }
+}
+foreach ($id in $targets.Keys) {
+  $p = $targets[$id]
+  try {
+    if ($missed[$id] -and -not $p.HasExited) {
+      "$id\`terror"
+      continue
+    }
+    $p.WaitForExit()
+    "$id\`t$(Get-CiTime $p.ExitTime)"
+  } catch {
+    "$id\`terror"
+  } finally {
+    $p.Dispose()
+  }
+}`,
+      ],
+      lookLimit,
+      input,
+    )
+    const failed = []
+    for (const line of output.split(/\r?\n/).filter(Boolean)) {
+      const [pid, time] = line.split('\t')
+      const lifetime = targets.get(Number(pid))
+      if (lifetime && time === 'error') {
+        failed.push(pid)
+        continue
+      }
+      const end = processTime(time)
+      if (!lifetime || !Number.isFinite(end) || end < lifetime.created)
+        throw new Error('powershell.exe gave an invalid process exit time')
+      lifetime.ended = end
+      lifetime.seen = Math.max(lifetime.seen, end)
+    }
+    const stopBefore = Date.now() + 1
+    for (const lifetime of targets.values()) {
+      if (lifetime.ended === undefined) lifetime.stopBefore = stopBefore
+    }
+    if (failed.length)
+      throw new Error(
+        `powershell.exe could not stop or verify ${failed.join(', ')}`,
+      )
   }
   let windowsLooks
   const follow = (tag, child, since) => {
@@ -776,7 +901,8 @@ export async function runCI({ dev = false } = {}) {
   // Kills what the file owns until two looks in a row find nothing. A process born mid-kill carries the tag too, so the next
   // look finds it. Resolves to what was left after a clean exit, what outlived
   // the kill, and any reason it couldn't tell.
-  const cleanUp = async (tag, runner, exited) => {
+  const cleanUp = async (tag, child, exited) => {
+    const runner = child.pid
     const left = new Map()
     const uncertain = new Map()
     let found = []
@@ -800,7 +926,19 @@ export async function runCI({ dev = false } = {}) {
         // A later snapshot can be the first to identify a child as ours.
         if (exited) for (const row of found) left.set(row.pid, row)
         quiet = found.length ? 0 : quiet + 1
-        if (process.platform === 'darwin' && (!exited || cancelled))
+        if (process.platform === 'win32' && found.length) {
+          try {
+            await stopWindows(found)
+          } catch (error) {
+            // A failed stop cannot authorize a second attempt by numeric id.
+            if (!exited) child.kill('SIGKILL')
+            return {
+              left: [...left.values()],
+              outlived: [],
+              error: error.message,
+            }
+          }
+        } else if (process.platform === 'darwin' && (!exited || cancelled))
           await stopMacTree(found)
         else for (const { pid } of found) signal(pid, 'SIGKILL')
         if (found.length) await pause(50)
@@ -902,7 +1040,7 @@ export async function runCI({ dev = false } = {}) {
         let stopping
         const stop = (exited = false) => {
           stopping ??= child.pid
-            ? cleanUp(tag, child.pid, exited)
+            ? cleanUp(tag, child, exited)
             : Promise.resolve(cleanup)
           return stopping
         }

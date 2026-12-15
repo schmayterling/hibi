@@ -1,35 +1,65 @@
-import { useEffect, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import type { DocumentState } from '../../shared/desktop'
 
 type Destination = Pick<DocumentState, 'tabId' | 'revision'> & {
   anchor: string
 }
 
-/** A link to a file belongs to the revision that the link opened. */
+/** A file link can be claimed once, even if its destination opens in two panes. */
 export function useLinkDestination() {
-  const [link, open] = useState<Destination | null>(null)
+  const [link, setLink] = useState<Destination | null>(null)
+  const pending = useRef<Destination | null>(null)
+  const open = (destination: Destination) => {
+    pending.current = destination
+    setLink(destination)
+  }
+  const take = useCallback(() => {
+    if (!link || pending.current !== link) return null
+    pending.current = null
+    setLink(null)
+    return link.anchor
+  }, [link])
   const forPane = (active: boolean, document: DocumentState) =>
     active &&
     link?.tabId === document.tabId &&
     link.revision === document.revision
-      ? link
+      ? take
       : null
   return { open, forPane }
 }
 
+/** User input takes precedence while the target pane or its outline loads. */
 export function usePendingLink(
-  linkAnchor: { anchor: string } | null | undefined,
+  take: (() => string | null) | null | undefined,
   targetReady: boolean,
   followLink: (href: string) => void,
+  readingHeading: boolean,
+  cancelHeading: () => void,
 ) {
-  // A file link can arrive before the new editor registers its selection.
-  // Keep the destination until the pane that will move the caret is ready.
-  const followedAnchor = useRef<typeof linkAnchor>(null)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each link is followed once, when its note shows.
+  useLayoutEffect(() => {
+    if (!take && !readingHeading) return
+    const cancel = () => {
+      take?.()
+      cancelHeading()
+    }
+    document.addEventListener('pointerdown', cancel, true)
+    document.addEventListener('keydown', cancel, true)
+    document.addEventListener('beforeinput', cancel, true)
+    return () => {
+      document.removeEventListener('pointerdown', cancel, true)
+      document.removeEventListener('keydown', cancel, true)
+      document.removeEventListener('beforeinput', cancel, true)
+    }
+  }, [take, readingHeading, cancelHeading])
   useEffect(() => {
-    if (!linkAnchor || !targetReady || followedAnchor.current === linkAnchor)
-      return
-    followedAnchor.current = linkAnchor
-    followLink(linkAnchor.anchor)
-  }, [linkAnchor, targetReady])
+    if (!targetReady || !take) return
+    const anchor = take()
+    if (anchor !== null) followLink(anchor)
+  }, [take, targetReady, followLink])
 }

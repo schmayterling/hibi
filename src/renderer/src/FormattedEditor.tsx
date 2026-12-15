@@ -97,8 +97,8 @@ export type MarkdownEditorProps = {
   onOutlineUnavailable?: (reason: string | null) => void
   onActiveOutline: (id: string | null) => void
   outlineTarget: OutlineRequest | null
-  /** A heading destination, such as `#setup`, from a link that opened this note. */
-  linkAnchor?: { anchor: string } | null
+  /** Claim the link that opened this note when its editor is ready. */
+  takeLink?: (() => string | null) | null
   outlineActive: boolean
 }
 
@@ -130,7 +130,7 @@ export function MarkdownEditor({
   onOutlineUnavailable,
   onActiveOutline,
   outlineTarget,
-  linkAnchor,
+  takeLink,
   outlineActive,
 }: MarkdownEditorProps) {
   const markdownDocument = format?.editing === 'markdown'
@@ -421,10 +421,18 @@ export function MarkdownEditor({
     if (pendingAnchor.current !== null)
       setAnchor({ target: pendingAnchor.current })
   }
+  const placed = useRef(false)
+  const cancelLink = useCallback(() => {
+    placed.current = true
+    pendingAnchor.current = null
+    setAnchor(null)
+  }, [])
   usePendingLink(
-    linkAnchor,
+    takeLink,
     findTarget === 'rich' ? formattedReady : sourceReady,
     followLink,
+    anchor !== null,
+    cancelLink,
   )
   const richView = () => {
     const element = content.current?.querySelector<HTMLElement>(
@@ -511,7 +519,6 @@ export function MarkdownEditor({
   // the caret moved, or the focus is outside the editor or on a control in its
   // formatted pane: one the reader reached, or an addon's editor above the
   // text focused itself.
-  const placed = useRef(false)
   useEffect(() => {
     if (!autoFocus || placed.current || !formattedReady) return
     placed.current = true

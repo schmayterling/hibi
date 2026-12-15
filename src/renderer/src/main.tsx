@@ -3092,7 +3092,7 @@ function App() {
               }
               onActiveOutline={paneReports[side].activeOutline}
               outlineTarget={active ? outlineTarget : null}
-              linkAnchor={linkDestination.forPane(active, paneDocument)}
+              takeLink={linkDestination.forPane(active, paneDocument)}
               document={paneDocument}
               format={paneFormat}
               formatName={paneSourceName}

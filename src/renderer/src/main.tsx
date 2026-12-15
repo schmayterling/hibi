@@ -1702,9 +1702,16 @@ function App() {
     path: string,
     owner?: string,
     target?: WorkspaceTarget,
+    placement: 'tab' | 'right' = 'tab',
   ): Promise<boolean> {
     if (busyRef.current)
-      return waitFor('open-file', () => openFile(path, owner, target), false)
+      return waitFor(
+        'open-file',
+        () => openFile(path, owner, target, placement),
+        false,
+      )
+    const shown = currentDocument.current
+    const split = splitTabsRef.current
     startBusy()
     setError('')
     const intent = settingsIntent.current
@@ -1713,6 +1720,17 @@ function App() {
       if (next) {
         // Reopening can replace edits after the discard prompt, as Open… does.
         await acceptOperationDocument(next, true)
+        // A reused empty tab opens in place. Otherwise complete the split before releasing the queue.
+        if (
+          placement === 'right' &&
+          shown &&
+          (next.tabId !== shown.tabId || next.id === shown.id)
+        )
+          showRightPane(
+            split?.left ?? shown.tabId,
+            next.tabId,
+            split?.leftMode ?? mode,
+          )
         const views = addonViews.snapshot()
         const selected = views.instances.find(
           (view) => view.id === views.activeTab,
@@ -1984,50 +2002,35 @@ function App() {
     }
   }
 
-  async function openFileToRight(path: string, target?: WorkspaceTarget) {
-    const shown = currentDocument.current
-    const split = splitTabsRef.current
-    if (!(await openFile(path, undefined, target))) return false
-    const opened = currentDocument.current
-    // An empty untitled tab takes the file itself, so the file shows where that tab was.
-    if (!opened || (opened.tabId === shown?.tabId && opened.id !== shown.id))
-      return true
-    await splitDocumentTab(
-      opened.tabId,
-      split?.left ?? shown?.tabId,
-      split?.leftMode,
-    )
-    return true
+  function showRightPane(left: string, right: string, leftMode: ViewMode) {
+    if (!tabOpen(left) || !tabOpen(right)) return
+    // A waiting tab click can run before React commits the split.
+    splitTabsRef.current = {
+      left,
+      right,
+      active: 'right',
+      leftMode,
+      rightMode: mode,
+    }
+    setSplitTabs(splitTabsRef.current)
+    focusSplitSide.current = 'right'
   }
 
-  async function splitDocumentTab(
-    id: string,
-    left = currentDocument.current?.tabId,
-    leftMode = mode,
-  ) {
-    if (busyRef.current) return
-    const open = new Set(currentDocument.current?.tabs.map((tab) => tab.id))
-    if (!left || !open.has(left) || !open.has(id)) return
-    if (currentDocument.current?.tabId !== id) {
-      startBusy()
-      try {
-        await focusRetainedTab(id)
-      } catch (error) {
-        setError(error instanceof Error ? error.message : String(error))
-        return
-      } finally {
-        endBusy()
-      }
+  async function splitDocumentTab(id: string) {
+    const left = currentDocument.current?.tabId
+    if (busyRef.current || !left || !tabOpen(left) || !tabOpen(id)) return
+    if (left === id) {
+      showRightPane(left, id, mode)
+      return
     }
-    if (currentDocument.current?.tabId === id) {
-      setSplitTabs({
-        left,
-        right: id,
-        active: 'right',
-        leftMode,
-        rightMode: mode,
-      })
-      focusSplitSide.current = 'right'
+    startBusy()
+    try {
+      await focusRetainedTab(id)
+      if (currentDocument.current?.tabId === id) showRightPane(left, id, mode)
+    } catch (error) {
+      setError(error instanceof Error ? error.message : String(error))
+    } finally {
+      endBusy()
     }
   }
 
@@ -3408,7 +3411,10 @@ function App() {
         onOpen={() => addonHost.app.runAction('open-workspace')}
         onFile={(path, target) => openFile(path, undefined, target)}
         {...(document?.tabsEnabled && document.tabs.length
-          ? { onFileToRight: openFileToRight }
+          ? {
+              onFileToRight: (path: string, target?: WorkspaceTarget) =>
+                openFile(path, undefined, target, 'right'),
+            }
           : {})}
         platform={info?.platform ?? 'darwin'}
         tabs={document?.tabsEnabled !== false}

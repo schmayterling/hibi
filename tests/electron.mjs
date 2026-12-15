@@ -6,8 +6,8 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { _electron } from 'playwright'
-import './file-limit.mjs'
 import { hookLaunch } from './electron-hooks.mjs'
+import { stopAtFileLimit } from './file-limit.mjs'
 import { windowsNative } from './windows-native.mjs'
 
 export { after, before } from './electron-hooks.mjs'
@@ -553,6 +553,7 @@ export const electron = {
     // Playwright disposes the process handle once the app has exited.
     const launched = application.process()
     launch.child = launched
+    stopAtFileLimit(launched, host.stopElectronTree)
     const observeStartup = (page) => {
       if (page.hibiStartupTrace) return
       const requests = new Map()

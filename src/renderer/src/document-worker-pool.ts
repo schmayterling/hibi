@@ -241,7 +241,7 @@ function workerGroup(session: DocumentSession, initial: ClientOptions) {
           codeSubscriptions.clear()
           owners.delete(owner)
           releaseMetadata(owner)
-          releaseBoundaries(owner)
+          releaseBoundaries(owner, owners.size > 0)
           cancelFind(owner)
           if (owners.size) return
           client.dispose()

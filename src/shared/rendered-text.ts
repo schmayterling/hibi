@@ -208,6 +208,7 @@ export class RenderedTextIndex {
   #parses = 0
   #maximumAdvanceRead = 0
   readonly prefix: number
+  readonly #textEnd: number
   constructor(
     source: SourceSnapshot,
     prefix = 0,
@@ -228,10 +229,12 @@ export class RenderedTextIndex {
     })
     const inline = boundaryInlineParser(config)
     if (!base || !inline) throw new UnsupportedRenderedFind()
-    // Cut once. Replacement proofs fork this body and can change its length.
+    // The editor parses the entire note. A hidden suffix can close visible syntax.
     const { textEnd = source.normalizedLength, ...syntax } = config
-    if (textEnd < prefix) throw new UnsupportedRenderedFind()
-    this.#source = source.editorPrefix(textEnd)
+    this.#source = source
+    if (textEnd < prefix || !this.validStart(textEnd))
+      throw new UnsupportedRenderedFind()
+    this.#textEnd = textEnd
     this.#referenceResolver = references
     this.prefix = prefix
     this.#config = syntax
@@ -261,9 +264,6 @@ export class RenderedTextIndex {
       this.#tick(units),
     )
   }
-  get source() {
-    return this.#source
-  }
   get length() {
     return this.#source.normalizedLength
   }
@@ -271,7 +271,7 @@ export class RenderedTextIndex {
     return this.#config
   }
   adoptSource(source: SourceSnapshot) {
-    this.#source = source.editorPrefix(this.length)
+    this.#source = source
     this.#reader.source = this.#source
   }
   validStart(position: number) {
@@ -553,7 +553,14 @@ export class RenderedTextIndex {
   }
   *runs(from = 0): Generator<RenderedRun> {
     if (!this.#complete) throw new Error('Find coverage is incomplete.')
-    yield* this.#mask.runs(from)
+    if (this.#textEnd === this.length) {
+      yield* this.#mask.runs(from)
+      return
+    }
+    for (const run of this.#mask.runs(from, this.#textEnd)) {
+      if (run.to > this.#textEnd) break
+      yield run
+    }
   }
   *range(
     from: number,
@@ -803,9 +810,9 @@ export class RenderedTextIndex {
       return null
     if (!this.validStart(from)) from--
     if (!this.validStart(to)) to++
-    const first = this.runs(from).next().value
+    const first = this.#mask.runs(from).next().value
     if (first?.text !== undefined) from = Math.min(from, first.from)
-    const last = this.runs(Math.max(from, to - 1)).next().value
+    const last = this.#mask.runs(Math.max(from, to - 1)).next().value
     if (last?.text !== undefined) to = Math.max(to, last.to)
     return { from, to }
   }
@@ -1047,7 +1054,7 @@ export class RenderedTextIndex {
       if (changed) signature = [...active.keys()].sort().join('|')
       return 'T' + signature + '\u0000' + text
     }
-    for (const run of this.runs(range.from)) {
+    for (const run of this.#mask.runs(range.from)) {
       if (run.from >= range.to) break
       const start = Math.max(range.from, run.from),
         end = Math.min(range.to, run.to)
@@ -1126,6 +1133,10 @@ export class RenderedTextIndex {
     replacement: string,
     edits: readonly RenderedEdit[],
   ): Generator<void, boolean | null> {
+    if (
+      edits.some((edit) => edit.from < this.prefix || edit.to > this.#textEnd)
+    )
+      return null
     const fork = SourceStore.fromSnapshot(this.#source)
     const changes = sourceChangesFromEditor(fork.snapshot(), edits)
     let snapshot = fork.snapshot()
@@ -1143,6 +1154,15 @@ export class RenderedTextIndex {
         contentVersion: snapshot.version + 1,
         changes,
       }).after
+    let shift = 0
+    const mapped = edits.map((edit) => {
+      const fromB = edit.from + shift,
+        toB = fromB + normalizedSource(edit.insert).length
+      shift = toB - edit.to
+      return { fromA: edit.from, toA: edit.to, fromB, toB }
+    })
+    // An edit joining CR and LF across a protected boundary changes its coordinates.
+    if (snapshot.normalizedLength !== this.length + shift) return null
     if (
       this.#plainTail &&
       edits.every(
@@ -1157,13 +1177,6 @@ export class RenderedTextIndex {
         : undefined
       return yield* this.#plainProof(match, replacement, edits, references)
     }
-    let shift = 0
-    const mapped = edits.map((edit) => {
-      const fromB = edit.from + shift,
-        toB = fromB + normalizedSource(edit.insert).length
-      shift = toB - edit.to
-      return { fromA: edit.from, toA: edit.to, fromB, toB }
-    })
     const map: PositionMap = (position, side = -1) => {
       let shift = 0
       for (const edit of mapped) {

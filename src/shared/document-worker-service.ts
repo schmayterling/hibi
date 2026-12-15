@@ -700,8 +700,7 @@ export class DocumentWorkerService {
       const found = yield* collect(available!)
       if (current()) return found
     }
-    // The active projection can end before the full source. Only proof forks are temporary.
-    if (source !== this.#rendered?.source) {
+    if (source !== this.#store?.snapshot()) {
       const references = yield* module.prepareRenderedReferences(source, config)
       try {
         return yield* collect(references)

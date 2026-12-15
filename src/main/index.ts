@@ -219,13 +219,7 @@ import {
 } from './links'
 import { LocalDiagnostics } from './local-diagnostics/runtime'
 import { manualFetch } from './manual-fetch'
-import {
-  attachMedia,
-  documentMedia,
-  openDroppedFile,
-  readDocumentMedia,
-  serveDocumentMedia,
-} from './media'
+import { attachMedia } from './media'
 import { notePlacesWritten, rememberNotePlace } from './note-places'
 import { exportPdf, readPdfImage } from './pdf-export'
 import {
@@ -340,6 +334,12 @@ import {
   renameWithTableLayout,
   writeTableLayout,
 } from './workspace-layout'
+import {
+  documentMedia,
+  openDroppedFile,
+  readDocumentMedia,
+  serveDocumentMedia,
+} from './workspace-media'
 import {
   getWorkspaceSettings,
   openStartupWorkspace,
@@ -2774,7 +2774,7 @@ if (!app.requestSingleInstanceLock()) {
         MEDIA_CHANNELS.attach,
         (event, files: unknown, revision: unknown) =>
           runFileOperation(event, (window) =>
-            attachMedia(window, files, revision),
+            attachMedia(window, files, revision, workspaceRoot()),
           ),
       )
       handle(

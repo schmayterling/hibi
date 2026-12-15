@@ -71,9 +71,9 @@ import {
 } from './workspace-metadata-parser'
 import { obsidianVault } from './workspace-obsidian'
 import { resolveWorkspaceEntry } from './workspace-paths'
+import { showAllWorkspaceFiles } from './workspace-preferences'
 import { createScanCoordinator, watchNeedsScan } from './workspace-refresh'
 import { scanWorkspaceTree } from './workspace-scan'
-import { showAllWorkspaceFiles } from './workspace-settings'
 import type { WorkspaceSyntax } from './workspace-syntax'
 
 type ScanResult = {

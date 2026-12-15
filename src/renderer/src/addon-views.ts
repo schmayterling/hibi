@@ -243,7 +243,6 @@ export const addonViews = {
     const definition = { ...view, id, owner, environment }
     definitions.set(id, definition)
     publish()
-    if (view.location === 'start') open(definition, { focus: false })
     return {
       open: (options) => open(definition, options),
       dispose() {

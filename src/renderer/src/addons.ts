@@ -1168,9 +1168,15 @@ export function useAddons(
             openTab: () => latest.current.openTab(),
             focusDocument: (tabId) => latest.current.focusDocument(tabId),
           })
-          for (const entry of pending.values())
-            entry.handle = registered.open(entry.options)
-          return registered.dispose
+          try {
+            if (view.location === 'start') registered.open({ focus: false })
+            for (const entry of pending.values())
+              entry.handle = registered.open(entry.options)
+            return registered.dispose
+          } catch (error) {
+            registered.dispose()
+            throw error
+          }
         })
         return {
           open(options = {}) {

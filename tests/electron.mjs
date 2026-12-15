@@ -440,17 +440,15 @@ export function processCommandLines() {
   })
 }
 
+const taskkillArgs = (child) => ['/PID', String(child.pid), '/T', '/F']
+
 export function stopElectronTree(child) {
   if (process.platform === 'win32') {
     if (child.exitCode !== null || child.signalCode !== null) return
-    const result = spawnSync(
-      'taskkill',
-      ['/PID', String(child.pid), '/T', '/F'],
-      {
-        windowsHide: true,
-        timeout: 5000,
-      },
-    )
+    const result = spawnSync('taskkill', taskkillArgs(child), {
+      windowsHide: true,
+      timeout: 5000,
+    })
     if (result.status === 0) return
   } else {
     // Playwright's Unix process group can outlive its Electron leader.
@@ -461,6 +459,10 @@ export function stopElectronTree(child) {
       // Fall back to the main process if the group has already exited.
     }
   }
+  killElectron(child)
+}
+
+function killElectron(child) {
   if (child.exitCode === null && child.signalCode === null)
     child.kill('SIGKILL')
 }
@@ -553,7 +555,20 @@ export const electron = {
     // Playwright disposes the process handle once the app has exited.
     const launched = application.process()
     launch.child = launched
-    stopAtFileLimit(launched, host.stopElectronTree)
+    stopAtFileLimit(launched, async (child, signal) => {
+      if (process.platform !== 'win32' || host !== electronHost)
+        return host.stopElectronTree(child)
+      // The file's fallback timer has to run even when taskkill stalls.
+      try {
+        await execute('taskkill', taskkillArgs(child), {
+          windowsHide: true,
+          signal,
+        })
+      } catch (error) {
+        killElectron(child)
+        throw error
+      }
+    })
     const observeStartup = (page) => {
       if (page.hibiStartupTrace) return
       const requests = new Map()

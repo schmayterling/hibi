@@ -284,7 +284,12 @@ async function create(
     entries.delete(windowKey)
     if (!entry.hidden) notifyClosed(entry)
   })
-  await window.loadURL(url)
+  try {
+    await window.loadURL(url)
+  } catch (error) {
+    destroy(entry)
+    throw error
+  }
   await testPause('addon-window-loaded')
 }
 
@@ -296,15 +301,12 @@ export async function openAddonWindow(
 ): Promise<void> {
   const options = validate(value)
   const windowKey = key(addonId, options.id)
-  const existing = entries.get(windowKey)
-  if (existing) {
-    if (options.show) reveal(existing)
-    return
-  }
   const pending = opening.get(windowKey)
-  if (pending) {
-    if (options.show) pending.show = true
-    return pending.done
+  const existing = entries.get(windowKey)
+  if (pending || existing) {
+    if (pending && options.show) pending.show = true
+    if (existing && options.show) reveal(existing)
+    return pending?.done
   }
   // A loading window is both pending and registered; count each key once.
   const keys = new Set(

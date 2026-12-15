@@ -44,6 +44,8 @@ export function connectDocumentWorker(
 
 function workerGroup(session: DocumentSession, initial: ClientOptions) {
   const owners = new Set<ClientOptions>()
+  // Completed streams still update code heights on later edits.
+  const boundaryOwners = new Set<ClientOptions>()
   let find: FindJob | null = null
   let highlightOwner: ClientOptions | null = null
   let metadata: MetadataJob | null = null
@@ -115,11 +117,13 @@ function workerGroup(session: DocumentSession, initial: ClientOptions) {
   }
   const releaseBoundaries = (owner: ClientOptions, retain = false) => {
     boundaryQueue = boundaryQueue.filter((job) => job.owner !== owner)
-    if (boundaries?.owner !== owner) return
+    const released = !retain && boundaryOwners.delete(owner)
+    if (boundaries?.owner !== owner) {
+      if (released && !boundaryOwners.size) client.releaseBoundaries()
+      return
+    }
     boundaries = null
-    client.releaseBoundaries(
-      retain || owners.size > 1 || boundaryQueue.length > 0,
-    )
+    client.releaseBoundaries(retain || boundaryOwners.size > 0)
     nextBoundaries()
   }
   const clear = () => {
@@ -127,6 +131,7 @@ function workerGroup(session: DocumentSession, initial: ClientOptions) {
     findQueue = []
     metadataQueue = []
     boundaryQueue = []
+    boundaryOwners.clear()
   }
   const client = new DocumentWorkerClient(session, {
     ...initial,
@@ -177,6 +182,7 @@ function workerGroup(session: DocumentSession, initial: ClientOptions) {
       owners.add(owner)
       const codeSubscriptions = new Set<() => void>()
       let disposed = false
+      let acceptsCode = true
       return {
         find(...args) {
           if (disposed) return
@@ -195,15 +201,20 @@ function workerGroup(session: DocumentSession, initial: ClientOptions) {
         boundaries(...args) {
           if (disposed) return
           releaseBoundaries(owner, true)
+          acceptsCode = true
+          boundaryOwners.add(owner)
           boundaryQueue.push({ owner, args })
           nextBoundaries()
         },
-        releaseBoundaries: (retain) => releaseBoundaries(owner, retain),
+        releaseBoundaries(retain) {
+          if (!retain) acceptsCode = false
+          releaseBoundaries(owner, retain)
+        },
         subscribeCodeExtents(receive) {
           if (disposed) return () => {}
           let active = true
           const unsubscribe = client.subscribeCodeExtents((page) => {
-            if (active && !disposed) receive(page)
+            if (active && !disposed && acceptsCode) receive(page)
           })
           const stop = () => {
             if (!active) return

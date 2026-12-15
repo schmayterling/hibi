@@ -14,14 +14,11 @@ import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { createServer } from 'vite'
+import { createModuleServer } from './vite-modules.mjs'
 
-const server = await createServer({
-  configFile: false,
+const server = await createModuleServer({
   optimizeDeps: { noDiscovery: true },
   root: resolve('.'),
-  server: { middlewareMode: true },
-  appType: 'custom',
 })
 after(() => server.close())
 const { readAddonPackages, addonCatalog } = await server.ssrLoadModule(
@@ -372,14 +369,11 @@ export const details = {
       '--input-type=module',
       '-e',
       `
-      import { createServer } from ${JSON.stringify(import.meta.resolve('vite'))}
+      import { createModuleServer } from ${JSON.stringify(import.meta.resolve('./vite-modules.mjs'))}
       import { writeFile } from 'node:fs/promises'
-      const server = await createServer({
-        configFile: false,
+      const server = await createModuleServer({
         root: ${JSON.stringify(resolve('.'))},
         optimizeDeps: { noDiscovery: true },
-        server: { middlewareMode: true },
-        appType: 'custom',
       })
       try {
         const { readAddonPackages } = await server.ssrLoadModule('/scripts/addon-packages.ts')

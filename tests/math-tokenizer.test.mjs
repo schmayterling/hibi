@@ -195,12 +195,10 @@ test('disabled block math leaves lazy quotes and setext headings as Markdown', (
 })
 
 test('the math addon exports headings after an unclosed block when block math is off', async (t) => {
-  const { createServer } = await import('vite')
-  const server = await createServer({
-    configFile: false,
+  const { createModuleServer } = await import('./vite-modules.mjs')
+  const server = await createModuleServer({
     optimizeDeps: { noDiscovery: true },
-    server: { middlewareMode: true, watch: null },
-    appType: 'custom',
+    server: { watch: null },
   })
   t.after(() => server.close())
   const { default: addon } = await server.ssrLoadModule(

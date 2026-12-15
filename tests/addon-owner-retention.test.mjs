@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import test from 'node:test'
-import { createServer, loadConfigFromFile } from 'vite'
+import { loadConfigFromFile } from 'vite'
+import { createModuleServer } from './vite-modules.mjs'
 
 test('stopping an installed addon releases its Settings closure but keeps flavor metadata', {
   timeout: 30000,
@@ -10,14 +11,11 @@ test('stopping an installed addon releases its Settings closure but keeps flavor
     { command: 'serve', mode: 'test' },
     resolve('electron.vite.config.ts'),
   )
-  const server = await createServer({
-    configFile: false,
+  const server = await createModuleServer({
     plugins: config.renderer.plugins.filter(
       (plugin) => plugin.name === 'addon-catalog-renderer',
     ),
     root: resolve('.'),
-    server: { middlewareMode: true },
-    appType: 'custom',
   })
   t.after(async () => {
     await server.close()

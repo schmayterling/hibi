@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, test } from 'node:test'
-import { createServer } from 'vite'
+import { createModuleServer } from './vite-modules.mjs'
 import { waitForProgress } from './worker-progress.mjs'
 
 // A gated stand-in for pele/lazy: every render costs 3 ms on a fake clock.
@@ -69,12 +69,9 @@ Object.assign(globalThis, {
   },
 })
 performance.now = () => fake.clock
-const server = await createServer({
-  configFile: false,
+const server = await createModuleServer({
   optimizeDeps: { noDiscovery: true },
   root: resolve('.'),
-  server: { middlewareMode: true },
-  appType: 'custom',
   resolve: {
     alias: {
       'pele/lazy': join(fakes, 'pele.mjs'),

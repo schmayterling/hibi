@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createServer } from 'vite'
+import { createModuleServer } from './vite-modules.mjs'
 
 const updateRequired =
   'This addon was made for an earlier version of Hibi. Ask its author for an update to addon API 3.'
@@ -17,11 +17,8 @@ const manifest = (fields) => ({
 })
 
 test('sdk capability matrix', async (t) => {
-  const server = await createServer({
-    configFile: false,
+  const server = await createModuleServer({
     cacheDir: '.cache/addon-sdk-guard',
-    server: { middlewareMode: true },
-    appType: 'custom',
   })
   t.after(() => server.close())
   const { loadAddonSdk } = await server.ssrLoadModule(

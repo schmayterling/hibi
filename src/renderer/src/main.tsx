@@ -1697,20 +1697,28 @@ function App() {
     }
   }
 
+  function openFileToRight(path: string, target?: WorkspaceTarget) {
+    const split = splitTabsRef.current
+    const left = split?.left ?? currentDocument.current?.tabId
+    const beside = left
+      ? { left, leftMode: split?.leftMode ?? mode }
+      : undefined
+    return openFile(path, undefined, target, beside)
+  }
+
   async function openFile(
     path: string,
     owner?: string,
     target?: WorkspaceTarget,
-    placement: 'tab' | 'right' = 'tab',
+    beside?: Pick<SplitTabs, 'left' | 'leftMode'>,
   ): Promise<boolean> {
     if (busyRef.current)
       return waitFor(
         'open-file',
-        () => openFile(path, owner, target, placement),
+        () => openFile(path, owner, target, beside),
         false,
       )
     const shown = currentDocument.current
-    const split = splitTabsRef.current
     startBusy()
     setError('')
     const intent = settingsIntent.current
@@ -1721,15 +1729,11 @@ function App() {
         await acceptOperationDocument(next, true)
         // A reused empty tab opens in place. Otherwise complete the split before releasing the queue.
         if (
-          placement === 'right' &&
+          beside &&
           shown &&
           (next.tabId !== shown.tabId || next.id === shown.id)
         )
-          showRightPane(
-            split?.left ?? shown.tabId,
-            next.tabId,
-            split?.leftMode ?? mode,
-          )
+          showRightPane(beside.left, next.tabId, beside.leftMode)
         const views = addonViews.snapshot()
         const selected = views.instances.find(
           (view) => view.id === views.activeTab,
@@ -3413,10 +3417,7 @@ function App() {
         onOpen={() => addonHost.app.runAction('open-workspace')}
         onFile={(path, target) => openFile(path, undefined, target)}
         {...(document?.tabsEnabled && document.tabs.length
-          ? {
-              onFileToRight: (path: string, target?: WorkspaceTarget) =>
-                openFile(path, undefined, target, 'right'),
-            }
+          ? { onFileToRight: openFileToRight }
           : {})}
         platform={info?.platform ?? 'darwin'}
         tabs={document?.tabsEnabled !== false}

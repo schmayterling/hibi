@@ -800,7 +800,7 @@ export function setRecoverySettings(value: unknown) {
       for (const item of goingWith(next)) await item.go()
       if (!next.keep) {
         for (const copies of owned) {
-          for (const copy of copies.values()) await drop(copy.file)
+          for (const copy of copies.values()) await giveUp(copy.id, copy.file)
           copies.clear()
         }
       } else if (unsavedNotes?.().length) recoveryChanged()

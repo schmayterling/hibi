@@ -443,8 +443,12 @@ export function getUnsavedNotes(): UnsavedNote[] {
   storeTab()
   return [...tabs].flatMap(([tabId, draft]) => {
     const text = draft.source.snapshot()
-    return dirty(draft.source, draft.saved) &&
-      (text.utf16Length || draft.saved.utf16Length)
+    // A recovered deletion is still a draft when the original file is gone.
+    const restoredDraft =
+      !draft.path && recovered.get(draft.source) === text.version
+    return restoredDraft ||
+      (dirty(draft.source, draft.saved) &&
+        (text.utf16Length || draft.saved.utf16Length))
       ? [
           {
             tabId,
@@ -1451,17 +1455,19 @@ export async function openRecovered(
   }>,
   text: () => AsyncIterable<string>,
 ): Promise<DocumentState | null> {
+  const restore = async () => {
+    const document = await restoreDocument(window, text())
+    recovered.set(source, source.snapshot().version)
+    return document
+  }
   if (copy.named && copy.path) {
     const opened = await loadDocument(window, copy.path).catch(() => null)
     if (
       opened &&
       !dirty(source, saved) &&
       (await sourceHash(saved)).hash === copy.savedHash
-    ) {
-      const document = await restoreDocument(window, text())
-      recovered.set(source, source.snapshot().version)
-      return document
-    }
+    )
+      return restore()
   }
   if (!isEmptyTab()) rememberLocation()
   if (!(await startTab(window, true))) return null
@@ -1470,7 +1476,7 @@ export async function openRecovered(
   untitledName = copy.named
     ? `${basename(copy.name, extension)} (recovered)${extension}`
     : basename(copy.name)
-  return restoreDocument(window, text())
+  return restore()
 }
 
 export async function confirmDiscard(window: BrowserWindow) {

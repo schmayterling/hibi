@@ -43,6 +43,7 @@ import type { OutlineHeading, OutlineRequest } from './OutlineSidebar'
 import { SourceEditor, sourceAfter, sourceCurrent } from './SourceEditor'
 import { editorPosition, revealSourcePosition, sourceView } from './source-view'
 import { useEditorPanes } from './use-editor-panes'
+import { usePendingLink } from './use-link-destination'
 import { useSourceOutline } from './use-source-outline'
 
 const MarkdownSourceEditor = lazy(() =>
@@ -420,17 +421,11 @@ export function MarkdownEditor({
     if (pendingAnchor.current !== null)
       setAnchor({ target: pendingAnchor.current })
   }
-  // A file link can arrive before the new editor registers its selection.
-  // Keep the destination until the pane that will move the caret is ready.
-  const targetReady = findTarget === 'rich' ? formattedReady : sourceReady
-  const followedAnchor = useRef<typeof linkAnchor>(null)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each link is followed once, when its note shows.
-  useEffect(() => {
-    if (!linkAnchor || !targetReady || followedAnchor.current === linkAnchor)
-      return
-    followedAnchor.current = linkAnchor
-    followLink(linkAnchor.anchor)
-  }, [linkAnchor, targetReady])
+  usePendingLink(
+    linkAnchor,
+    findTarget === 'rich' ? formattedReady : sourceReady,
+    followLink,
+  )
   const richView = () => {
     const element = content.current?.querySelector<HTMLElement>(
       '.rich-pane .cm-content',

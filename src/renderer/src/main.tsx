@@ -41,6 +41,7 @@ import { MenuHost } from '../../ui/MenuHost'
 import { ToastProvider, useToastService } from '../../ui/Sonner'
 import type { ToastHandle } from '../../ui/toasts'
 import type { PrepareMediaInsert } from './FormattingToolbar'
+import { useLinkDestination } from './use-link-destination'
 import { createWorkspaceView, type WorkspaceView } from './workspace-view'
 import './styles.css'
 import '../../ui/ui-case'
@@ -731,12 +732,7 @@ function App() {
   const [outlineTarget, setOutlineTarget] = useState<OutlineRequest | null>(
     null,
   )
-  // The heading a followed link names, for the view of the note it opened.
-  const [linkAnchor, setLinkAnchor] = useState<{
-    tabId: string
-    revision: number
-    anchor: string
-  } | null>(null)
+  const linkDestination = useLinkDestination()
   function selectSidebarView(
     view: string,
     input?: unknown,
@@ -2220,7 +2216,7 @@ function App() {
       wait,
       focus: focusSplitTab,
       open: (operation) => applyDocumentOperation(operation, true, true),
-      anchor: setLinkAnchor,
+      anchor: linkDestination.open,
       hashtags: enabledAddons.has('tags'),
       projections: addonHost.markdownExtensions,
     })
@@ -3096,13 +3092,7 @@ function App() {
               }
               onActiveOutline={paneReports[side].activeOutline}
               outlineTarget={active ? outlineTarget : null}
-              linkAnchor={
-                active &&
-                linkAnchor?.tabId === paneDocument.tabId &&
-                linkAnchor.revision === paneDocument.revision
-                  ? linkAnchor
-                  : null
-              }
+              linkAnchor={linkDestination.forPane(active, paneDocument)}
               document={paneDocument}
               format={paneFormat}
               formatName={paneSourceName}

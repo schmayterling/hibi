@@ -1009,13 +1009,21 @@ test('scrolling up through known code blocks keeps the scroll position and full 
             `${known ? 'known' : 'plain'} downward pass stopped ${bottom}px from the bottom`,
           )
         const moved = []
+        const heights = new Set([pane.scrollHeight])
         for (
           let target = pane.scrollHeight - pane.clientHeight;
           target > 0;
           target -= step
-        )
+        ) {
           moved.push(await scroll(target))
-        return { moved, height: pane.scrollHeight, bottom }
+          heights.add(pane.scrollHeight)
+        }
+        return {
+          moved,
+          height: pane.scrollHeight,
+          bottom,
+          heights: [...heights],
+        }
       },
       { doc, known },
     )
@@ -1056,6 +1064,7 @@ test('scrolling up through known code blocks keeps the scroll position and full 
           // Known blocks keep their position even while the reference view
           // has transient movement from parsing and measuring code.
           assert.deepEqual(known.moved, Array(known.moved.length).fill(0))
+          assert.deepEqual(known.heights, [known.height])
         } finally {
           if (style) await style.evaluate((node) => node.remove())
         }
@@ -1193,6 +1202,10 @@ test('a viewport starting just below a code box keeps its scrollbar in the heigh
       start: view.viewport.from === below.from,
       below: [below.from, below.height],
       now: view.lineBlockAt(below.from).height,
+      nextTop:
+        view.domAtPos(below.to + 1).node.getBoundingClientRect().top -
+        view.documentTop,
+      expectedTop: below.bottom,
       before: height,
       after: view.contentHeight,
     }
@@ -1203,6 +1216,7 @@ test('a viewport starting just below a code box keeps its scrollbar in the heigh
   assert.equal(result.start, true, report)
   assert.equal(result.now, result.below[1], report)
   assert.equal(result.after, result.before, report)
+  assert.equal(result.nextTop, result.expectedTop, report)
 })
 
 test('a heading the caret is in keeps its height when a scroll leaves it far above', {

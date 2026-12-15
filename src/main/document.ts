@@ -693,7 +693,7 @@ export async function confirmDiscardAll(
   )
   if (!closing) return null
   if (empty) closing.versions.set(empty.document.tabId, empty)
-  checkClosingTabs(closing)
+  if (within) checkClosingTabs(closing)
   return closing
 }
 function containsPath(parent: string, file: string | null) {

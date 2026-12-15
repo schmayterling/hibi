@@ -643,7 +643,7 @@ function resetAddonSessions(): void {
 
 let fileOperation: Promise<unknown> | null = null
 const pendingFileOperations = new Set<Promise<void>>()
-let closing: 'flushing' | 'committed' | null = null
+let closing: 'switching' | 'flushing' | 'committed' | null = null
 let quitting = false
 let windowControlsRestartRequested = false
 let recordingHotkey = false
@@ -1159,7 +1159,8 @@ async function ensureDesktopWorkspace() {
           trustedWindow(event)
         },
         prepare: async (window) => {
-          closing = 'flushing'
+          if (closing || quitting) throw fileOperationUnavailable()
+          closing = 'switching'
           while (pendingFileOperations.size)
             await Promise.all(pendingFileOperations)
           const flush = workspaceFlushes.get(window.id)
@@ -1175,6 +1176,8 @@ async function ensureDesktopWorkspace() {
           await flushRecoveryJournal()
         },
         create: (trusted) => {
+          if (closing !== 'switching' || quitting)
+            throw fileOperationUnavailable()
           const previous = mainWindow
           resetAddonSessions()
           releaseAddonWindows()
@@ -1194,7 +1197,7 @@ async function ensureDesktopWorkspace() {
           else app.commandLine.appendSwitch('enable-sandbox')
         },
         settled: () => {
-          closing = null
+          if (closing === 'switching') closing = null
         },
         documents: () => [
           ...new Map(
@@ -1218,7 +1221,7 @@ function createWindow(
   workspaceSwap = false,
 ): BrowserWindow | undefined {
   if (!windowSetupReady) return
-  closing = workspaceSwap ? 'flushing' : null
+  if (!workspaceSwap) closing = null
   // Electron 45 checks this switch at each renderer launch. Keep the original
   // app-wide guard for ordinary workspaces; only a hash-granted realm lifts it.
   // Every secondary renderer also sets sandbox:true explicitly.

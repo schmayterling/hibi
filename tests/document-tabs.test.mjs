@@ -1893,8 +1893,17 @@ test('closing a background tab keeps edits acknowledged after confirmation', {
   )
   const first = await page.evaluate(() => window.hibi.getDocument())
   const next = await page.evaluate(() => window.hibi.newDocument())
-  // Pause the editor's reply after confirmation, before the tab is removed.
-  await app.evaluate(() => globalThis.hold('undo-history:flushed'))
+  await app.evaluate(({ BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows()[0]
+    // Electron only exposes a working dirty indicator on macOS.
+    const setEdited = window.setDocumentEdited.bind(window)
+    globalThis.dirtyChanges = []
+    window.setDocumentEdited = (edited) => {
+      globalThis.dirtyChanges.push(edited)
+      setEdited(edited)
+    }
+    globalThis.hold('undo-history:flushed')
+  })
   const closing = assert.rejects(
     page.evaluate((id) => window.hibi.closeDocumentTab(id), first.tabId),
     /first\.md stayed open because it changed/,
@@ -1903,6 +1912,7 @@ test('closing a background tab keeps edits acknowledged after confirmation', {
   try {
     const ack = await appendToNote(page, first, 'inactive-during-close')
     assert.equal(ack.tabId, first.tabId)
+    assert.deepEqual(await app.evaluate(() => globalThis.dirtyChanges), [true])
     if (process.platform === 'darwin')
       assert.ok(
         await app.evaluate(({ BrowserWindow }) =>

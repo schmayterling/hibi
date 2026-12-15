@@ -1175,20 +1175,31 @@ function App() {
             content shows only in Obsidian.
           </p>
         ) : null,
-      footer: ({ close }) => (
-        <>
-          {workspace.obsidian?.externalAddons && (
-            <Button onClick={() => close('addons')}>Review addons</Button>
-          )}
-          <Button className="dialog-primary" onClick={() => close('continue')}>
-            Continue
-          </Button>
-        </>
-      ),
+      footer: ({ close, signal }) => {
+        const acknowledge = (choice: 'continue' | 'addons') => {
+          if (signal.aborted) return
+          close(choice)
+          // Reload can interrupt the closing animation before the result settles.
+          localStorage.setItem(key, '1')
+        }
+        return (
+          <>
+            {workspace.obsidian?.externalAddons && (
+              <Button onClick={() => acknowledge('addons')}>
+                Review addons
+              </Button>
+            )}
+            <Button
+              className="dialog-primary"
+              onClick={() => acknowledge('continue')}
+            >
+              Continue
+            </Button>
+          </>
+        )
+      },
     })
     void dialog.result.then((choice) => {
-      if (!choice) return
-      localStorage.setItem(key, '1')
       if (choice === 'addons') openSetting('addons')
     })
   }, [workspace?.id, workspace?.obsidian, addonHost.ready, dialogs])

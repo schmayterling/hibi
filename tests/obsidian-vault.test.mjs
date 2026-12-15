@@ -204,7 +204,14 @@ test('Obsidian vault opens in place with wiki links, SVG embeds and backup promp
   const continueButton = warning
     .locator('.dialog-footer')
     .getByRole('button', { name: 'Continue' })
+  // Reload on the same click, while the prompt can still be fading out.
+  await continueButton.evaluate((button) => {
+    button.addEventListener('click', () => location.reload(), { once: true })
+  })
+  const loaded = page.waitForEvent('load')
   await continueButton.click()
+  await loaded
+  await page.locator('.editor-page[aria-busy="false"]').first().waitFor()
   await warning.waitFor({ state: 'hidden' })
 
   const droppedRoot = join(folder, 'dropped-vault')

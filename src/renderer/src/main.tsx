@@ -42,6 +42,7 @@ import { ToastProvider, useToastService } from '../../ui/Sonner'
 import type { ToastHandle } from '../../ui/toasts'
 import type { PrepareMediaInsert } from './FormattingToolbar'
 import { useLinkDestination } from './use-link-destination'
+import { type PaneSide, type SplitTabs, useSplitTabs } from './use-split-tabs'
 import { createWorkspaceView, type WorkspaceView } from './workspace-view'
 import './styles.css'
 import '../../ui/ui-case'
@@ -185,15 +186,6 @@ const waitsForOperation: Partial<
   'open-workspace': false,
 }
 
-type PaneSide = 'left' | 'right'
-type SplitTabs = {
-  left: string
-  right: string
-  active: PaneSide
-  leftMode: ViewMode
-  rightMode: ViewMode
-}
-
 function App() {
   startupMark('app-render')
   const addonViewState = useSyncExternalStore(
@@ -274,12 +266,16 @@ function App() {
     [toasts],
   )
   const [document, setDocument] = useState<DocumentState | null>(null)
-  const [splitTabs, setSplitTabs] = useState<SplitTabs | null>(null)
-  const splitTabsRef = useRef(splitTabs)
-  splitTabsRef.current = splitTabs
+  const {
+    splitTabs,
+    splitTabsRef,
+    focusSplitSide,
+    replaceSplit,
+    acceptSplitDocument,
+    setSplitMode,
+  } = useSplitTabs()
   const splitLeftId = splitTabs?.left
   const splitRightId = splitTabs?.right
-  const focusSplitSide = useRef<PaneSide | null>(null)
   const focusQueue = useRef<Promise<void>>(Promise.resolve())
   const focusPending = useRef(false)
   const focusUnsafe = useRef(false)
@@ -429,26 +425,13 @@ function App() {
         : documentRuntime.activate(next, replaceLocal)
       if (!active)
         throw new Error('This pane changed while synchronizing. Try again.')
-      setSplitTabs((current) => {
-        if (!current) return null
-        const ids = new Set(next.tabs.map((tab) => tab.id))
-        if (
-          !next.tabsEnabled ||
-          !ids.has(current.left) ||
-          !ids.has(current.right)
-        )
-          return null
-        if (next.tabId === current[current.active]) return current
-        if (next.tabId === current.left) return { ...current, active: 'left' }
-        if (next.tabId === current.right) return { ...current, active: 'right' }
-        return { ...current, [current.active]: next.tabId }
-      })
+      acceptSplitDocument(next)
       if (previous?.revision !== next.revision) setOutlineTarget(null)
       currentDocument.current = active
       shellDocument.current = active
       setDocument(active)
     },
-    [],
+    [acceptSplitDocument],
   )
   async function acceptOperationDocument(
     next: DocumentState,
@@ -593,16 +576,13 @@ function App() {
     return saved && isDocumentView(saved) ? saved : 'normal'
   })
   const [selectedMode, setSelectedMode] = useState<ViewMode>(defaultView)
-  const setMode = useCallback((view: ViewMode) => {
-    setSelectedMode(view)
-    setSplitTabs((current) =>
-      current
-        ? current.active === 'left'
-          ? { ...current, leftMode: view }
-          : { ...current, rightMode: view }
-        : null,
-    )
-  }, [])
+  const setMode = useCallback(
+    (view: ViewMode) => {
+      setSelectedMode(view)
+      setSplitMode(view)
+    },
+    [setSplitMode],
+  )
   useEffect(() => {
     localStorage.setItem('default-view', defaultView)
   }, [defaultView])
@@ -1408,8 +1388,7 @@ function App() {
           bridge,
           () => sessionHost.current,
           (shell) => {
-            splitTabsRef.current = shell.split
-            setSplitTabs(shell.split)
+            replaceSplit(shell.split)
             setSelectedMode(shell.selectedMode)
             setSettingsOpen(shell.settings.open)
             setSettingsCategory(shell.settings.category)
@@ -1424,7 +1403,7 @@ function App() {
     return () => {
       void session.then((session) => session.dispose()).catch(() => {})
     }
-  }, [sessionEnabled, setError])
+  }, [sessionEnabled, setError, replaceSplit])
   useEffect(() => {
     let active = true
     startupMark('bootstrap-document-effect')
@@ -2008,15 +1987,7 @@ function App() {
 
   function showRightPane(left: string, right: string, leftMode: ViewMode) {
     if (!tabOpen(left) || !tabOpen(right)) return
-    // A waiting tab click can run before React commits the split.
-    splitTabsRef.current = {
-      left,
-      right,
-      active: 'right',
-      leftMode,
-      rightMode: mode,
-    }
-    setSplitTabs(splitTabsRef.current)
+    replaceSplit({ left, right, active: 'right', leftMode, rightMode: mode })
     focusSplitSide.current = 'right'
   }
 
@@ -2115,8 +2086,7 @@ function App() {
     if (busyRef.current && !focusPending.current) return
     const id = current[side]
     focusSplitSide.current = side
-    splitTabsRef.current = { ...current, active: side }
-    setSplitTabs(splitTabsRef.current)
+    replaceSplit({ ...current, active: side })
     setSelectedMode(side === 'left' ? current.leftMode : current.rightMode)
     updateFlavorStatus(
       paneFlavorStatus.current[side] ?? {
@@ -2149,8 +2119,7 @@ function App() {
         latest[latest.active] !== actual
       ) {
         const restored = actual === latest.left ? 'left' : 'right'
-        splitTabsRef.current = { ...latest, active: restored }
-        setSplitTabs(splitTabsRef.current)
+        replaceSplit({ ...latest, active: restored })
         setSelectedMode(
           restored === 'left' ? latest.leftMode : latest.rightMode,
         )
@@ -2187,8 +2156,7 @@ function App() {
       }
     }
     setSelectedMode(current.leftMode)
-    splitTabsRef.current = null
-    setSplitTabs(null)
+    replaceSplit(null)
   }
 
   async function openRemote() {

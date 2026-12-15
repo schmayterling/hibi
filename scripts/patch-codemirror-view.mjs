@@ -40,8 +40,8 @@ const patches = [
   // The bottom of a wrapper (such as a code box's horizontal scrollbar)
   // counts toward the next line. When a virtual gap starts in the wrapper,
   // the scan stops at the gap and would miss the wrapper's bottom edge.
-  // A wrapper through the last line of the gap has no following line there
-  // to carry that height. Subtracting it would shorten an unclosed fence.
+  // Only the document's last line has no successor. The caret can keep the
+  // following line drawn in its own viewport just beyond the gap.
   [
     `                if (pos > to)
                     break;
@@ -54,9 +54,10 @@ const patches = [
                     let below = measureBounds.bottom - child.dom.getBoundingClientRect().bottom;
                     if (below <= 0)
                         break;
-                    let last = this.view.state.doc.lineAt(end).from;
+                    let doc = this.view.state.doc;
+                    let lastLineStart = doc.line(doc.lines).from;
                     for (let wrap = RangeSet.iter(this.blockWrappers, pos); wrap.value && wrap.from <= pos; wrap.next()) {
-                        if (wrap.to < last && tile.wrapper.eq(wrap.value)) {
+                        if (wrap.to < lastLineStart && tile.wrapper.eq(wrap.value)) {
                             spaceAbove += below;
                             break;
                         }

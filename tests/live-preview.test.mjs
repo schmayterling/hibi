@@ -1074,10 +1074,32 @@ test('scrolling up through known code blocks keeps the scroll position and full 
           const rows = Array(150).fill('x'.repeat(160))
           const source = `First paragraph.\n\n~~~\n${rows.join('\n')}`
           await scrollbars.test(
-            'an unclosed fence keeps its scrollbar at the end of the note',
+            'the scrollbar keeps its space before and after closing a fence offscreen',
             async () => {
               const open = await scrollUp(false, { source })
               assert.deepEqual(open.heights, [open.height])
+              // Closing the fence draws the caret line outside the viewport
+              // before the editor has measured the space above that line.
+              const edge = await harness.evaluate(async () => {
+                const view = window.livePreview.view()
+                const end = view.state.doc.length
+                view.dispatch({
+                  changes: { from: end, insert: '\n~~~' },
+                  selection: { anchor: end + 2 },
+                })
+                await window.livePreview.settle()
+                const box = view.contentDOM.querySelector('.hibi-lp-codescroll')
+                const fence = view.contentDOM.lastElementChild
+                const top = fence.getBoundingClientRect().top - view.documentTop
+                const gutter = box.offsetHeight - box.clientHeight
+                return {
+                  outside: view.viewport.to < end,
+                  top: Math.round(top),
+                  expected: Math.round(view.lineBlockAt(end).bottom + gutter),
+                }
+              })
+              assert.equal(edge.outside, true)
+              assert.equal(edge.top, edge.expected)
             },
           )
           await scrollbars.test(

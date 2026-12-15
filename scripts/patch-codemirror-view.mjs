@@ -40,8 +40,8 @@ const patches = [
   // The bottom of a wrapper (such as a code box's horizontal scrollbar)
   // counts toward the next line. When a virtual gap starts in the wrapper,
   // the scan stops at the gap and would miss the wrapper's bottom edge.
-  // Only the document's last line has no successor. The caret can keep the
-  // following line drawn in its own viewport just beyond the gap.
+  // If the wrapper covers the whole gap, the next line may be drawn
+  // separately for the caret. A new closing fence there may be unmeasured.
   [
     `                if (pos > to)
                     break;
@@ -54,10 +54,10 @@ const patches = [
                     let below = measureBounds.bottom - child.dom.getBoundingClientRect().bottom;
                     if (below <= 0)
                         break;
-                    let doc = this.view.state.doc;
-                    let lastLineStart = doc.line(doc.lines).from;
+                    let lastLineStart = this.view.state.doc.lineAt(end).from;
                     for (let wrap = RangeSet.iter(this.blockWrappers, pos); wrap.value && wrap.from <= pos; wrap.next()) {
-                        if (wrap.to < lastLineStart && tile.wrapper.eq(wrap.value)) {
+                        if (tile.wrapper.eq(wrap.value)) {
+                            result.wrapsGapEnd = wrap.to >= lastLineStart;
                             spaceAbove += below;
                             break;
                         }
@@ -84,21 +84,26 @@ const patches = [
                     if (Array.isArray(parts) && parts[0]._content == SpaceDeco)
                         above = parts[0].height;
                 }
-                if (above != (vp.spaceAbove || 0) || heights.spaceBelow != (vp.spaceBelow || 0)) {
+                if (above != (vp.spaceAbove || 0) || heights.spaceBelow != (vp.spaceBelow || 0) ||
+                    vp.wrapsGapEnd != heights.wrapsGapEnd) {
+                    vp.wrapsGapEnd = heights.wrapsGapEnd;
                     vp.spaceAbove = above;
                     vp.spaceBelow = heights.spaceBelow;
                     result |= 2 /* UpdateFlag.Height */;
                 }`,
   ],
   // Put missing space into the preceding gap and keep the following gap
-  // from counting a visible wrapper's bottom twice.
+  // from counting a visible wrapper's bottom twice. When the wrapper
+  // covers the gap, only subtract space measured on the following line.
   [
     `                let height = (vs.lineBlockAt(end).bottom - vs.lineBlockAt(pos).top) / this.view.scaleY;`,
     `                let height = vs.lineBlockAt(end).bottom - vs.lineBlockAt(pos).top;
-                if (next && next.spaceAbove)
-                    height += next.spaceAbove;
-                if (i && vs.viewports[i - 1].spaceBelow)
-                    height -= vs.viewports[i - 1].spaceBelow;
+                let previous = vs.viewports[i - 1];
+                let above = next && next.spaceAbove || 0;
+                let below = previous && previous.spaceBelow || 0;
+                if (previous && previous.wrapsGapEnd)
+                    below = Math.min(below, above);
+                height += above - below;
                 height = Math.max(0, height / this.view.scaleY);`,
   ],
   // A wrapping editor hides the far parts of a line of 20,000 or more

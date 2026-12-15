@@ -1724,6 +1724,48 @@ const windowsWorker = () => {
   return { lineages, file, worker, child, replacement }
 }
 
+test('on Windows, a scan can see both a worker and a child born during scanner startup', () => {
+  const { lineages, file, worker, child } = windowsWorker()
+  windowsProcesses(lineages, [child, worker], 550)
+  file.exited = 800
+  const uncertain = new Map()
+  windowsProcesses(lineages, [], 850, 'file', uncertain)
+  assert.deepEqual(
+    windowsProcesses(lineages, [child], 900, 'file', uncertain),
+    [{ pid: child.pid, name: child.name }],
+  )
+  assert.equal(uncertain.size, 0)
+
+  // A late scan may establish a different use of that worker id.
+  windowsProcesses(lineages, [{ ...worker, created: 570 }], 580)
+  windowsProcesses(lineages, [child], 950, 'file', uncertain)
+  assert.deepEqual([...uncertain.values()], [child])
+})
+
+for (const present of [true, false]) {
+  test(`on Windows, a delayed scan can clear a ${present ? 'visible' : 'missing'} child of another runner`, () => {
+    const { lineages, file, worker, child } = windowsWorker()
+    file.exited = 800
+    const uncertain = new Map()
+    windowsProcesses(lineages, [child], 900, 'file', uncertain)
+    assert.deepEqual([...uncertain.values()], [child])
+    const other = {
+      ...worker,
+      pid: child.pid + 1,
+      parent: process.pid,
+      created: 300,
+    }
+    const replacement = { ...worker, parent: other.pid, created: 550 }
+    windowsProcesses(lineages, [other, replacement], 700)
+    const rows = present ? [child] : []
+    assert.deepEqual(
+      windowsProcesses(lineages, rows, 950, 'file', uncertain),
+      [],
+    )
+    assert.equal(uncertain.size, 0)
+  })
+}
+
 test('on Windows, a birth in the last observed millisecond leaves the whole branch unconfirmed', () => {
   const { lineages, file, child } = windowsWorker()
   file.exited = 800

@@ -24,6 +24,11 @@ const paths = (text) => text.split('\0').filter(Boolean)
 // tests of developer tooling and which only check:dev selects.
 const hostedTest = /^tests\/(?!dev\/).*\.test\.mjs$/
 const devTest = /^tests\/dev\/.*\.test\.mjs$/
+// These checks scan test files that they never import.
+const scannedInputs = new Map([
+  ['tests/formatted-engine-gaps.test.mjs', /^tests\/[^/]*\.test\.mjs$/],
+  ['tests/harness-pages.test.mjs', /^tests\/.*\.(?:[cm]?js|tsx?|html?)$/i],
+])
 // Without --no-renames, a moved file lists only its new path.
 const changedFiles = (root, ...revisions) =>
   paths(
@@ -105,7 +110,7 @@ export function planChecks(
         /^docs\/.*\.(md|png|jpe?g|gif|webp|avif|svg)$/.test(file) &&
         !file.startsWith('docs/licenses/'),
     )
-  // Nothing in tests/dev/ can reach what check:ci runs.
+  // Hosted runs do not execute developer tests. A source scan can still read them.
   const reaching = [...changes].filter(
     (file) => dev || !file.startsWith('tests/dev/'),
   )
@@ -115,7 +120,7 @@ export function planChecks(
       file.startsWith('tests/fixtures/') ||
       !/\.[cm]?[jt]sx?$/.test(file),
   )
-  // Nothing imports a test file, so changing one can't reach another test.
+  // Tests do not import other tests. Filesystem scans are checked separately.
   const beyondTests = reaching.some(
     (file) => !hostedTest.test(file) && !devTest.test(file),
   )
@@ -206,14 +211,13 @@ export function planChecks(
             'tests/docs-export.test.mjs',
           ].includes(test)
         const graph = dependencies(test)
+        const scanned = scannedInputs.get(test)
         return (
           [...graph.files].some((file) => changes.has(file)) ||
           ((build || dataChanged) && graph.files.has('tests/electron.mjs')) ||
           (dataChanged && graph.readsFiles) ||
           (beyondTests && graph.dynamic) ||
-          // This test reads every test file against its ledger.
-          (test === 'tests/formatted-engine-gaps.test.mjs' &&
-            [...changes].some((file) => /^tests\/[^/]*\.test\.mjs$/.test(file)))
+          (scanned && [...changes].some((file) => scanned.test(file)))
         )
       })
   const unitTests = selected.filter((test) =>
@@ -843,7 +847,9 @@ export async function runCI({ dev = false } = {}) {
   const count = (value) => Number.isInteger(value) && value >= 0
   const keys = (record, allowed) =>
     Object.keys(record).every((key) => allowed.includes(key))
-  const runFile = async (batch, test, report) => {
+  const runFile = async (batch, test) => {
+    const tag = randomUUID()
+    const report = join(directory, `report-${tag}.jsonl`)
     const failed = []
     const problems = []
     let result
@@ -852,10 +858,7 @@ export async function runCI({ dev = false } = {}) {
     let overdue = false
     let cleanup = { left: [], outlived: [] }
     try {
-      // Before anything that can fail: another file's report must not stand in.
-      rmSync(report, { force: true })
       seconds = limit(test)
-      const tag = randomUUID()
       const since = Date.now()
       result = await new Promise((settle) => {
         const child = spawn(
@@ -1011,6 +1014,11 @@ export async function runCI({ dev = false } = {}) {
     } catch (error) {
       problems.push(`its report could not be read: ${error?.message}`)
     }
+    try {
+      rmSync(report, { force: true })
+    } catch (error) {
+      console.warn(`Could not remove test report ${report}:`, error)
+    }
     if (
       problems.some(Boolean) ||
       (!overdue && result.status !== 0 && !failed.length)
@@ -1040,19 +1048,12 @@ export async function runCI({ dev = false } = {}) {
     const results = []
     let next = 0
     await Promise.all(
-      Array.from(
-        { length: Math.min(concurrency, tests.length) },
-        async (_, slot) => {
-          while (!cancelled && next < tests.length) {
-            const index = next++
-            results[index] = await runFile(
-              batch,
-              tests[index],
-              join(directory, `report-${slot}.jsonl`),
-            )
-          }
-        },
-      ),
+      Array.from({ length: Math.min(concurrency, tests.length) }, async () => {
+        while (!cancelled && next < tests.length) {
+          const index = next++
+          results[index] = await runFile(batch, tests[index])
+        }
+      }),
     )
     const failed = results.flatMap((result) => result.failed)
     // A group where every file skipped or registered nothing proves nothing.

@@ -268,7 +268,7 @@ test('docs-only checks rebuild bundled help and retain documentation tests witho
   )
 })
 
-test('a test file change selects that test alone even though the harness starts processes', (t) => {
+test('a test edit selects its own checks and the scans that read its source', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'hibi-ci-harness-'))
   t.after(() => removeFolder(root))
   const files = {
@@ -281,6 +281,7 @@ test('a test file change selects that test alone even though the harness starts 
     'tests/helper.mjs': "import './electron.mjs'",
     'tests/helped.test.mjs': "import './helper.mjs'",
     'tests/formatted-engine-gaps.test.mjs': "import 'node:fs/promises'",
+    'tests/harness-pages.test.mjs': "import 'node:fs/promises'",
   }
   for (const [file, source] of Object.entries(files)) {
     mkdirSync(dirname(join(root, file)), { recursive: true })
@@ -292,19 +293,21 @@ test('a test file change selects that test alone even though the harness starts 
     .filter((file) => file.endsWith('.test.mjs'))
     .sort()
   const plan = (changed) => planChecks(root, { changed, previousTests }).tests
-  // Except the test that reads every test file against its ledger.
   assert.deepEqual(plan(['tests/desktop.test.mjs']), [
     'tests/desktop.test.mjs',
     'tests/formatted-engine-gaps.test.mjs',
+    'tests/harness-pages.test.mjs',
   ])
   // A helper can reach what a process-starting test runs; a change to it still selects that test.
   assert.deepEqual(plan(['tests/helper.mjs']), [
+    'tests/harness-pages.test.mjs',
     'tests/helped.test.mjs',
     'tests/spawns.test.mjs',
   ])
   assert.deepEqual(plan(['src/shared/one.ts']), [
     'tests/desktop.test.mjs',
     'tests/formatted-engine-gaps.test.mjs',
+    'tests/harness-pages.test.mjs',
     'tests/helped.test.mjs',
     'tests/other.test.mjs',
     'tests/spawns.test.mjs',

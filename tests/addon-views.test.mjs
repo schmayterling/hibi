@@ -596,6 +596,64 @@ test('scoped views preserve sessions, pin documents, contain lazy failures, and 
       document.querySelector('.addon-sidebar .bound-text')?.textContent ===
       'second document',
   )
+  // A native tab switch has no public pause point. Hold it while the addon
+  // opens Settings and goes Back without giving React a render in between.
+  await app.evaluate(({ ipcMain }) => {
+    const handler = ipcMain._invokeHandlers.get('document:select-tab')
+    ipcMain._invokeHandlers.set('document:select-tab', async (...args) => {
+      ipcMain._invokeHandlers.set('document:select-tab', handler)
+      await new Promise((resolve) => {
+        globalThis.releasePinnedTab = resolve
+      })
+      return handler(...args)
+    })
+  })
+  await page.evaluate(() => {
+    window.pinnedFocus =
+      window.viewProps['view-fixture.panel:first'].focusDocument()
+  })
+  await waitForAsync(app, () => !!globalThis.releasePinnedTab)
+  try {
+    await clickMenu(app, 'Settings')
+    await page.getByRole('tab', { name: 'Appearance', exact: true }).click()
+    await page.evaluate(() => {
+      const { dependencies, app } = window.viewsFixture.context
+      dependencies.openSettings()
+      app.runAction('back')
+    })
+  } finally {
+    await app.evaluate(() => globalThis.releasePinnedTab())
+  }
+  assert.equal(await page.evaluate(() => window.pinnedFocus), false)
+  await page.locator('.app[aria-busy="false"]').waitFor()
+  assert.equal(
+    await page.locator('.app').getAttribute('data-screen'),
+    'settings',
+  )
+  await page.getByRole('tab', { name: 'Appearance', selected: true }).waitFor()
+  await page.evaluate(() =>
+    window.viewsFixture.context.app.runAction('forward'),
+  )
+  await page
+    .getByRole('tab', { name: 'Dependencies', selected: true })
+    .waitFor()
+  await page.evaluate(() => {
+    const { app } = window.viewsFixture.context
+    app.runAction('back')
+    app.runAction('settings')
+    app.runAction('settings')
+  })
+  await page.getByRole('tab', { name: 'Appearance', selected: true }).waitFor()
+  await page.getByRole('button', { name: /^back to app$/i }).click()
+  await page.locator('.app[data-screen="editor"]').waitFor()
+  await openInDocumentEditor(app, page, async () => {
+    await page.locator(`[data-tab-id="${second}"]`).click()
+    await waitForAsync(
+      page,
+      async (id) => (await window.hibi.getDocument()).tabId === id,
+      second,
+    )
+  })
   await openInDocumentEditor(app, page, async () => {
     const focused = await page.evaluate(() =>
       window.viewProps['view-fixture.panel:first'].focusDocument(),

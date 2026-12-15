@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { Lexer, Marked } from 'marked'
+import { Lexer, Marked, Tokenizer } from 'marked'
 import { micromark } from 'micromark'
+import { blockStartLines } from '../src/addons/_shared/block-start.ts'
 import { alertMarkdown, alertToken } from '../src/addons/markdown/alerts.ts'
 import { mathTokens } from '../src/addons/math/syntax.ts'
 import { textExtrasMarkdown } from '../src/addons/text-extras/syntax.ts'
@@ -484,6 +485,30 @@ test('code and definition continuations bound paragraph merge work', () => {
     assert.equal(tokens[0].tokens.length, 1)
     assert.ok(units < source.length * 10, `${JSON.stringify(unit)}: ${units}`)
   }
+})
+
+test('lazy list continuations stop at an unindented quote without a trial parse', (t) => {
+  const lists = t.mock.method(Tokenizer.prototype, 'list')
+  const rows = 64
+  const source = '> 1. item\nlazy\n'.repeat(rows)
+  const html = new Marked(blockMarkdown).parse(source)
+  assert.equal(html.match(/<li>item\nlazy<\/li>/g)?.length, rows)
+  const reads = lists.mock.calls.filter(({ arguments: [text] }) =>
+    text.startsWith('1. item'),
+  )
+  // Marked reads the quoted list once alone and once with the lazy lines.
+  assert.equal(reads.length, rows * 2)
+})
+
+test('nested quotes reuse the registered block boundaries across re-reads', (t) => {
+  const markdown = new Marked(blockMarkdown, mathTokens)
+  const starts = markdown.defaults.extensions.startBlock
+  const lookup = t.mock.method(blockStartLines, 'get')
+  const source = '> > one\nlazy\n>\n> two\n'.repeat(64)
+  const html = markdown.parse(source)
+  assert.equal(html.match(/<blockquote>/g)?.length, 65)
+  // Each extension also prepares its own paragraph interruption rule.
+  assert.ok(lookup.mock.callCount() <= starts.length * (starts.length + 1))
 })
 
 const alert = '> [!NOTE]\n> # h\nlazy\n'

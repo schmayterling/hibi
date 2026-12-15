@@ -7875,7 +7875,8 @@
   "d175608a5346": [
     "src/addons/obsidian/api/core/plugin.tsx",
     "src/addons/obsidian/api/core/ui.tsx",
-    "src/addons/obsidian/api/network/index.ts"
+    "src/addons/obsidian/api/network/index.ts",
+    "src/addons/obsidian/runtime.ts"
   ],
   "8ef744b1291c": [
     "src/addons/obsidian/api/network/capabilities.ts"

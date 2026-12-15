@@ -2032,6 +2032,38 @@ export function SourceEditor({
           EditorView.domEventHandlers({
             scroll: (_event, editor) => record(editor),
           }),
+          // After a jump CodeMirror can adjust its scroll anchor for newly
+          // measured lines, pushing the source caret back out of view. Check
+          // once after that measure, before the user can scroll away.
+          EditorView.scrollHandler.of((view, range, { y, yMargin }) => {
+            if (formatted || y !== 'nearest' || !range.empty || !view.hasFocus)
+              return false
+            const selection = view.state.selection.main
+            if (!selection.empty || selection.head !== range.head) return false
+            const pane = view.scrollDOM
+            const before = pane.scrollTop
+            queueMicrotask(() => {
+              if (
+                !pane.isConnected ||
+                isViewDead(view) ||
+                !view.hasFocus ||
+                view.state.selection.main !== selection ||
+                pane.scrollTop === before
+              )
+                return
+              const caret = view.coordsAtPos(
+                selection.head,
+                selection.assoc < 0 ? -1 : 1,
+              )
+              if (!caret) return
+              const bounds = pane.getBoundingClientRect()
+              if (caret.top < bounds.top)
+                pane.scrollTop += caret.top - bounds.top - yMargin
+              else if (caret.bottom > bounds.bottom)
+                pane.scrollTop += caret.bottom - bounds.bottom + yMargin
+            })
+            return false
+          }),
           // The first transaction typing makes, as CodeMirror made it, before
           // anything else can fail on it.
           Prec.highest(

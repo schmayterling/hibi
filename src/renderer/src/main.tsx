@@ -543,12 +543,13 @@ function App() {
   const insertingMedia = useRef(false)
   const shownTab = () =>
     addonViews.snapshot().activeTab ?? currentDocument.current?.tabId
+  function dropWhileBusy() {
+    return (
+      fileDialogOpen.current || focusUnsafe.current || sessionSuspended.current
+    )
+  }
   function wait(key: string | symbol, run: Waiting, forTab = false): void {
-    if (
-      fileDialogOpen.current ||
-      focusUnsafe.current ||
-      sessionSuspended.current
-    ) {
+    if (dropWhileBusy()) {
       run(false)
       return
     }
@@ -634,23 +635,19 @@ function App() {
     current: { open: false, category: 'workspace' },
     back: [] as { open: boolean; category: string }[],
     forward: [] as { open: boolean; category: string }[],
-    navigating: false,
   })
-  useEffect(() => {
+  const recordSettings = useCallback((open: boolean, category: string) => {
     const history = settingsNavigation.current
-    if (
-      history.current.open === settingsOpen &&
-      history.current.category === settingsCategory
-    )
+    if (history.current.open === open && history.current.category === category)
       return
-    if (!history.navigating) {
-      history.back.push(history.current)
-      if (history.back.length > 100) history.back.shift()
-      history.forward = []
-    }
-    history.current = { open: settingsOpen, category: settingsCategory }
-    history.navigating = false
-  }, [settingsOpen, settingsCategory])
+    history.back.push(history.current)
+    if (history.back.length > 100) history.back.shift()
+    history.forward = []
+    history.current = { open, category }
+  }, [])
+  useEffect(() => {
+    recordSettings(settingsOpen, settingsCategory)
+  }, [recordSettings, settingsOpen, settingsCategory])
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [PaletteBody, setPaletteBody] =
     useState<typeof import('./CommandPalette').PaletteBody>()
@@ -1178,20 +1175,31 @@ function App() {
             content shows only in Obsidian.
           </p>
         ) : null,
-      footer: ({ close }) => (
-        <>
-          {workspace.obsidian?.externalAddons && (
-            <Button onClick={() => close('addons')}>Review addons</Button>
-          )}
-          <Button className="dialog-primary" onClick={() => close('continue')}>
-            Continue
-          </Button>
-        </>
-      ),
+      footer: ({ close, signal }) => {
+        const acknowledge = (choice: 'continue' | 'addons') => {
+          if (signal.aborted) return
+          close(choice)
+          // Reload can interrupt the closing animation before the result settles.
+          localStorage.setItem(key, '1')
+        }
+        return (
+          <>
+            {workspace.obsidian?.externalAddons && (
+              <Button onClick={() => acknowledge('addons')}>
+                Review addons
+              </Button>
+            )}
+            <Button
+              className="dialog-primary"
+              onClick={() => acknowledge('continue')}
+            >
+              Continue
+            </Button>
+          </>
+        )
+      },
     })
     void dialog.result.then((choice) => {
-      if (!choice) return
-      localStorage.setItem(key, '1')
       if (choice === 'addons') openSetting('addons')
     })
   }, [workspace?.id, workspace?.obsidian, addonHost.ready, dialogs])
@@ -1270,7 +1278,12 @@ function App() {
     setPaletteOpen(true)
   }
 
-  function openSettings() {
+  function openSettings(
+    category = settingsNavigation.current.current.category,
+  ) {
+    // An addon can open a page and go Back in the same callback.
+    recordSettings(true, category)
+    setSettingsCategory(category)
     settingsIntent.current++
     settingsLeaving.current = false
     settingsFocus.current = null
@@ -1313,8 +1326,7 @@ function App() {
   }
 
   function openSetting(category: string, id?: string) {
-    openSettings()
-    setSettingsCategory(category)
+    openSettings(category)
     setSettingTarget(id ?? null)
     if (sidebarResize.overlay) setSettingsSidebarOpen(false)
   }
@@ -1956,7 +1968,8 @@ function App() {
       refreshWorkspaceView()
       if (revealDocument) {
         showDocument(intent)
-        settingsNavigation.current.forward = []
+        if (settingsIntent.current === intent)
+          settingsNavigation.current.forward = []
       }
       if (next.tabs.length === 0)
         requestAnimationFrame(() =>
@@ -2213,30 +2226,31 @@ function App() {
     })
   }
 
-  function navigate(direction: 'back' | 'forward') {
+  function navigateSettings(direction: 'back' | 'forward') {
     const history = settingsNavigation.current
     const from = direction === 'back' ? history.back : history.forward
     const to = direction === 'back' ? history.forward : history.back
-    if ((settingsOpen || direction === 'forward') && from.length) {
-      const destination = from.pop()!
+    if (!settingsVisible.current && (direction === 'back' || !from.length))
+      return false
+    const destination = from.pop()
+    if (destination) {
       to.push(history.current)
-      history.navigating = true
-      if (destination.open !== settingsVisible.current) {
-        settingsIntent.current++
-        settingsVisible.current = destination.open
-        settingsLeaving.current = false
-      }
+      // Addons can navigate twice before React commits the first page.
+      history.current = destination
+      settingsIntent.current++
+      settingsVisible.current = destination.open
+      settingsLeaving.current = false
       setSettingsCategory(destination.category)
       setSettingsOpen(destination.open)
       showTitlebar()
-    } else if (settingsOpen && direction === 'back') toggleSettings()
-    else
-      void applyDocumentOperation(() => window.hibi.navigateDocument(direction))
+    } else if (direction === 'back') toggleSettings()
+    return true
   }
 
   async function focusDocument(tabId: string) {
     if (!currentDocument.current?.tabs.some((tab) => tab.id === tabId))
       return false
+    const intent = settingsIntent.current
     const split = splitTabsRef.current
     const side = split
       ? split.left === tabId && split.right === tabId
@@ -2250,11 +2264,15 @@ function App() {
     if (side) await focusSplitTab(side)
     else if (currentDocument.current.tabId !== tabId)
       await applyDocumentOperation(() => window.hibi.selectDocumentTab(tabId))
-    if (currentDocument.current?.tabId !== tabId) return false
-    addonViews.selectDocument()
-    setSettingsOpen(false)
+    if (currentDocument.current?.tabId !== tabId || settingsOpenedSince(intent))
+      return false
+    showDocument(intent)
     requestAnimationFrame(() => {
-      if (currentDocument.current?.tabId !== tabId) return
+      if (
+        currentDocument.current?.tabId !== tabId ||
+        settingsOpenedSince(intent)
+      )
+        return
       focusEditor({
         preventScroll: true,
       })
@@ -2264,13 +2282,13 @@ function App() {
 
   const tabOpen = (id: string) =>
     currentDocument.current?.tabs.some((tab) => tab.id === id)
-  function selectTab(id: string): void {
+  function selectTab(id: string, intent = settingsIntent.current): void {
     if (focusUnsafe.current) {
       if (id === currentDocument.current?.tabId) void retryDocumentFocus()
       return
     }
     if (busyRef.current) {
-      wait('select', (go) => go && tabOpen(id) && selectTab(id))
+      wait('select', (go) => go && tabOpen(id) && selectTab(id, intent))
       return
     }
     addonViews.selectDocument()
@@ -2285,7 +2303,10 @@ function App() {
             : 'right'
       void focusSplitTab(side)
     } else if (id !== currentDocument.current?.tabId)
-      void applyDocumentOperation(() => window.hibi.selectDocumentTab(id))
+      void applyDocumentOperation(
+        () => window.hibi.selectDocumentTab(id),
+        settingsIntent.current === intent,
+      )
   }
 
   // Like a note's tab, latest click wins; it runs while the addon tab is open.
@@ -2379,16 +2400,26 @@ function App() {
       return
     }
     setPaletteOpen(false)
+    if (command === 'back' || command === 'forward') {
+      if (busyRef.current && dropWhileBusy()) return
+      // Only document history has to wait for the file operation.
+      if (navigateSettings(command)) return
+    }
     const forTab = waitsForOperation[command]
     if (
       busyRef.current &&
       forTab !== undefined &&
       !(command === 'save' && savingCommand.current)
     ) {
-      // Each new note or open waits; a tab's command waits once.
+      // A queued document shortcut must not navigate a newer Settings history.
+      const intent = settingsIntent.current
+      const history = command === 'back' || command === 'forward'
       wait(
         forTab ? command : Symbol(),
-        (go) => go && addonHost.app.runAction(command),
+        (go) => {
+          if (go && (!history || settingsIntent.current === intent))
+            addonHost.app.runAction(command)
+        },
         forTab,
       )
       return
@@ -2403,7 +2434,7 @@ function App() {
         break
       case 'back':
       case 'forward':
-        navigate(command)
+        void applyDocumentOperation(() => window.hibi.navigateDocument(command))
         break
       case 'previous-tab':
         cycleTab(-1)
@@ -3523,7 +3554,11 @@ function App() {
             selected={settingsCategory}
             settingTarget={settingTarget}
             onTargetShown={setSettingTarget}
-            onCategory={setSettingsCategory}
+            onCategory={(category) => {
+              settingsIntent.current++
+              settingsLeaving.current = false
+              setSettingsCategory(category)
+            }}
             onSetting={openSetting}
             onWorkspaceChanged={() =>
               applyDocumentOperation(

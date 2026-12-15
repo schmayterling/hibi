@@ -660,7 +660,7 @@ export class ObsidianStore {
     return source
   }
 
-  async enabledPackage(id: string, hash: string) {
+  async checkEnabled(id: string, hash: string) {
     const record = await this.record(id)
     if (
       !record.enabled ||
@@ -670,7 +670,11 @@ export class ObsidianStore {
       throw new Error(
         'This plugin is disabled, lacks full computer access or has been replaced.',
       )
-    return this.readPackage(record)
+    return record
+  }
+
+  async enabledPackage(id: string, hash: string) {
+    return this.readPackage(await this.checkEnabled(id, hash))
   }
 
   loadData(id: string, check: () => void = () => {}): Promise<unknown> {

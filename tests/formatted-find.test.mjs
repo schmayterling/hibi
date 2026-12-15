@@ -640,6 +640,29 @@ test('formatted find folds unicode without shifting selected text and keeps offs
   )
 })
 
+test('formatted find updates the highlight margin when the pane shrinks', async (t) => {
+  const { page, rich, input, count } = await openFind(
+    t,
+    'needle word '.repeat(10000).trimEnd(),
+  )
+  await trackFindRequests(page)
+  await page.setViewportSize({ width: 1000, height: 800 })
+  await input.fill('needle')
+  await count('1/10000')
+  const before = await denseHighlights(rich)
+  await page.setViewportSize({ width: 1000, height: 520 })
+  const after = await denseHighlights(rich)
+  assert.ok(after.expected.last < before.expected.last)
+  assert.deepEqual(after.highlighted, after.expected)
+  await rich.evaluate((element) => {
+    const pane = element.closest('.rich-pane')
+    pane.style.height = `${pane.clientHeight / 2}px`
+  })
+  const compact = await denseHighlights(rich)
+  assert.ok(compact.expected.last < after.expected.last)
+  assert.deepEqual(compact.highlighted, compact.expected)
+})
+
 test('formatted dense find counts every match, bounds highlights, and preserves selection through edit and undo', {
   timeout: 60000,
 }, async (t) => {

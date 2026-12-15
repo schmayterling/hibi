@@ -77,6 +77,7 @@ test('Obsidian vault opens in place with wiki links, SVG embeds and backup promp
   const holdReply = (channel, path) =>
     app.evaluate(
       ({ ipcMain }, { channel, path }) => {
+        globalThis.replyReady = false
         const handler = ipcMain._invokeHandlers.get(channel)
         ipcMain._invokeHandlers.set(channel, async (event, ...args) => {
           ipcMain._invokeHandlers.set(channel, handler)
@@ -84,6 +85,7 @@ test('Obsidian vault opens in place with wiki links, SVG embeds and backup promp
             globalThis.releaseReply = resolve
           })
           const result = await handler(event, ...(path ? [path] : args))
+          globalThis.replyReady = true
           await released
           return result
         })
@@ -91,7 +93,11 @@ test('Obsidian vault opens in place with wiki links, SVG embeds and backup promp
       { channel, path },
     )
   const settingsStayOpen = async () => {
-    await page.getByRole('main', { name: 'Settings' }).waitFor()
+    // The closing Settings screen can still have a visible box during its fade.
+    await page
+      .locator('.app[data-screen="settings"][aria-busy="true"]')
+      .getByRole('main', { name: 'Settings' })
+      .waitFor()
     await app.evaluate(() => globalThis.releaseReply())
     await page.waitForFunction(
       () =>
@@ -198,7 +204,14 @@ test('Obsidian vault opens in place with wiki links, SVG embeds and backup promp
   const continueButton = warning
     .locator('.dialog-footer')
     .getByRole('button', { name: 'Continue' })
+  // Reload on the same click, while the prompt can still be fading out.
+  await continueButton.evaluate((button) => {
+    button.addEventListener('click', () => location.reload(), { once: true })
+  })
+  const loaded = page.waitForEvent('load')
   await continueButton.click()
+  await loaded
+  await page.locator('.editor-page[aria-busy="false"]').first().waitFor()
   await warning.waitFor({ state: 'hidden' })
 
   const droppedRoot = join(folder, 'dropped-vault')
@@ -238,6 +251,8 @@ test('Obsidian vault opens in place with wiki links, SVG embeds and backup promp
   await holdReply('workspace:open')
   await pressShortcut(app, `${mod}+Shift+o`)
   await page.locator('.app[aria-busy="true"]').waitFor()
+  // Main drops shortcuts while the folder picker is open.
+  await waitForAsync(app, () => globalThis.replyReady)
   await pressShortcut(app, `${mod}+]`)
   await settingsStayOpen()
 })

@@ -301,6 +301,95 @@ export function shardTests(selected, all, index, total) {
   return selected.filter((test) => assigned.has(test))
 }
 
+export function windowsProcesses(lineages, rows, now, tag, uncertain) {
+  // A delayed scan can identify the parent of a child we already saw.
+  // Keep each use of a pid in birth order for the lifetime of this file.
+  const snapshot = new Map()
+  for (const { pid, created } of rows) snapshot.set(pid, created)
+  for (const { known, since } of lineages.values()) {
+    for (const { pid, parent, created } of rows) {
+      if (created < since - 2000) continue
+      let history = known.get(pid)
+      if (!history) {
+        history = []
+        known.set(pid, history)
+      }
+      let entry = history.findLast((item) => item.created === created)
+      if (entry) {
+        entry.seen = Math.max(entry.seen, now)
+        entry.first = Math.min(entry.first, now)
+        // Win32_Process reports the creator. Conflicting creators in the
+        // same millisecond leave no safe way to identify this process.
+        if (entry.parent !== parent) entry.parent = null
+      } else {
+        entry = { pid, parent, created, first: now, seen: now }
+        history.push(entry)
+        if (history.length > 1) history.sort((a, b) => a.created - b.created)
+      }
+      // The scan can start before a child is born and still see it beside
+      // its parent. That evidence belongs only to this use of the parent's id.
+      const parentCreated = snapshot.get(parent)
+      if (parentCreated !== undefined && parentCreated <= created)
+        entry.parentCreated = parentCreated
+    }
+  }
+  if (tag === undefined) return
+  const file = lineages.get(tag)
+  if (!file) return []
+  const { known, runner, since, exited = Infinity } = file
+  const classify = (row) => {
+    let entry = known.get(row.pid)?.at(-1)
+    // Only the newest process with this id can still be running. A scan
+    // itself is our direct child and can reuse a dead runner's id.
+    if (!entry || entry.created !== row.created) return 'other'
+    if (
+      row.parent === process.pid &&
+      (row.pid !== runner || file.exited !== undefined)
+    )
+      return 'other'
+    const seen = new Set()
+    let verified = true
+    while (entry.parent !== process.pid) {
+      if (entry.parent === null || seen.has(entry)) return
+      seen.add(entry)
+      const { created: born, parentCreated } = entry
+      entry = known.get(entry.parent)?.findLast((item) => item.created <= born)
+      // A child can outlive its parent. Allow a second from the last
+      // scan that saw the parent, cut short by the runner's known exit.
+      if (!entry || born > entry.seen + 1000) return
+      if (entry.parent === process.pid) {
+        if (born > exited) return 'other'
+      } else if (born >= entry.seen && parentCreated !== entry.created) {
+        // A worker's id may have changed hands between scans. The grace
+        // period can identify a possible leak, but cannot justify a signal.
+        verified = false
+      }
+    }
+    if (
+      entry.pid !== runner ||
+      (entry.seen < since && entry.created < since) ||
+      entry.first >= exited ||
+      entry.created > exited
+    )
+      return 'other'
+    return verified ? 'owned' : 'possible'
+  }
+  // A missed row cannot settle an earlier sighting. A delayed scan can
+  // rule it out, even if the child is missing from the current snapshot.
+  if (uncertain)
+    for (const [pid, row] of uncertain)
+      if (classify(row) === 'other') uncertain.delete(pid)
+  const found = []
+  for (const row of rows) {
+    const owner = classify(row)
+    if (owner === 'owned') uncertain?.delete(row.pid)
+    else if (owner === 'possible') uncertain?.set(row.pid, row)
+    else continue
+    found.push({ pid: row.pid, name: row.name })
+  }
+  return found
+}
+
 export async function runCI({ dev = false } = {}) {
   const root = process.cwd()
   const directory = join(root, '.cache/ci')
@@ -491,8 +580,8 @@ export async function runCI({ dev = false } = {}) {
   // every 2 s while files run, so a child whose parent has since exited stays
   // its file's. ponytail: a process started and orphaned between two looks is
   // missed, and so is a real child started over 1 s after its parent was last
-  // seen; a process that takes a freed id and starts a child within 1 s, then
-  // exits before a look, can be claimed. When a look fails, the file is
+  // seen. A child born in that second without a later sighting of its parent
+  // makes cleanup unverifiable. When a look fails, the file is
   // stopped by taskkill /T, which walks the tree once: a process started while
   // it walks, as a test file is if the limit runs out while the runner is still
   // starting it, is missed and runs on with no parent. That stop is already a
@@ -535,42 +624,24 @@ export async function runCI({ dev = false } = {}) {
         .filter((row) => row.pid !== process.pid)
     })
   const lineages = new Map()
-  // One process, or a process that took a used one's id: start times tell.
-  const same = (row, known) =>
-    known && Math.abs(row.created - known.created) < 2000
-  // `now` is when the look started: the rows are at least that fresh.
-  const learn = (rows, now) => {
-    for (const { runner, since, known } of lineages.values()) {
-      // A known id now on a process with another start time was freed and
-      // taken: that process isn't the file's, nor are its children.
-      for (const row of rows) {
-        const entry = known.get(row.pid)
-        if (entry && same(row, entry)) entry.seen = now
-        else if (entry) known.delete(row.pid)
-      }
-      for (let grew = true; grew; ) {
-        grew = false
-        for (const row of rows) {
-          if (row.created < since || known.has(row.pid)) continue
-          // A child starts after its parent, and while it was alive: a process
-          // started after its parent's id was last seen isn't its child.
-          const parent = known.get(row.parent)
-          if (
-            row.pid === runner ||
-            (parent &&
-              row.created >= parent.created - 2000 &&
-              row.created <= parent.seen + 1000)
-          ) {
-            known.set(row.pid, { ...row, seen: now })
-            grew = true
-          }
-        }
-      }
+  const pendingLooks = new Set()
+  const scanWindows = async (tag, uncertain) => {
+    const now = Date.now()
+    const scan = windowsLook()
+    pendingLooks.add(scan)
+    try {
+      return windowsProcesses(lineages, await scan, now, tag, uncertain)
+    } finally {
+      pendingLooks.delete(scan)
     }
   }
   let windowsLooks
-  const follow = (runner, since) => {
-    lineages.set(runner, { runner, since, known: new Map() })
+  const follow = (tag, child, since) => {
+    const file = { runner: child.pid, since, known: new Map() }
+    lineages.set(tag, file)
+    child.once('exit', () => {
+      file.exited = Date.now()
+    })
     look()
     windowsLooks ??= setInterval(look, 2000)
   }
@@ -579,16 +650,15 @@ export async function runCI({ dev = false } = {}) {
     if (looking) return
     looking = true
     try {
-      const now = Date.now()
-      learn(await windowsLook(), now)
+      await scanWindows()
     } catch {
       /* Looked at again in 2 s. */
     } finally {
       looking = false
     }
   }
-  const unfollow = (runner) => {
-    lineages.delete(runner)
+  const unfollow = (tag) => {
+    lineages.delete(tag)
     if (!lineages.size) {
       clearInterval(windowsLooks)
       windowsLooks = undefined
@@ -598,17 +668,8 @@ export async function runCI({ dev = false } = {}) {
   // a real entry (not a word in a command line or another variable), and every
   // member of its runner's process group, tagged or not. Tags chain, so a check
   // run inside a test file still finds what its runners start.
-  const owned = (tag, runner) => {
-    if (process.platform === 'win32') {
-      const now = Date.now()
-      return windowsLook().then((rows) => {
-        learn(rows, now)
-        const known = lineages.get(runner)?.known ?? new Map()
-        return rows
-          .filter((row) => same(row, known.get(row.pid)))
-          .map(({ pid, name }) => ({ pid, name }))
-      })
-    }
+  const owned = (tag, runner, uncertain) => {
+    if (process.platform === 'win32') return scanWindows(tag, uncertain)
     const ownedBy = (entry) =>
       entry.startsWith('HIBI_CI_FILE=') &&
       entry.slice('HIBI_CI_FILE='.length).split(':').includes(tag)
@@ -705,43 +766,74 @@ export async function runCI({ dev = false } = {}) {
       for (const pid of stopped) signal(pid, 'SIGKILL')
     }
   }
+  let cancelled
+  const named = (found) =>
+    found.map(({ pid, name }) => `${name} ${pid}`).join(', ')
   // Kills what the file owns until two looks in a row find nothing. A process born mid-kill carries the tag too, so the next
   // look finds it. Resolves to what was left after a clean exit, what outlived
   // the kill, and any reason it couldn't tell.
   const cleanUp = async (tag, runner, exited) => {
     const left = new Map()
+    const uncertain = new Map()
     let found = []
+    let quiet = 0
+    let waited = false
     try {
       // A process on its way out after a clean exit isn't left behind.
-      for (let look = 0; look < 20; look++) {
+      for (let look = 0; exited && look < 20; look++) {
         found = await owned(tag, runner)
-        if (!found.length || !exited) break
+        if (!found.length) {
+          quiet = 1
+          break
+        }
+        if (cancelled) break
         await pause(100)
       }
-      for (let quiet = 0, round = 0; quiet < 2 && round < 50; round++) {
-        if (round) found = await owned(tag, runner)
+      for (let round = 0; quiet < 2 && round < 50; round++) {
+        found = await owned(tag, runner, uncertain)
+        if (uncertain.size)
+          found = found.filter(({ pid }) => !uncertain.has(pid))
         // A later snapshot can be the first to identify a child as ours.
         if (exited) for (const row of found) left.set(row.pid, row)
         quiet = found.length ? 0 : quiet + 1
-        if (!exited && process.platform === 'darwin') await stopMacTree(found)
+        if (process.platform === 'darwin' && (!exited || cancelled))
+          await stopMacTree(found)
         else for (const { pid } of found) signal(pid, 'SIGKILL')
         if (found.length) await pause(50)
+        // Keep looking for children born mid-kill. Only when otherwise done
+        // wait for any earlier reads that may still have seen the parent.
+        if (quiet === 2 && uncertain.size && !waited && pendingLooks.size) {
+          waited = true
+          await Promise.allSettled(pendingLooks)
+          quiet = 0
+        }
       }
-      return { left: [...left.values()], outlived: found }
+      return {
+        left: [...left.values()],
+        outlived: found,
+        error: uncertain.size
+          ? `unconfirmed ancestry for ${named([...uncertain.values()])}`
+          : undefined,
+      }
     } catch (error) {
       // Nothing to go by: the runner and what's below it go the blunt way.
       // taskkill /T walks the tree from a live root, so it goes first.
-      if (process.platform === 'win32')
-        await capture('taskkill', ['/pid', String(runner), '/T', '/F']).catch(
-          () => {},
-        )
-      signal(-runner, 'SIGKILL')
-      signal(runner, 'SIGKILL')
+      if (process.platform === 'win32') {
+        const file = lineages.get(tag)
+        if (file && file.exited === undefined) {
+          await capture('taskkill', ['/pid', String(runner), '/T', '/F']).catch(
+            () => {},
+          )
+          if (file.exited === undefined) signal(runner, 'SIGKILL')
+        }
+      } else {
+        signal(-runner, 'SIGKILL')
+        signal(runner, 'SIGKILL')
+      }
       return { left: [...left.values()], outlived: [], error: error.message }
     }
   }
   const running = new Set()
-  let cancelled
   // An interrupted check takes its tests with it: no file starts after this,
   // and the reds so far are named before it ends by the same signal.
   const interrupt = (signal) => {
@@ -764,8 +856,7 @@ export async function runCI({ dev = false } = {}) {
       rmSync(report, { force: true })
       seconds = limit(test)
       const tag = randomUUID()
-      // A little early: process start times come from the wall clock.
-      const since = Date.now() - 2000
+      const since = Date.now()
       result = await new Promise((settle) => {
         const child = spawn(
           process.execPath,
@@ -804,11 +895,11 @@ export async function runCI({ dev = false } = {}) {
         child.stderr?.on('data', (chunk) => {
           output += chunk
         })
-        if (child.pid && process.platform === 'win32') follow(child.pid, since)
+        if (child.pid && process.platform === 'win32') follow(tag, child, since)
         let stopping
-        const stop = () => {
+        const stop = (exited = false) => {
           stopping ??= child.pid
-            ? cleanUp(tag, child.pid, false)
+            ? cleanUp(tag, child.pid, exited)
             : Promise.resolve(cleanup)
           return stopping
         }
@@ -826,10 +917,9 @@ export async function runCI({ dev = false } = {}) {
           clearTimeout(timer)
           try {
             // Whatever made the runner end, what it started goes too.
-            if (stopping) cleanup = await stopping
-            else if (child.pid) cleanup = await cleanUp(tag, child.pid, true)
+            cleanup = await stop(true)
           } finally {
-            unfollow(child.pid)
+            unfollow(tag)
             running.delete(stop)
             process.stdout.write(output)
             settle(outcome)
@@ -850,8 +940,6 @@ export async function runCI({ dev = false } = {}) {
           ? 'stopped, but what it started could not be checked'
           : 'stopped with everything it started',
       })
-    const named = (found) =>
-      found.map(({ pid, name }) => `${name} ${pid}`).join(', ')
     const leftovers = [
       cleanup.left.length && `left ${named(cleanup.left)} running`,
       cleanup.outlived.length &&

@@ -20,6 +20,16 @@ const {
   requestUrl,
 } = require('obsidian')
 
+const formulas = `export default [{trigger: 'sq', expand: () => 'x^2'}]`
+
+function importFormulas() {
+  const blob = new Blob([formulas], { type: 'text/javascript' })
+  const url = URL.createObjectURL(blob)
+  const pending = import(url)
+  URL.revokeObjectURL(url)
+  return pending
+}
+
 class Tab extends PluginSettingTab {
   display() {
     this.containerEl.empty()
@@ -164,6 +174,46 @@ module.exports = class HostSurface extends Plugin {
       fixture.unsafeRejected = !getIcon('unsafe')
     }
     fixture.icon = !!getIcon('host-fixture') && !!getIcon('settings')
+    fixture.preview = async () => {
+      const { loadMathJax, renderMath, finishRenderMath } = require('obsidian')
+      const rules = await importFormulas()
+      const rule = rules.default.find((item) => item.trigger === 'sq')
+      await loadMathJax()
+      const preview = renderMath(rule.expand(), false)
+      const limit = 'x' + ' '.repeat(9999)
+      const boundary = renderMath(limit, false)
+      const oversized = renderMath(limit + 'y', true)
+      const cursor = renderMath('\\class{plugin-cursor}{z}', false)
+      await finishRenderMath()
+      addIcon(
+        'paint',
+        '<path style="stroke:currentColor;stroke-width:1.5;fill:none" d="M0 0h4"/>',
+      )
+      const path = getIcon('paint').querySelector('path')
+      let blocked = false
+      try {
+        addIcon(
+          'external',
+          '<path style="fill:url(https://example.org/icon)"/>',
+        )
+      } catch {
+        blocked = !getIcon('external')
+      }
+      return {
+        formula: preview.querySelector('annotation')?.textContent,
+        atLimit: boundary.querySelector('mi')?.textContent,
+        literal:
+          oversized.childElementCount === 0 &&
+          oversized.textContent === limit + 'y',
+        duplicate: !!preview.querySelector('.katex-html'),
+        cursor: cursor.querySelector('mi')?.textContent,
+        styled: !!cursor.querySelector('.plugin-cursor'),
+        stroke: path.getAttribute('stroke'),
+        width: path.getAttribute('stroke-width'),
+        style: path.getAttribute('style'),
+        blocked,
+      }
+    }
     fixture.rawElement = document.createElement('div')
     fixture.rawElement.createSpan({ text: 'scoped helper' })
     fixture.rawElement.addClass('one', 'two')

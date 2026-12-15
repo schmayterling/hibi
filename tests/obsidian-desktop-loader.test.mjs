@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { fakeDom } from './obsidian/dom.mjs'
 
 const modulePath = new URL('../src/preload/obsidian-loader.ts', import.meta.url)
 
@@ -86,6 +87,36 @@ test('trusted CommonJS keeps genuine Node constructors, callbacks, streams, buff
   )
   result.dispose()
   assert.throws(output.getFs, /disabled/)
+})
+
+test('desktop plugins can read the active editor window and document without publishing either alias', async (t) => {
+  const { executeDesktopPlugin } = await import(modulePath)
+  const dom = fakeDom(t)
+  window.document = dom
+  const result = executeDesktopPlugin(
+    `module.exports = () => [
+      activeDocument === window.document,
+      activeWindow === window,
+      'activeDocument' in globalThis,
+      'activeWindow' in globalThis,
+      typeof global.activeDocument,
+      typeof global.activeWindow,
+    ]`,
+    '/tmp/hibi-fixture/main.js',
+    {},
+    assert.fail,
+    {},
+    {},
+  )
+  t.after(() => result.dispose())
+  assert.deepEqual(result.exports(), [
+    true,
+    true,
+    false,
+    false,
+    'undefined',
+    'undefined',
+  ])
 })
 
 test('native loader preserves thrown load errors and lexical Node globals without mutating globals', async () => {

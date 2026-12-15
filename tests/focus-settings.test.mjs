@@ -64,6 +64,72 @@ test('settings registrations use addon ownership and clean up without collisions
   assert.deepEqual(settingsPages.snapshot(), { categories: [], pages: [] })
 })
 
+for (const screen of ['editor', 'settings']) {
+  test(`opening a folder respects later history navigation in the ${screen}`, {
+    timeout: 30000,
+  }, async (t) => {
+    const root = await mkdtemp(join(tmpdir(), 'hibi-folder-history-'))
+    const folder = join(root, 'notes')
+    await mkdir(folder)
+    const app = await electron.launch({
+      args: [resolve('.'), `--user-data-dir=${join(root, 'profile')}`],
+    })
+    t.after(async () => {
+      await app.evaluate(() => globalThis.releaseFolder?.())
+      await app.close()
+      await rm(root, { recursive: true, force: true })
+    })
+    const page = await app.firstWindow()
+    page.setDefaultTimeout(7000)
+    await waitForFormattedEditor(app, page)
+    const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+    if (screen === 'settings') {
+      await clickMenu(app, 'Settings')
+      await page.getByRole('tab', { name: 'Appearance', exact: true }).click()
+      await page.getByRole('tab', { name: 'Hotkeys', exact: true }).click()
+    }
+    await app.evaluate(({ ipcMain, dialog }, folder) => {
+      dialog.showOpenDialog = async () => ({
+        canceled: false,
+        filePaths: [folder],
+      })
+      const handler = ipcMain._invokeHandlers.get('workspace:open')
+      ipcMain.removeHandler('workspace:open')
+      ipcMain.handle('workspace:open', async (...args) => {
+        const result = await handler(...args)
+        await new Promise((resolve) => {
+          globalThis.releaseFolder = resolve
+        })
+        return result
+      })
+    }, folder)
+    await pressShortcut(app, `${mod}+Shift+o`)
+    await waitForAsync(app, () => !!globalThis.releaseFolder)
+    if (screen === 'editor') {
+      await page.evaluate(() => {
+        window.hibi.onCommand((command) => {
+          if (command === 'forward') window.forwardReceived = true
+        })
+      })
+      await pressShortcut(app, `${mod}+]`)
+      await page.waitForFunction(() => window.forwardReceived)
+      await clickMenu(app, 'Settings')
+    }
+    await pressShortcut(app, `${mod}+[`)
+    const appearance = page.getByRole('tab', {
+      name: 'Appearance',
+      selected: true,
+    })
+    if (screen === 'editor')
+      await page.locator('.app[data-screen="editor"]').waitFor()
+    else await appearance.waitFor()
+    await app.evaluate(() => globalThis.releaseFolder())
+    await page.locator('.app[aria-busy="false"]').waitFor()
+    assert.equal(await page.locator('.app').getAttribute('data-screen'), screen)
+    if (screen === 'settings') assert.ok(await appearance.isVisible())
+  })
+}
+
 test('reopening settings cancels a pending Back close', {
   timeout: 30000,
 }, async (t) => {

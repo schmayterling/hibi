@@ -26,6 +26,8 @@ You can also insert equations from the toolbar or command palette. Click a rende
 
 In long notes, equations on screen render first. The others show their source for a moment while they render in the background, so you can start typing right away.
 
+In Normal view, scroll horizontally over a wide equation to see both ends. Click the equation to edit its LaTeX.
+
 Choose which math features to use in **Settings → Syntax**.
 
 Automatic flavor detection ignores dollar signs inside code and escaped dollar signs.

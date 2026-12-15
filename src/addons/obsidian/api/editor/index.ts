@@ -10,6 +10,8 @@ import * as common from '@lezer/common'
 import * as highlight from '@lezer/highlight'
 import * as lr from '@lezer/lr'
 import type { CommandExecutionContext } from '../../../../shared/foundation-contracts'
+import { formulaLimit } from '../../../math/inline-display.ts'
+import { reportError } from '../core/events.ts'
 import { registerObsidianApi, registerObsidianHostModule } from '../registry.ts'
 import type { ApiContext, PluginInstance } from '../types'
 import { Editor } from './editor.ts'
@@ -47,6 +49,36 @@ for (const [name, module] of Object.entries({
   '@lezer/lr': lr,
 }))
   registerObsidianHostModule(name, module)
+
+let math: typeof import('katex').default | undefined
+
+async function loadMathJax() {
+  math ??= (await import('katex')).default
+}
+
+function renderMath(source: string, display: boolean) {
+  const element = document.createElement(display ? 'div' : 'span')
+  if (source.length > formulaLimit) {
+    element.textContent = source
+    return element
+  }
+  const render = () =>
+    math?.render(source, element, {
+      displayMode: display,
+      // The math addon can be off, leaving both HTML and MathML visible.
+      output: 'mathml',
+      // Keep MathJax class contents without authorizing arbitrary HTML classes.
+      macros: { '\\class': '\\@secondoftwo{#1}{{#2}}' },
+      throwOnError: false,
+      strict: false,
+      trust: false,
+      maxExpand: 500,
+      maxSize: 20,
+    })
+  if (math) render()
+  else void loadMathJax().then(render).catch(reportError)
+  return element
+}
 
 type Workspace = {
   setMarkdownViewFactory?: (factory: (leaf: LeafLike) => unknown) => () => void
@@ -114,6 +146,9 @@ export function createEditorApi(context: ApiContext) {
       MarkdownRenderChild,
       MarkdownRenderer,
       MarkdownView,
+      loadMathJax,
+      renderMath,
+      finishRenderMath: loadMathJax,
       editorInfoField,
       editorLivePreviewField,
       editorViewField: editorInfoField,

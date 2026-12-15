@@ -13,6 +13,7 @@ import {
   mintPluginRequestCapability,
   revokeStalePluginRequestCapabilities,
 } from './api/network/capabilities'
+import { preparePluginModules } from './embedded-modules'
 import { obsidianGlobalStore } from './native'
 import type { InstalledPlugin } from './package'
 
@@ -310,7 +311,10 @@ export class DesktopWorkspace {
         )
         next.set(plugin.manifest.id, {
           hash: plugin.hash,
-          source: source.main.toString('utf8'),
+          source: await preparePluginModules(
+            source.main.toString('utf8'),
+            'desktop',
+          ),
           filename: join(
             store.root,
             'packages',

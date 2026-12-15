@@ -433,6 +433,7 @@ test('settings opened while a restored version, file, tab or new note opens stay
       'history:restore',
       async () => {
         // A saved change makes a version to restore from the history dialog.
+        await waitForDocumentEditor(app, page)
         const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
         await page
           .locator('.rich-pane .cm-content, .source-pane .cm-content')
@@ -493,6 +494,15 @@ test('settings opened while a restored version, file, tab or new note opens stay
     await start()
     await page.locator('.app[aria-busy="true"]').waitFor()
     await clickMenu(app, 'Settings')
+    const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+    if (channel === 'document:select-tab') {
+      await page.getByRole('tab', { name: 'Appearance', exact: true }).click()
+      await page.getByRole('tab', { name: 'Hotkeys', exact: true }).click()
+      await pressShortcut(app, `${mod}+[`)
+      await page
+        .getByRole('tab', { name: 'Appearance', selected: true })
+        .waitFor()
+    }
     await app.evaluate(() => globalThis.releaseHeldOpen())
     await waitForAsync(
       page,
@@ -514,6 +524,10 @@ test('settings opened while a restored version, file, tab or new note opens stay
       'settings',
       `${channel} closed settings`,
     )
+    if (channel === 'document:select-tab') {
+      await pressShortcut(app, `${mod}+]`)
+      await page.getByRole('tab', { name: 'Hotkeys', selected: true }).waitFor()
+    }
     await page.getByRole('button', { name: /^back to app$/i }).click()
     await page.locator('.app[data-screen="editor"]').waitFor()
   }

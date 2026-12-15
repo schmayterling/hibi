@@ -2,6 +2,7 @@ import { createLegacyModes } from '../editor/modes'
 import type { App, PluginInstance } from '../types'
 import type { Component } from './component'
 import { Platform } from './platform'
+import { translations } from './translations'
 
 function createGlobals(app: App) {
   const plugins = new Map<string, PluginInstance>()
@@ -45,7 +46,10 @@ function updateWindow(target: Window) {
   for (const [name, value] of Object.entries({
     app,
     CodeMirror: globals.CodeMirror,
+    i18next: translations,
     createFragment,
+    createEl: (...args: Parameters<HTMLElement['createEl']>) =>
+      createFragment().createEl(...args),
     createDiv: (...args: Parameters<HTMLElement['createDiv']>) =>
       createFragment().createDiv(...args),
   })) {

@@ -4,6 +4,7 @@ import type { SyntaxNode } from '@lezer/common'
 import { formattedSyntaxTree } from '../../../../renderer/src/formatted-contributions.ts'
 import { formattedRegistry } from '../../../../renderer/src/formatted-registry.ts'
 import type { FencedRenderer } from '../../../_shared/formatted-fence'
+import { captureFormulas } from '../../../math/rendering.ts'
 import { Component } from '../core/component.ts'
 import { reportError } from '../core/events.ts'
 import type { App, PluginInstance } from '../types'
@@ -240,18 +241,31 @@ export class MarkdownRenderer extends MarkdownRenderChild {
     const [{ default: DOMPurify }, { renderedHtmlOptions }] = await Promise.all(
       [import('dompurify'), import('../../../../shared/rendered-html.ts')],
     )
-    const html = renderer.html(markdown)
-    el.append(
-      DOMPurify.sanitize(html, {
-        ...renderedHtmlOptions,
-        // Preserve safe app links alongside DOMPurify's existing URI whitelist.
-        ALLOWED_URI_REGEXP:
-          /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix):|(?:obsidian:\/\/|hibi:\/\/obsidian\/)|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
-        // Inline styles in a note could cover or restyle the app around it.
-        FORBID_ATTR: [...(renderedHtmlOptions.FORBID_ATTR ?? []), 'style'],
-        RETURN_DOM_FRAGMENT: true,
-      }),
-    )
+    const { html, formulas } = captureFormulas(() => renderer.html(markdown))
+    const fragment = DOMPurify.sanitize(html, {
+      ...renderedHtmlOptions,
+      // Preserve safe app links alongside DOMPurify's existing URI whitelist.
+      ALLOWED_URI_REGEXP:
+        /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix):|(?:obsidian:\/\/|hibi:\/\/obsidian\/)|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
+      // Inline styles in a note could cover or restyle the app around it.
+      FORBID_ATTR: [...(renderedHtmlOptions.FORBID_ATTR ?? []), 'style'],
+      RETURN_DOM_FRAGMENT: true,
+    })
+    if (formulas.size) {
+      for (const slot of fragment.querySelectorAll('span[data-hibi-formula]')) {
+        const formula = formulas.get(
+          slot.getAttribute('data-hibi-formula') ?? '',
+        )
+        if (formula !== undefined)
+          slot.replaceWith(
+            DOMPurify.sanitize(formula, {
+              ...renderedHtmlOptions,
+              RETURN_DOM_FRAGMENT: true,
+            }),
+          )
+      }
+    }
+    el.append(fragment)
     const context = processorContext(sourcePath, component)
     for (const processor of [...renderer.post].sort(
       (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0),

@@ -95,6 +95,16 @@ test('preview scrolling can be unlinked while typing and clicks keep panes align
     fromPreview.after.rich,
   )
   await source.press('ArrowDown')
+  // ArrowDown reveals a blank line with no text box. Read its caret from
+  // CodeMirror before the pending reveal can undo the independent scroll.
+  await page.waitForFunction(() => {
+    const pane = document.querySelector('.source-pane .cm-scroller')
+    const view = pane.querySelector('.cm-content').cmTile.root.view
+    const head = view.state.selection.main.head
+    const caret = view.coordsAtPos(head)
+    const { top, bottom } = pane.getBoundingClientRect()
+    return head > 0 && caret && caret.top >= top && caret.bottom <= bottom
+  })
 
   const clickPane = async (selector) => {
     const bounds = await page.locator(selector).boundingBox()
@@ -116,7 +126,8 @@ test('preview scrolling can be unlinked while typing and clicks keep panes align
       [caret, mirror],
     )
 
-  await scroll('.source-pane .cm-scroller', 0.35)
+  const toClick = await scroll('.source-pane .cm-scroller', 0.35)
+  assert.ok(toClick.after.source > fromSource.after.source)
   await clickPane('.source-pane .cm-scroller')
   await aligned('.source-pane .editor-cursor', '.rich-pane .mirror-cursor')
   assert.equal(

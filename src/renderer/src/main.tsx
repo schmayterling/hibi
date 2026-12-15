@@ -1533,12 +1533,11 @@ function App() {
           open: async (id) => {
             while (busyRef.current || dialogs.isOpen())
               await new Promise((resolve) => setTimeout(resolve, 100))
-            await applyDocumentOperation(
+            return applyDocumentOperation(
               () => window.hibi.restoreRecovery(id),
               true,
               true,
             )
-            return currentDocument.current?.tabId
           },
           show: selectTab,
         })
@@ -1991,6 +1990,7 @@ function App() {
             preventScroll: true,
           }),
         )
+      return next.tabId
     } catch (error) {
       setError(
         error instanceof Error
@@ -2218,7 +2218,9 @@ function App() {
       document: currentDocument,
       wait,
       focus: focusSplitTab,
-      open: (operation) => applyDocumentOperation(operation, true, true),
+      open: async (operation) => {
+        await applyDocumentOperation(operation, true, true)
+      },
       anchor: linkDestination.open,
       hashtags: enabledAddons.has('tags'),
       projections: addonHost.markdownExtensions,
@@ -3556,13 +3558,13 @@ function App() {
               setSettingsCategory(category)
             }}
             onSetting={openSetting}
-            onWorkspaceChanged={() =>
-              applyDocumentOperation(
+            onWorkspaceChanged={async () => {
+              await applyDocumentOperation(
                 () => window.hibi.getDocument(),
                 false,
                 true,
               )
-            }
+            }}
             showLineNumbers={showLineNumbers}
             onShowLineNumbers={setShowLineNumbers}
             spellCheck={spellCheck}

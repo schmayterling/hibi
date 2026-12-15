@@ -107,16 +107,19 @@ export async function offerRecovery(
     })
   if (waiting.openAtLaunch && copies.length) {
     // One at a time, each its own file operation, so the app stays free between them.
-    let shown = ''
+    const openedTabs = new Map<string, string>()
     for (const copy of copies.slice(
       0,
       app.tabsEnabled ? RECOVERY_OPEN_LIMIT : 1,
     )) {
       const tabId = await app.open(copy.id)
-      shown ||= tabId ?? ''
+      if (tabId) openedTabs.set(copy.id, tabId)
     }
     const before = copies.length
     ;({ copies } = await window.hibi.waitingRecovery())
+    // A failed read can still return a tab to keep the editor in sync.
+    for (const copy of copies) openedTabs.delete(copy.id)
+    const shown = openedTabs.values().next().value
     const opened = before - copies.length
     if (opened)
       app.toasts.show({

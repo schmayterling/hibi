@@ -44,17 +44,22 @@ export function usePendingLink(
 ) {
   useLayoutEffect(() => {
     if (!take && !readingHeading) return
-    const cancel = () => {
+    const events = ['pointerdown', 'keydown', 'beforeinput', 'paste', 'cut']
+    const cancel = (event: Event) => {
+      if (
+        event instanceof KeyboardEvent &&
+        ['Alt', 'AltGraph', 'CapsLock', 'Control', 'Meta', 'Shift'].includes(
+          event.key,
+        )
+      )
+        return
       take?.()
       cancelHeading()
     }
-    document.addEventListener('pointerdown', cancel, true)
-    document.addEventListener('keydown', cancel, true)
-    document.addEventListener('beforeinput', cancel, true)
+    for (const type of events) document.addEventListener(type, cancel, true)
     return () => {
-      document.removeEventListener('pointerdown', cancel, true)
-      document.removeEventListener('keydown', cancel, true)
-      document.removeEventListener('beforeinput', cancel, true)
+      for (const type of events)
+        document.removeEventListener(type, cancel, true)
     }
   }, [take, readingHeading, cancelHeading])
   useEffect(() => {

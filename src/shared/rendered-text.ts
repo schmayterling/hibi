@@ -408,7 +408,8 @@ export class RenderedTextIndex {
         definitions,
         resolveFootnotes,
         false,
-        (label) => {
+        (label, from) => {
+          if (from >= this.#textEnd) return false
           if (!this.#referenceResolver) throw new UnsupportedRenderedFind()
           references.add(label)
           return false
@@ -687,7 +688,7 @@ export class RenderedTextIndex {
           opaque = false,
           first = -1,
           last = -1
-        for (const run of this.runs(open.to)) {
+        for (const run of this.#mask.runs(open.to)) {
           if (run.from >= close.from) break
           if (run.barrier) {
             opaque = true
@@ -1208,7 +1209,7 @@ export class RenderedTextIndex {
     const next = new RenderedTextIndex(
       snapshot,
       this.prefix,
-      this.#config,
+      { ...this.#config, textEnd: this.#textEnd + shift },
       references,
     )
     next.#definitions = this.#definitions

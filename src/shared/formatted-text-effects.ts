@@ -148,7 +148,7 @@ export function* formattedTextEffects(
   definitions: { has(label: string): boolean; add?(label: string): unknown },
   resolveFootnotes: boolean,
   inlineOnly = false,
-  referenceResolved?: (label: string) => boolean,
+  referenceResolved?: (label: string, from: number) => boolean,
 ): Generator<TextEffect | null> {
   const literal = new Set(config.literal),
     features = new Set(config.textFeatures ?? []),
@@ -499,7 +499,7 @@ export function* formattedTextEffects(
     const markers = formattedMarkerRanges(
       node,
       read,
-      !!reference && !!referenceResolved?.(reference.label),
+      !!reference && !!referenceResolved?.(reference.label, from),
     )
     for (const hidden of markers) yield effect('hide', hidden.from, hidden.to)
     if (
@@ -577,7 +577,14 @@ export function* formattedTextEffects(
               definitions,
               resolveFootnotes,
               true,
-              referenceResolved,
+              referenceResolved &&
+                ((label, at) => {
+                  const position = content.source[at]
+                  return (
+                    position !== undefined &&
+                    referenceResolved(label, cell.from + position)
+                  )
+                }),
             )) {
               if (!effect) {
                 yield null

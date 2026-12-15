@@ -261,6 +261,9 @@ export class RenderedTextIndex {
       this.#tick(units),
     )
   }
+  get source() {
+    return this.#source
+  }
   get length() {
     return this.#source.normalizedLength
   }

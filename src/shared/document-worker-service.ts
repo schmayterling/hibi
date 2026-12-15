@@ -85,11 +85,7 @@ export class DocumentWorkerService {
     | null = null
   #renderedReferenceLoading = false
   #renderedReferenceError: unknown = null
-  #renderedReferenceIndex: {
-    source: SourceSnapshot
-    key: string
-    references: MarkdownSourceReferences
-  } | null = null
+  #renderedReferences: MarkdownSourceReferences | null = null
   #renderedKey = ''
   #location: import('./source-search-index.ts').SearchLocation | null = null
   #findId = 0
@@ -327,8 +323,6 @@ export class DocumentWorkerService {
         store.commitCompaction(change)
         this.#index?.adoptStorage(change)
         this.#rendered?.adoptSource(change.after)
-        if (this.#renderedReferenceIndex?.source === change.before)
-          this.#renderedReferenceIndex.source = change.after
         this.#model?.adoptStorage(change)
       },
       (error) => this.#fail('replica', error),
@@ -644,8 +638,8 @@ export class DocumentWorkerService {
     )
   }
   #clearRenderedReferences() {
-    this.#renderedReferenceIndex?.references.dispose()
-    this.#renderedReferenceIndex = null
+    this.#renderedReferences?.dispose()
+    this.#renderedReferences = null
   }
   *#resolveRenderedReferences(
     source: SourceSnapshot,
@@ -706,7 +700,8 @@ export class DocumentWorkerService {
       const found = yield* collect(available!)
       if (current()) return found
     }
-    if (source !== this.#store?.snapshot()) {
+    // The active projection can end before the full source. Only proof forks are temporary.
+    if (source !== this.#rendered?.source) {
       const references = yield* module.prepareRenderedReferences(source, config)
       try {
         return yield* collect(references)
@@ -714,15 +709,12 @@ export class DocumentWorkerService {
         references.dispose()
       }
     }
-    const configKey = JSON.stringify(config)
-    let cached = this.#renderedReferenceIndex
-    if (!cached || cached.source !== source || cached.key !== configKey) {
-      this.#clearRenderedReferences()
-      const references = yield* module.prepareRenderedReferences(source, config)
-      cached = { source, key: configKey, references }
-      this.#renderedReferenceIndex = cached
-    }
-    return yield* collect(cached.references)
+    if (!this.#renderedReferences)
+      this.#renderedReferences = yield* module.prepareRenderedReferences(
+        source,
+        config,
+      )
+    return yield* collect(this.#renderedReferences)
   }
   #startFind(message: FindRequest) {
     const mode = message.mode ?? 'source',
@@ -733,6 +725,7 @@ export class DocumentWorkerService {
       mode === 'rendered' &&
       (!this.#rendered || this.#renderedKey !== renderedKey)
     ) {
+      this.#clearRenderedReferences()
       this.#rendered = new this.#renderedModule!.RenderedTextIndex(
         this.#store!.snapshot(),
         prefix,

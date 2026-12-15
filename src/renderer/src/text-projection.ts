@@ -1,6 +1,7 @@
 import type { Token } from 'marked'
 import type { TextProjection } from '../../shared/document-projection.ts'
 import { readFrontmatter } from '../../shared/frontmatter.ts'
+import { parseRow } from '../../shared/markdown-table-source.ts'
 import { lexMarkdown } from '../../shared/marked-blocks.ts'
 import { sourceText } from './source-text.ts'
 
@@ -67,14 +68,25 @@ export function textProjection(
         continue
       if (token.type === 'list') visit(token.items, token.raw, start)
       else if (token.type === 'table') {
-        // Cell tokens omit the table delimiters; each candidate still carries an exact source slice.
-        visit(
-          [...token.header, ...token.rows.flat()].flatMap(
-            (cell) => cell.tokens,
-          ),
-          token.raw,
-          start,
-        )
+        // Marked omits the delimiter row and cells beyond the header width.
+        let lineStart = 0
+        for (const [index, line] of token.raw.split('\n').entries()) {
+          const from = lineStart
+          lineStart += line.length + 1
+          if (index === 1) continue
+          const row = index === 0 ? token.header : token.rows[index - 2]
+          if (!row) break
+          const { cells } = parseRow(line, from)
+          for (const [column, cell] of row.entries()) {
+            const range = cells[column]
+            if (!range) break
+            visit(
+              cell.tokens,
+              token.raw.slice(range.from, range.to),
+              start + range.from,
+            )
+          }
+        }
       } else if (
         'tokens' in token &&
         token.tokens?.length &&

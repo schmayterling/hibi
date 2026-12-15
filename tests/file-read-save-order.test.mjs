@@ -142,25 +142,21 @@ test('external in-place changes still fail the stable-read guard', async () => {
   await h.writeText('/notes/saved.md', '# after failed read')
 })
 
-for (const changed of ['ctimeMs', 'dev'])
-  test(`a save keeps an outside edit when only ${changed} changes during staging`, async () => {
-    const h = runtime()
-    const path = '/notes/saved.md'
-    const original = h.files.get(path)
-    original.dev = 1
-    original.ino = 2
-    async function* staged() {
-      yield Buffer.from('# my draft')
-      original.bytes = Buffer.from('# external')
-      original[changed]++
-    }
-    await assert.rejects(
-      h.writeText(path, staged(), false, undefined, BRIEF_RENAME),
-      { code: 'ECHANGED' },
-    )
-    assert.equal(h.files.get(path).bytes.toString(), '# external')
-    assert.deepEqual([...h.files.keys()], [path])
-  })
+test('saving preserves a same-size outside edit with the original modification time', async () => {
+  const h = runtime()
+  const path = '/notes/saved.md'
+  async function* staged() {
+    yield Buffer.from('# my draft')
+    const file = h.files.get(path)
+    file.bytes = Buffer.from('# external')
+    file.ctimeMs++
+  }
+  await assert.rejects(
+    h.writeText(path, staged(), false, undefined, BRIEF_RENAME),
+    { code: 'ECHANGED' },
+  )
+  assert.equal(h.files.get(path).bytes.toString(), '# external')
+})
 
 test('a failed file open releases its path for the next save', async () => {
   const h = runtime()

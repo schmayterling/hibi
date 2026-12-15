@@ -152,8 +152,8 @@ import { fileHeldOpen, fileReadOnly } from './atomic-rename'
 import { autosavePreferences } from './autosave-preferences'
 import { BackgroundMode } from './background'
 import {
-  assertClosingTabsCurrent,
   autosaveDocument,
+  checkClosingTabs,
   closeDocumentTab,
   closeDocumentTabs,
   confirmDiscard,
@@ -643,7 +643,7 @@ function resetAddonSessions(): void {
 
 let fileOperation: Promise<unknown> | null = null
 const pendingFileOperations = new Set<Promise<void>>()
-let closing = false
+let closing: 'flushing' | 'committed' | null = null
 let quitting = false
 let windowControlsRestartRequested = false
 let recordingHotkey = false
@@ -864,6 +864,13 @@ function trustedWindow(
     throw new Error('untrusted ipc sender')
   }
   return BrowserWindow.fromWebContents(event.sender) ?? mainWindow
+}
+
+function editingWindow(event: IpcMainInvokeEvent) {
+  const window = trustedWindow(event)
+  if (closing === 'committed')
+    throw new Error('This window is closing and can no longer accept edits.')
+  return window
 }
 
 const addonFileUnavailable = () =>
@@ -1152,7 +1159,7 @@ async function ensureDesktopWorkspace() {
           trustedWindow(event)
         },
         prepare: async (window) => {
-          closing = true
+          closing = 'flushing'
           while (pendingFileOperations.size)
             await Promise.all(pendingFileOperations)
           const flush = workspaceFlushes.get(window.id)
@@ -1187,7 +1194,7 @@ async function ensureDesktopWorkspace() {
           else app.commandLine.appendSwitch('enable-sandbox')
         },
         settled: () => {
-          closing = false
+          closing = null
         },
         documents: () => [
           ...new Map(
@@ -1211,7 +1218,7 @@ function createWindow(
   workspaceSwap = false,
 ): BrowserWindow | undefined {
   if (!windowSetupReady) return
-  closing = workspaceSwap
+  closing = workspaceSwap ? 'flushing' : null
   // Electron 45 checks this switch at each renderer launch. Keep the original
   // app-wide guard for ordinary workspaces; only a hash-granted realm lifts it.
   // Every secondary renderer also sets sandbox:true explicitly.
@@ -1320,6 +1327,7 @@ function createWindow(
   })
   let allowClose = false
   onUpdateInstallFailure(() => {
+    if (mainWindow === window && closing === 'committed') closing = null
     allowClose = false
     quitting = false
   })
@@ -1411,7 +1419,8 @@ function createWindow(
       return
     }
     confirmingClose = true
-    closing = true
+    closing = 'flushing'
+    let failureTitle = 'Could not save document'
     void (async () => {
       await flushRenderer()
       while (pendingFileOperations.size)
@@ -1425,16 +1434,18 @@ function createWindow(
         showMainWindow()
       const confirmed = await confirmDiscardAll(window)
       if (confirmed) {
+        failureTitle = 'Could not close window'
         // Saves made in the prompts reach the notes' undo histories first.
         if (journalReady && !rendererGone) await flushUndoHistory(window)
         await undoHistoryWritten()
         await notePlacesWritten()
-        assertClosingTabsCurrent(confirmed)
+        checkClosingTabs(confirmed)
         const installed = finishUpdateInstall()
         if (installed === false) {
           quitting = false
           return
         }
+        closing = 'committed'
         discardChanges()
         // Every note is saved or discarded now, and leaves no copy behind.
         recoverySettled()
@@ -1454,13 +1465,13 @@ function createWindow(
         cancelUpdateInstall()
         quitting = false
         dialog.showErrorBox(
-          'Could not save document',
-          error instanceof Error ? error.message : 'Try saving again.',
+          failureTitle,
+          error instanceof Error ? error.message : 'Try again.',
         )
       })
       .finally(() => {
         confirmingClose = false
-        if (!allowClose) closing = false
+        if (!allowClose) closing = null
         if (!quitting) {
           windowControlsRestartRequested = false
           cancelDevRestart()
@@ -3102,7 +3113,7 @@ if (!app.requestSingleInstanceLock()) {
         mainWindow?.webContents.send(WORKSPACE_CHANNELS.listChanged, known),
       )
       handle(DOCUMENT_CHANNELS.update, (event, value: unknown) => {
-        const window = trustedWindow(event)
+        const window = editingWindow(event)
         if (
           typeof value !== 'string' ||
           value.length > MAX_JOURNAL_INSERT_UNITS
@@ -3113,7 +3124,7 @@ if (!app.requestSingleInstanceLock()) {
         recoveryChanged()
       })
       handle(DOCUMENT_CHANNELS.append, (event, change: unknown) => {
-        const window = trustedWindow(event)
+        const window = editingWindow(event)
         const ack = appendDocumentChange(change)
         updateDocumentEdited(window, ack.tabId)
         recoveryChanged()

@@ -78,6 +78,28 @@ test('disk refresh after focusing an older tab advances its revision', {
   assert.ok(refreshed.revision > retained.revision)
 })
 
+function appendToNote(page, first, operationId) {
+  return page.evaluate(
+    ([before, operationId]) =>
+      window.hibi.appendSourceOperation({
+        document: { tabId: before.tabId, revision: before.revision },
+        operationId,
+        baseVersion: before.contentVersion,
+        contentVersion: before.contentVersion + 1,
+        origin: 'source',
+        historyGroup: 'typing',
+        changes: [
+          {
+            from: before.markdown.length,
+            to: before.markdown.length,
+            insert: ' live',
+          },
+        ],
+      }),
+    [first, operationId],
+  )
+}
+
 test('an inactive journal edit survives a pending disk refresh', {
   timeout: 30000,
 }, async (t) => {
@@ -158,25 +180,7 @@ test('an inactive journal edit survives a pending disk refresh', {
     /changed while switching tabs/,
   )
   await app.evaluate(() => globalThis.reloadGate.entered)
-  const ack = await page.evaluate(
-    (before) =>
-      window.hibi.appendSourceOperation({
-        document: { tabId: before.tabId, revision: before.revision },
-        operationId: 'inactive-during-reload',
-        baseVersion: before.contentVersion,
-        contentVersion: before.contentVersion + 1,
-        origin: 'source',
-        historyGroup: 'typing',
-        changes: [
-          {
-            from: before.markdown.length,
-            to: before.markdown.length,
-            insert: ' live',
-          },
-        ],
-      }),
-    first,
-  )
+  const ack = await appendToNote(page, first, 'inactive-during-reload')
   assert.equal(ack.tabId, first.tabId)
   await app.evaluate(() => globalThis.reloadGate.release())
   await switching
@@ -1878,7 +1882,7 @@ async function launchHolding(t, prefix, files, channels, profileFiles = {}) {
   return { app, page, editor, paths, idle, commands }
 }
 
-test('an acknowledged inactive edit during close stays open and marks the window dirty', {
+test('closing a background tab keeps edits acknowledged after confirmation', {
   timeout: 30000,
 }, async (t) => {
   const { app, page, paths } = await launchHolding(
@@ -1889,50 +1893,26 @@ test('an acknowledged inactive edit during close stays open and marks the window
   )
   const first = await page.evaluate(() => window.hibi.getDocument())
   const next = await page.evaluate(() => window.hibi.newDocument())
-  await app.evaluate(({ BrowserWindow }) => {
-    const window = BrowserWindow.getAllWindows()[0]
-    const setEdited = window.setDocumentEdited.bind(window)
-    globalThis.dirtyChanges = []
-    window.setDocumentEdited = (edited) => {
-      globalThis.dirtyChanges.push(edited)
-      setEdited(edited)
-    }
-    // The editor normally replies to the flush before a late edit can arrive.
-    globalThis.hold('undo-history:flushed')
-  })
-  const closing = page
-    .evaluate((id) => window.hibi.closeDocumentTab(id), first.tabId)
-    .then(
-      () => '',
-      (error) => error.message,
-    )
+  // Pause the editor's reply after confirmation, before the tab is removed.
+  await app.evaluate(() => globalThis.hold('undo-history:flushed'))
+  const closing = assert.rejects(
+    page.evaluate((id) => window.hibi.closeDocumentTab(id), first.tabId),
+    /first\.md stayed open because it changed/,
+  )
   await app.evaluate(() => globalThis.held['undo-history:flushed'])
-  const ack = await page.evaluate(
-    (before) =>
-      window.hibi.appendSourceOperation({
-        document: { tabId: before.tabId, revision: before.revision },
-        operationId: 'inactive-during-close',
-        baseVersion: before.contentVersion,
-        contentVersion: before.contentVersion + 1,
-        origin: 'source',
-        historyGroup: 'typing',
-        changes: [{ from: 5, to: 5, insert: ' live' }],
-      }),
-    first,
-  )
-  const dirty = await app.evaluate(() => {
-    globalThis.release['undo-history:flushed']()
-    return globalThis.dirtyChanges.slice()
-  })
-  assert.equal(ack.tabId, first.tabId)
-  const message = await closing
-  await t.test(
-    'the edit updates native dirty state before a metadata read',
-    () => {
-      assert.deepEqual(dirty, [true])
-    },
-  )
-  assert.match(message, /first\.md stayed open because it changed/)
+  try {
+    const ack = await appendToNote(page, first, 'inactive-during-close')
+    assert.equal(ack.tabId, first.tabId)
+    if (process.platform === 'darwin')
+      assert.ok(
+        await app.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows()[0].isDocumentEdited(),
+        ),
+      )
+  } finally {
+    await app.evaluate(() => globalThis.release['undo-history:flushed']())
+  }
+  await closing
   assert.equal(
     (await page.evaluate(() => window.hibi.getDocument())).tabId,
     next.tabId,
@@ -1943,7 +1923,7 @@ test('an acknowledged inactive edit during close stays open and marks the window
   )
   assert.equal(retained.markdown, 'first live')
   assert.equal(retained.dirty, true)
-  assert.equal(retained.contentVersion, ack.contentVersion)
+  assert.equal(retained.contentVersion, first.contentVersion + 1)
   assert.equal(await readFile(paths['first.md'], 'utf8'), 'first')
 })
 

@@ -228,13 +228,16 @@ export class RenderedTextIndex {
     })
     const inline = boundaryInlineParser(config)
     if (!base || !inline) throw new UnsupportedRenderedFind()
-    this.#source = source
+    // Cut once. Replacement proofs fork this body and can change its length.
+    const { textEnd = source.normalizedLength, ...syntax } = config
+    if (textEnd < prefix) throw new UnsupportedRenderedFind()
+    this.#source = source.editorPrefix(textEnd)
     this.#referenceResolver = references
     this.prefix = prefix
-    this.#config = config
+    this.#config = syntax
     // Grouping the boundary tree must not size a transient inline parse.
     this.#windowSize = config.chunkSize * Math.min(config.groupSize, 8)
-    this.#reader = new Reader(source)
+    this.#reader = new Reader(this.#source)
     this.#inline = inline
     const runs = createPlainTextRunExtension()
     const full = base.configure(runs.extension)
@@ -247,7 +250,7 @@ export class RenderedTextIndex {
       trackReadAhead: false,
     })
     this.#input = {
-      length: source.normalizedLength,
+      length: this.#source.normalizedLength,
       lineChunks: false,
       chunk: (at) => this.#reader.chunk(at),
       read: (from, to) => this.#reader.read(from, to),
@@ -265,8 +268,8 @@ export class RenderedTextIndex {
     return this.#config
   }
   adoptSource(source: SourceSnapshot) {
-    this.#source = source
-    this.#reader.source = source
+    this.#source = source.editorPrefix(this.length)
+    this.#reader.source = this.#source
   }
   validStart(position: number) {
     const raw = this.#source.editorToRaw(position)

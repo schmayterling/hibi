@@ -797,6 +797,22 @@ export class SourceSnapshot {
     const raw = this.#tree.seek(roots.get(this)!, 'normalizedUnits', position)
     return raw === null ? null : this.#seam(raw) === '\r\n' ? raw + 1 : raw
   }
+  /** A read-only prefix for parsing, sharing the tree up to an editor position. */
+  editorPrefix(to: number): SourceSnapshot {
+    if (to === this.normalizedLength) return this
+    const raw = this.editorToRaw(to)
+    if (raw === null || !this.isEditBoundary(raw))
+      throw new Error('The prefix ends outside a complete source character.')
+    const [root] = this.#tree.split(roots.get(this)!, raw)
+    return new SourceSnapshot(
+      this.#tree,
+      root ?? this.#tree.leaf([]),
+      this.document,
+      this.version,
+      this.storageEpoch,
+      this.rootId,
+    )
+  }
   rawToByte(position: number): number | null {
     if (!safePosition(position) || position > this.utf16Length) return null
     const seam = this.#seam(position)

@@ -47,6 +47,7 @@ import {
 import { codeLanguages } from './code-languages.ts'
 import {
   formattedBlockParser,
+  formattedBodyEnd,
   formattedFlavors,
   formattedLiteral,
   formattedMarkdown,
@@ -1122,6 +1123,12 @@ export function formattedSyntax(
       }
     },
     settling: (state) => state.field(field).settling,
-    config: (state) => boundaryConfig(state, options, syntax.prefixOf(state)),
+    config(state) {
+      const config = boundaryConfig(state, options, syntax.prefixOf(state))
+      const [end] = state.facet(formattedBodyEnd)
+      if (config && end !== undefined && end < state.doc.length)
+        config.textEnd = end
+      return config
+    },
   }
 }

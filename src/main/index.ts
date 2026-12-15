@@ -3112,7 +3112,7 @@ if (!app.requestSingleInstanceLock()) {
       handle(DOCUMENT_CHANNELS.append, (event, change: unknown) => {
         const window = trustedWindow(event)
         const ack = appendDocumentChange(change)
-        updateDocumentEdited(window)
+        updateDocumentEdited(window, ack.tabId)
         recoveryChanged()
         return ack
       })

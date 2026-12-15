@@ -88,8 +88,7 @@ export const documentSources = new WeakMap<
 >()
 const materialized = new WeakMap<SourceSnapshot, string>()
 const equalSaved = new WeakMap<SourceSnapshot, SourceSnapshot>()
-let dirtyTimer: ReturnType<typeof setTimeout> | undefined
-let dirtyGeneration = 0
+const dirtyTimers = new Map<string, ReturnType<typeof setTimeout>>()
 let maintenance: SourceMaintenance | null = null
 let maintenanceSource: SourceStore | null = null
 let maintenanceVersion = -1
@@ -182,8 +181,7 @@ export function getDocumentSourceFor(id: string) {
   if (!draft) throw new Error('This tab is no longer open.')
   return draft.source
 }
-/** Update the native dirty indicator without scanning source on the incoming-edit stack. */
-export function updateDocumentEdited(window: BrowserWindow) {
+function maintainActiveSource(window: BrowserWindow) {
   if (maintenanceSource !== source) {
     maintenance?.dispose()
     maintenanceSource = source
@@ -217,51 +215,50 @@ export function updateDocumentEdited(window: BrowserWindow) {
     maintenanceWritten = written
     maintenance!.changed(editedUnits)
   }
+}
+
+/** Update the edited tab without scanning its text on the incoming-edit stack. */
+export function updateDocumentEdited(window: BrowserWindow, tabId = activeTab) {
+  if (tabId === activeTab) maintainActiveSource(window)
+  const draft = tabId === activeTab ? snapshot() : tabs.get(tabId)
+  if (!draft) return
+  if (tabId !== activeTab) updateTabDirty(tabId, draft)
   refreshDirtyIndicator(window)
-  clearTimeout(dirtyTimer)
-  const generation = ++dirtyGeneration,
-    current = source.snapshot(),
-    baseline = saved,
-    tabId = activeTab
+  clearTimeout(dirtyTimers.get(tabId))
+  dirtyTimers.delete(tabId)
+  const current = draft.source.snapshot(),
+    baseline = draft.saved
   if (
-    !dirty(source, baseline) ||
+    !dirty(draft.source, baseline) ||
     current.utf16Length !== baseline.utf16Length ||
     current.utf8Bytes !== baseline.utf8Bytes
   )
     return
   const comparison = current.compare(baseline)
   const step = () => {
-    if (generation !== dirtyGeneration || window.isDestroyed()) return
+    dirtyTimers.delete(tabId)
+    const live = tabId === activeTab ? snapshot() : tabs.get(tabId)
+    if (
+      window.isDestroyed() ||
+      !live?.source.ownsCurrentSnapshot(current) ||
+      live.saved !== baseline
+    )
+      return
     const start = performance.now()
     do {
       const next = comparison.next()
       if (next.done) {
         if (next.value) {
-          equalSaved.set(current, baseline)
-          if (
-            activeTab === tabId &&
-            source.ownsCurrentSnapshot(current) &&
-            saved === baseline
-          ) {
-            equalSaved.set(source.snapshot(), baseline)
-            refreshDirtyIndicator(window)
-          } else {
-            const draft = tabs.get(tabId)
-            if (
-              draft?.source.ownsCurrentSnapshot(current) &&
-              draft.saved === baseline
-            ) {
-              updateTabDirty(tabId, draft)
-              refreshDirtyIndicator(window)
-            }
-          }
+          equalSaved.set(live.source.snapshot(), baseline)
+          if (tabId !== activeTab) updateTabDirty(tabId, live)
+          refreshDirtyIndicator(window)
         }
         return
       }
     } while (performance.now() - start < 1)
-    dirtyTimer = setTimeout(step, 0)
+    dirtyTimers.set(tabId, setTimeout(step, 0))
   }
-  dirtyTimer = setTimeout(step, 0)
+  dirtyTimers.set(tabId, setTimeout(step, 0))
 }
 const tabs = new Map<string, ReturnType<typeof snapshot>>()
 const dirtyTabs = new Set<string>()
@@ -1293,9 +1290,7 @@ export async function autosaveDocument(
     const retained = tabs.get(id)
     if (retained?.source === draft.source) retained.saved = saving
   }
-  storeTab()
-  if (id === activeTab) updateDocumentEdited(window)
-  else refreshDirtyIndicator(window)
+  updateDocumentEdited(window, id)
   const recorded = await recordSaveHistory(
     window,
     destination,

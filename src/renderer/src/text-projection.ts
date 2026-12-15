@@ -1,8 +1,8 @@
-import type { Token, Tokens } from 'marked'
+import { Lexer, marked, type Token, type Tokens } from 'marked'
 import type { TextProjection } from '../../shared/document-projection.ts'
 import { readFrontmatter } from '../../shared/frontmatter.ts'
 import { cellContent, parseRow } from '../../shared/markdown-table-source.ts'
-import { lexMarkdown } from '../../shared/marked-blocks.ts'
+import { BlockTokenizer, lexMarkdown } from '../../shared/marked-blocks.ts'
 import { sourceText } from './source-text.ts'
 
 /** Conservative literal spans: code, images, HTML, escapes, and generated text are omitted. */
@@ -57,30 +57,24 @@ export function textProjection(
       from += line.length + 1
     }
   }
+  const document = lexMarkdown(source)
   const visitCell = (cell: Tokens.TableCell, raw: string, start: number) => {
     if (raw === cell.text) {
       visit(cell.tokens, raw, start)
       return
     }
     const trimmed = raw.trimStart()
-    const base = start + raw.length - trimmed.length
-    const content = cellContent(trimmed.trimEnd())
-    if (content.text !== cell.text) return
-    // Marked strips the backslash before a pipe. Only literal runs map one to one.
-    visit(cell.tokens, content.text, 0, (text, at) => {
-      for (const part of text.split('|')) {
-        const position = content.source[at]
-        if (part && position !== undefined) append(part, base + position)
-        at += part.length + 1
-      }
+    const text = trimmed.trimEnd()
+    if (cellContent(text).text !== cell.text) return
+    // Marked strips table escapes before tokenization. Reference labels retain them.
+    const lexer = new Lexer({
+      ...marked.defaults,
+      tokenizer: new BlockTokenizer(),
     })
+    lexer.tokens.links = document.links
+    visit(lexer.inlineTokens(text), text, start + raw.length - trimmed.length)
   }
-  const visit = (
-    tokens: readonly Token[],
-    raw: string,
-    base: number,
-    emit = append,
-  ) => {
+  const visit = (tokens: readonly Token[], raw: string, base: number) => {
     let cursor = 0
     for (const token of tokens) {
       const at = raw.indexOf(token.raw, cursor)
@@ -89,7 +83,7 @@ export function textProjection(
       const start = base + at
       if (['code', 'codespan', 'image', 'html', 'def'].includes(token.type))
         continue
-      if (token.type === 'list') visit(token.items, token.raw, start, emit)
+      if (token.type === 'list') visit(token.items, token.raw, start)
       else if (token.type === 'table') {
         // Marked omits the delimiter row and cells beyond the header width.
         let lineStart = 0
@@ -135,15 +129,15 @@ export function textProjection(
                       )?.[0].length ?? 0)
                     : 0
         if (token.raw.slice(prefix, prefix + token.text.length) === token.text)
-          visit(token.tokens, token.text, start + prefix, emit)
+          visit(token.tokens, token.text, start + prefix)
       } else if (
         token.type === 'text' &&
         token.raw === token.text &&
         !/[\\&]/.test(token.raw)
       )
-        emit(token.text, start)
+        append(token.text, start)
     }
   }
-  visit(lexMarkdown(source), source, offset)
+  visit(document, source, offset)
   return { text: pieces.join(''), spans }
 }

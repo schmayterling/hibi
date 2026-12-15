@@ -3,7 +3,7 @@ import type { DocumentState } from '../../shared/desktop'
 import type { DocumentView } from '../../shared/document-types'
 import type { WorkspaceShell } from './workspace-session'
 
-export type SplitTabs = NonNullable<WorkspaceShell['split']>
+type SplitTabs = NonNullable<WorkspaceShell['split']>
 export type PaneSide = SplitTabs['active']
 
 export function useSplitTabs() {

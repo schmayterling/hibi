@@ -42,7 +42,7 @@ import { ToastProvider, useToastService } from '../../ui/Sonner'
 import type { ToastHandle } from '../../ui/toasts'
 import type { PrepareMediaInsert } from './FormattingToolbar'
 import { useLinkDestination } from './use-link-destination'
-import { type PaneSide, type SplitTabs, useSplitTabs } from './use-split-tabs'
+import { type PaneSide, useSplitTabs } from './use-split-tabs'
 import { createWorkspaceView, type WorkspaceView } from './workspace-view'
 import './styles.css'
 import '../../ui/ui-case'
@@ -576,8 +576,13 @@ function App() {
     return saved && isDocumentView(saved) ? saved : 'normal'
   })
   const [selectedMode, setSelectedMode] = useState<ViewMode>(defaultView)
+  const lastViewChoice = useRef<{
+    tabId: string | undefined
+    view: ViewMode
+  } | null>(null)
   const setMode = useCallback(
     (view: ViewMode) => {
+      lastViewChoice.current = { tabId: currentDocument.current?.tabId, view }
       setSelectedMode(view)
       setSplitMode(view)
     },
@@ -1677,54 +1682,52 @@ function App() {
   }
 
   function openFileToRight(path: string, target?: WorkspaceTarget) {
+    const shown = currentDocument.current
     const split = splitTabsRef.current
-    const left = split?.left ?? currentDocument.current?.tabId
-    const beside = left
-      ? { left, leftMode: split?.leftMode ?? mode }
-      : undefined
-    return openFile(path, undefined, target, beside)
+    const left = split?.left ?? shown?.tabId
+    const choice = lastViewChoice.current
+    return openFile(path, undefined, target, (next) => {
+      if (!left) return
+      // A file that takes the place of the empty left tab needs no second pane.
+      if (next.tabId === left && left === shown?.tabId && next.id !== shown.id)
+        return
+
+      // A new pane inherits the view the user saw, including a later choice on that tab.
+      const latest = lastViewChoice.current
+      const visible =
+        latest && latest !== choice && latest.tabId === shown?.tabId
+          ? latest.view
+          : mode
+      const leftMode = split?.active === 'right' ? split.leftMode : visible
+      const rightMode =
+        split?.active === 'left' && split.right === next.tabId
+          ? split.rightMode
+          : visible
+      showRightPane(left, next.tabId, leftMode, rightMode)
+    })
   }
 
   async function openFile(
     path: string,
     owner?: string,
     target?: WorkspaceTarget,
-    beside?: Pick<SplitTabs, 'left' | 'leftMode'>,
+    place?: (next: DocumentState) => void,
   ): Promise<boolean> {
     if (busyRef.current)
       return waitFor(
         'open-file',
-        () => openFile(path, owner, target, beside),
+        () => openFile(path, owner, target, place),
         false,
       )
-    const shown = currentDocument.current
     startBusy()
     setError('')
     const intent = settingsIntent.current
     try {
       const next = await window.hibi.openWorkspaceFile(path, target)
       if (next) {
-        const split = splitTabsRef.current
         // Reopening can replace edits after the discard prompt, as Open… does.
         await acceptOperationDocument(next, true)
-        const replacedLeft =
-          next.tabId === beside?.left &&
-          next.tabId === shown?.tabId &&
-          next.id !== shown.id
-        if (beside && !replacedLeft) {
-          // Keep the tab chosen at the click, but honor a later view change on that tab.
-          const current = split?.left === beside.left ? split : undefined
-          const rightMode =
-            current?.active === 'left'
-              ? current.leftMode
-              : (current?.rightMode ?? mode)
-          showRightPane(
-            beside.left,
-            next.tabId,
-            current?.leftMode ?? beside.leftMode,
-            rightMode,
-          )
-        }
+        place?.(next)
         const views = addonViews.snapshot()
         const selected = views.instances.find(
           (view) => view.id === views.activeTab,
@@ -2005,6 +2008,7 @@ function App() {
   ) {
     if (!tabOpen(left) || !tabOpen(right)) return
     replaceSplit({ left, right, active: 'right', leftMode, rightMode })
+    setSelectedMode(rightMode)
     focusSplitSide.current = 'right'
   }
 

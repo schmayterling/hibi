@@ -1,7 +1,7 @@
 import type { Token } from 'marked'
 import type { TextProjection } from '../../shared/document-projection.ts'
 import { readFrontmatter } from '../../shared/frontmatter.ts'
-import { parseRow } from '../../shared/markdown-table-source.ts'
+import { cellContent, parseRow } from '../../shared/markdown-table-source.ts'
 import { lexMarkdown } from '../../shared/marked-blocks.ts'
 import { sourceText } from './source-text.ts'
 
@@ -76,15 +76,21 @@ export function textProjection(
           if (index === 1) continue
           const row = index === 0 ? token.header : token.rows[index - 2]
           if (!row) break
-          const { cells } = parseRow(line, from)
+          const content = line.trimStart()
+          const { cells } = parseRow(
+            content,
+            from + line.length - content.length,
+          )
           for (const [column, cell] of row.entries()) {
             const range = cells[column]
             if (!range) break
-            visit(
-              cell.tokens,
-              token.raw.slice(range.from, range.to),
-              start + range.from,
+            const sourceCell = token.raw.slice(range.from, range.to)
+            if (
+              sourceCell !== cell.text &&
+              cellContent(sourceCell.trim()).text !== cell.text
             )
+              continue
+            visit(cell.tokens, sourceCell, start + range.from)
           }
         }
       } else if (

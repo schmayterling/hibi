@@ -384,6 +384,10 @@ function syntaxField(options: FormattedSyntaxOptions) {
               adopted.to,
               adopted.tree,
             )
+            // Keep the worker's boundaries for later edits without replacing
+            // formatted paragraphs with placeholders when its reply arrives late.
+            if (!value.parse && unindexedFrom(value.tree) === null)
+              return { ...value, retained: fragments }
             return start(
               transaction.state,
               fragments,

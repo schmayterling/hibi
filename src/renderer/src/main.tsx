@@ -3035,9 +3035,23 @@ function App() {
         inert={!addonHost.ready}
         aria-busy={!addonHost.ready || addonHost.reloading}
         onPointerDown={(event) => {
-          if ((event.target as Element).closest('[aria-label="Close split"]'))
-            return
-          if (splitTabs && !active) void focusSplitTab(side)
+          if (!splitTabs) return
+          const target = event.target as Element
+          if (target.closest('[aria-label="Close split"]')) return
+          if (
+            !busy &&
+            event.button === 0 &&
+            target.closest('.split-tab-heading')
+          ) {
+            // A later mousedown would blur the editor focused during the switch.
+            event.preventDefault()
+            if (active) focusEditorNow({ preventScroll: true })
+            else
+              window.document
+                .querySelector<HTMLElement>('.document-tabs [role="tab"]:focus')
+                ?.blur()
+          }
+          if (!active) void focusSplitTab(side)
         }}
         onFocusCapture={(event) => {
           if ((event.target as Element).closest('[aria-label="Close split"]'))

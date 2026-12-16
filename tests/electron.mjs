@@ -6,8 +6,8 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { _electron } from 'playwright'
-import './file-limit.mjs'
 import { hookLaunch } from './electron-hooks.mjs'
+import { stopAtFileLimit } from './file-limit.mjs'
 import { windowsNative } from './windows-native.mjs'
 
 export { after, before } from './electron-hooks.mjs'
@@ -61,21 +61,21 @@ if (/\.test\.m?js$/.test(process.argv[1] ?? '')) {
 
 // A test that times out keeps running after node:test has moved on. An app it
 // was still launching then would keep the file from ever exiting. Each launch
-// belongs to the test running when it started, and a file runs one test at a
-// time, inside its parents. A launch still pending when its test ends is
+// uses the caller's signal when setup can outlive the test, otherwise the
+// current test's signal. A launch still pending when its test ends is
 // closed when it settles; a subtest ending leaves its parent's launch alone.
 // (A parent that times out ends its unfinished subtests first.)
 const orphanable = new Set()
 const running = []
 let hooksRan = false
 function enterTest(t) {
-  running.push(t.fullName)
+  running.push(t.signal)
 }
 function orphanPendingLaunches(t) {
-  const index = running.lastIndexOf(t.fullName)
+  const index = running.lastIndexOf(t.signal)
   if (index >= 0) running.splice(index, 1)
   for (const launch of orphanable)
-    if (launch.owner === t.fullName) launch.orphaned = true
+    if (launch.owner === t.signal) launch.orphaned = true
 }
 async function closeOrphanedLaunches() {
   hooksRan = true
@@ -440,17 +440,15 @@ export function processCommandLines() {
   })
 }
 
+const taskkillArgs = (child) => ['/PID', String(child.pid), '/T', '/F']
+
 export function stopElectronTree(child) {
   if (process.platform === 'win32') {
     if (child.exitCode !== null || child.signalCode !== null) return
-    const result = spawnSync(
-      'taskkill',
-      ['/PID', String(child.pid), '/T', '/F'],
-      {
-        windowsHide: true,
-        timeout: 5000,
-      },
-    )
+    const result = spawnSync('taskkill', taskkillArgs(child), {
+      windowsHide: true,
+      timeout: 5000,
+    })
     if (result.status === 0) return
   } else {
     // Playwright's Unix process group can outlive its Electron leader.
@@ -461,6 +459,10 @@ export function stopElectronTree(child) {
       // Fall back to the main process if the group has already exited.
     }
   }
+  killElectron(child)
+}
+
+function killElectron(child) {
   if (child.exitCode === null && child.signalCode === null)
     child.kill('SIGKILL')
 }
@@ -486,12 +488,14 @@ export const electron = {
   /**
    * Autosave starts off, so an edited note stays unsaved however slow the run.
    * A test about autosave, or about what it saves, launches with `autosave: true`.
+   * After asynchronous setup, pass `signal: t.signal` to keep the original owner.
    */
-  launch({ host = electronHost, ...options }) {
+  launch({ host = electronHost, signal, ...options }) {
     const hook = hookLaunch.getStore()
-    if (hook?.aborted) return Promise.reject(hook.reason)
-    const launch = { owner: running.at(-1), host }
-    const launching = electron.launchApp(options, launch).catch((error) => {
+    const lifetime = hook ?? signal
+    if (lifetime?.aborted) return Promise.reject(lifetime.reason)
+    const launch = { owner: signal ?? running.at(-1), host }
+    let launching = electron.launchApp(options, launch).catch((error) => {
       // A failure after spawn leaves the caller without an app to close.
       if (launch.child) {
         host.stopElectronTree(launch.child)
@@ -499,13 +503,14 @@ export const electron = {
       }
       throw error
     })
-    if (hook)
-      return launching.then(async (application) => {
+    if (lifetime)
+      launching = launching.then(async (application) => {
         // A timed-out setup can finish launching after teardown found no app.
-        if (!hook.aborted) return application
+        if (!lifetime.aborted) return application
         await application.close()
-        throw hook.reason
+        throw lifetime.reason
       })
+    if (hook) return launching
     orphanable.add(launch)
     launch.closed = launching
       .then(
@@ -550,6 +555,23 @@ export const electron = {
     // Playwright disposes the process handle once the app has exited.
     const launched = application.process()
     launch.child = launched
+    stopAtFileLimit(launched, async (child, signal) => {
+      if (process.platform !== 'win32' || host !== electronHost)
+        return host.stopElectronTree(child)
+      // At the cutoff the worker exits before an async rejection can run.
+      signal.addEventListener('abort', () => killElectron(child), {
+        once: true,
+      })
+      try {
+        await execute('taskkill', taskkillArgs(child), {
+          windowsHide: true,
+          signal,
+        })
+      } catch (error) {
+        killElectron(child)
+        throw error
+      }
+    })
     const observeStartup = (page) => {
       if (page.hibiStartupTrace) return
       const requests = new Map()

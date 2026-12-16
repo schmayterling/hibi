@@ -41,6 +41,8 @@ import { MenuHost } from '../../ui/MenuHost'
 import { ToastProvider, useToastService } from '../../ui/Sonner'
 import type { ToastHandle } from '../../ui/toasts'
 import type { PrepareMediaInsert } from './FormattingToolbar'
+import { useLinkDestination } from './use-link-destination'
+import { type PaneSide, useSplitTabs } from './use-split-tabs'
 import { createWorkspaceView, type WorkspaceView } from './workspace-view'
 import './styles.css'
 import '../../ui/ui-case'
@@ -88,6 +90,7 @@ import { subscribeDocumentShell } from './document-shell'
 import { EditorToolbar } from './EditorToolbar'
 import { isEditorCommandTargetCurrent } from './editor-command-targets'
 import { focusEditor } from './editor-focus'
+import { focusEditor as focusEditorNow } from './editor-focus-restore'
 import { setEditorCommandMenu } from './editor-interaction-presence'
 import { editorPreferences, useEditorPreference } from './editor-preferences'
 import { editorViewRegistry } from './editor-view-api'
@@ -184,15 +187,6 @@ const waitsForOperation: Partial<
   'open-workspace': false,
 }
 
-type PaneSide = 'left' | 'right'
-type SplitTabs = {
-  left: string
-  right: string
-  active: PaneSide
-  leftMode: ViewMode
-  rightMode: ViewMode
-}
-
 function App() {
   startupMark('app-render')
   const addonViewState = useSyncExternalStore(
@@ -273,12 +267,16 @@ function App() {
     [toasts],
   )
   const [document, setDocument] = useState<DocumentState | null>(null)
-  const [splitTabs, setSplitTabs] = useState<SplitTabs | null>(null)
-  const splitTabsRef = useRef(splitTabs)
-  splitTabsRef.current = splitTabs
+  const {
+    splitTabs,
+    splitTabsRef,
+    focusSplitSide,
+    replaceSplit,
+    acceptSplitDocument,
+    setSplitMode,
+  } = useSplitTabs()
   const splitLeftId = splitTabs?.left
   const splitRightId = splitTabs?.right
-  const focusSplitSide = useRef<PaneSide | null>(null)
   const focusQueue = useRef<Promise<void>>(Promise.resolve())
   const focusPending = useRef(false)
   const focusUnsafe = useRef(false)
@@ -428,26 +426,13 @@ function App() {
         : documentRuntime.activate(next, replaceLocal)
       if (!active)
         throw new Error('This pane changed while synchronizing. Try again.')
-      setSplitTabs((current) => {
-        if (!current) return null
-        const ids = new Set(next.tabs.map((tab) => tab.id))
-        if (
-          !next.tabsEnabled ||
-          !ids.has(current.left) ||
-          !ids.has(current.right)
-        )
-          return null
-        if (next.tabId === current[current.active]) return current
-        if (next.tabId === current.left) return { ...current, active: 'left' }
-        if (next.tabId === current.right) return { ...current, active: 'right' }
-        return { ...current, [current.active]: next.tabId }
-      })
+      acceptSplitDocument(next)
       if (previous?.revision !== next.revision) setOutlineTarget(null)
       currentDocument.current = active
       shellDocument.current = active
       setDocument(active)
     },
-    [],
+    [acceptSplitDocument],
   )
   async function acceptOperationDocument(
     next: DocumentState,
@@ -592,16 +577,18 @@ function App() {
     return saved && isDocumentView(saved) ? saved : 'normal'
   })
   const [selectedMode, setSelectedMode] = useState<ViewMode>(defaultView)
-  const setMode = useCallback((view: ViewMode) => {
-    setSelectedMode(view)
-    setSplitTabs((current) =>
-      current
-        ? current.active === 'left'
-          ? { ...current, leftMode: view }
-          : { ...current, rightMode: view }
-        : null,
-    )
-  }, [])
+  const lastViewChoice = useRef<{
+    tabId: string | undefined
+    view: ViewMode
+  } | null>(null)
+  const setMode = useCallback(
+    (view: ViewMode) => {
+      lastViewChoice.current = { tabId: currentDocument.current?.tabId, view }
+      setSelectedMode(view)
+      setSplitMode(view)
+    },
+    [setSplitMode],
+  )
   useEffect(() => {
     localStorage.setItem('default-view', defaultView)
   }, [defaultView])
@@ -731,12 +718,7 @@ function App() {
   const [outlineTarget, setOutlineTarget] = useState<OutlineRequest | null>(
     null,
   )
-  // The heading a followed link names, for the view of the note it opened.
-  const [linkAnchor, setLinkAnchor] = useState<{
-    tabId: string
-    revision: number
-    anchor: string
-  } | null>(null)
+  const linkDestination = useLinkDestination()
   function selectSidebarView(
     view: string,
     input?: unknown,
@@ -1102,7 +1084,8 @@ function App() {
       !(active instanceof HTMLElement && active.closest('.settings-screen'))
     )
       return
-    focusEditor()
+    // A deferred focus would take control back from a pane scrolled after Settings closed.
+    focusEditorNow()
   }, [settingsOpen])
   const sidebarViews = [
     ...builtInViews,
@@ -1412,8 +1395,7 @@ function App() {
           bridge,
           () => sessionHost.current,
           (shell) => {
-            splitTabsRef.current = shell.split
-            setSplitTabs(shell.split)
+            replaceSplit(shell.split)
             setSelectedMode(shell.selectedMode)
             setSettingsOpen(shell.settings.open)
             setSettingsCategory(shell.settings.category)
@@ -1428,7 +1410,7 @@ function App() {
     return () => {
       void session.then((session) => session.dispose()).catch(() => {})
     }
-  }, [sessionEnabled, setError])
+  }, [sessionEnabled, setError, replaceSplit])
   useEffect(() => {
     let active = true
     startupMark('bootstrap-document-effect')
@@ -1537,12 +1519,11 @@ function App() {
           open: async (id) => {
             while (busyRef.current || dialogs.isOpen())
               await new Promise((resolve) => setTimeout(resolve, 100))
-            await applyDocumentOperation(
+            return applyDocumentOperation(
               () => window.hibi.restoreRecovery(id),
               true,
               true,
             )
-            return currentDocument.current?.tabId
           },
           show: selectTab,
         })
@@ -1702,13 +1683,44 @@ function App() {
     }
   }
 
+  function openFileToRight(path: string, target?: WorkspaceTarget) {
+    const shown = currentDocument.current
+    const split = splitTabsRef.current
+    const left = split?.left ?? shown?.tabId
+    const choice = lastViewChoice.current
+    return openFile(path, undefined, target, (next) => {
+      if (!left) return
+      // A file that takes the place of the empty left tab needs no second pane.
+      if (next.tabId === left && left === shown?.tabId && next.id !== shown.id)
+        return
+
+      // A new pane inherits the view the user saw, including a later choice on that tab.
+      const latest = lastViewChoice.current
+      const visible =
+        latest && latest !== choice && latest.tabId === shown?.tabId
+          ? latest.view
+          : mode
+      const leftMode = split?.active === 'right' ? split.leftMode : visible
+      const rightMode =
+        split?.active === 'left' && split.right === next.tabId
+          ? split.rightMode
+          : visible
+      showRightPane(left, next.tabId, leftMode, rightMode)
+    })
+  }
+
   async function openFile(
     path: string,
     owner?: string,
     target?: WorkspaceTarget,
+    place?: (next: DocumentState) => void,
   ): Promise<boolean> {
     if (busyRef.current)
-      return waitFor('open-file', () => openFile(path, owner, target), false)
+      return waitFor(
+        'open-file',
+        () => openFile(path, owner, target, place),
+        false,
+      )
     startBusy()
     setError('')
     const intent = settingsIntent.current
@@ -1717,6 +1729,7 @@ function App() {
       if (next) {
         // Reopening can replace edits after the discard prompt, as Open… does.
         await acceptOperationDocument(next, true)
+        place?.(next)
         const views = addonViews.snapshot()
         const selected = views.instances.find(
           (view) => view.id === views.activeTab,
@@ -1977,6 +1990,7 @@ function App() {
             preventScroll: true,
           }),
         )
+      return next.tabId
     } catch (error) {
       setError(
         error instanceof Error
@@ -1988,50 +2002,33 @@ function App() {
     }
   }
 
-  async function openFileToRight(path: string, target?: WorkspaceTarget) {
-    const shown = currentDocument.current
-    const split = splitTabsRef.current
-    if (!(await openFile(path, undefined, target))) return false
-    const opened = currentDocument.current
-    // An empty untitled tab takes the file itself, so the file shows where that tab was.
-    if (!opened || (opened.tabId === shown?.tabId && opened.id !== shown.id))
-      return true
-    await splitDocumentTab(
-      opened.tabId,
-      split?.left ?? shown?.tabId,
-      split?.leftMode,
-    )
-    return true
+  function showRightPane(
+    left: string,
+    right: string,
+    leftMode: ViewMode,
+    rightMode = mode,
+  ) {
+    if (!tabOpen(left) || !tabOpen(right)) return
+    replaceSplit({ left, right, active: 'right', leftMode, rightMode })
+    setSelectedMode(rightMode)
+    focusSplitSide.current = 'right'
   }
 
-  async function splitDocumentTab(
-    id: string,
-    left = currentDocument.current?.tabId,
-    leftMode = mode,
-  ) {
-    if (busyRef.current) return
-    const open = new Set(currentDocument.current?.tabs.map((tab) => tab.id))
-    if (!left || !open.has(left) || !open.has(id)) return
-    if (currentDocument.current?.tabId !== id) {
-      startBusy()
-      try {
-        await focusRetainedTab(id)
-      } catch (error) {
-        setError(error instanceof Error ? error.message : String(error))
-        return
-      } finally {
-        endBusy()
-      }
+  async function splitDocumentTab(id: string) {
+    const left = currentDocument.current?.tabId
+    if (busyRef.current || !left || !tabOpen(left) || !tabOpen(id)) return
+    if (left === id) {
+      showRightPane(left, id, mode)
+      return
     }
-    if (currentDocument.current?.tabId === id) {
-      setSplitTabs({
-        left,
-        right: id,
-        active: 'right',
-        leftMode,
-        rightMode: mode,
-      })
-      focusSplitSide.current = 'right'
+    startBusy()
+    try {
+      await focusRetainedTab(id)
+      if (currentDocument.current?.tabId === id) showRightPane(left, id, mode)
+    } catch (error) {
+      setError(error instanceof Error ? error.message : String(error))
+    } finally {
+      endBusy()
     }
   }
 
@@ -2112,8 +2109,7 @@ function App() {
     if (busyRef.current && !focusPending.current) return
     const id = current[side]
     focusSplitSide.current = side
-    splitTabsRef.current = { ...current, active: side }
-    setSplitTabs(splitTabsRef.current)
+    replaceSplit({ ...current, active: side })
     setSelectedMode(side === 'left' ? current.leftMode : current.rightMode)
     updateFlavorStatus(
       paneFlavorStatus.current[side] ?? {
@@ -2146,8 +2142,7 @@ function App() {
         latest[latest.active] !== actual
       ) {
         const restored = actual === latest.left ? 'left' : 'right'
-        splitTabsRef.current = { ...latest, active: restored }
-        setSplitTabs(splitTabsRef.current)
+        replaceSplit({ ...latest, active: restored })
         setSelectedMode(
           restored === 'left' ? latest.leftMode : latest.rightMode,
         )
@@ -2184,8 +2179,7 @@ function App() {
       }
     }
     setSelectedMode(current.leftMode)
-    splitTabsRef.current = null
-    setSplitTabs(null)
+    replaceSplit(null)
   }
 
   async function openRemote() {
@@ -2219,8 +2213,10 @@ function App() {
       document: currentDocument,
       wait,
       focus: focusSplitTab,
-      open: (operation) => applyDocumentOperation(operation, true, true),
-      anchor: setLinkAnchor,
+      open: async (operation) => {
+        await applyDocumentOperation(operation, true, true)
+      },
+      anchor: linkDestination.open,
       hashtags: enabledAddons.has('tags'),
       projections: addonHost.markdownExtensions,
     })
@@ -3039,9 +3035,23 @@ function App() {
         inert={!addonHost.ready}
         aria-busy={!addonHost.ready || addonHost.reloading}
         onPointerDown={(event) => {
-          if ((event.target as Element).closest('[aria-label="Close split"]'))
-            return
-          if (splitTabs && !active) void focusSplitTab(side)
+          if (!splitTabs) return
+          const target = event.target as Element
+          if (target.closest('[aria-label="Close split"]')) return
+          if (
+            !busy &&
+            event.button === 0 &&
+            target.closest('.split-tab-heading')
+          ) {
+            // A later mousedown would blur the editor focused during the switch.
+            event.preventDefault()
+            if (active) focusEditorNow({ preventScroll: true })
+            else
+              window.document
+                .querySelector<HTMLElement>('.document-tabs [role="tab"]:focus')
+                ?.blur()
+          }
+          if (!active) void focusSplitTab(side)
         }}
         onFocusCapture={(event) => {
           if ((event.target as Element).closest('[aria-label="Close split"]'))
@@ -3096,13 +3106,7 @@ function App() {
               }
               onActiveOutline={paneReports[side].activeOutline}
               outlineTarget={active ? outlineTarget : null}
-              linkAnchor={
-                active &&
-                linkAnchor?.tabId === paneDocument.tabId &&
-                linkAnchor.revision === paneDocument.revision
-                  ? linkAnchor
-                  : null
-              }
+              takeLink={linkDestination.forPane(active, paneDocument)}
               document={paneDocument}
               format={paneFormat}
               formatName={paneSourceName}
@@ -3560,13 +3564,13 @@ function App() {
               setSettingsCategory(category)
             }}
             onSetting={openSetting}
-            onWorkspaceChanged={() =>
-              applyDocumentOperation(
+            onWorkspaceChanged={async () => {
+              await applyDocumentOperation(
                 () => window.hibi.getDocument(),
                 false,
                 true,
               )
-            }
+            }}
             showLineNumbers={showLineNumbers}
             onShowLineNumbers={setShowLineNumbers}
             spellCheck={spellCheck}

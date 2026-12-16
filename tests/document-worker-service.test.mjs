@@ -1411,6 +1411,7 @@ test('rendered grammar config changes invalidate projection and unknown renderer
     (reply) => reply.type === 'error' && reply.id === 3,
   )
   assert.match(error.message, /configuration is unsupported/)
+  assert.equal(error.reason, 'unsupported')
 })
 
 test('rendered replacement validation cancels through the existing find channel', async (t) => {

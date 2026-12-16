@@ -208,6 +208,7 @@ export class RenderedTextIndex {
   #parses = 0
   #maximumAdvanceRead = 0
   readonly prefix: number
+  readonly #textEnd: number
   constructor(
     source: SourceSnapshot,
     prefix = 0,
@@ -221,21 +222,25 @@ export class RenderedTextIndex {
       config.prefix !== prefix ||
       config.textFeatures.some((id) => !textFeatures.has(id))
     )
-      throw new Error('Formatted find configuration is unsupported.')
+      throw new UnsupportedRenderedFind()
     const base = boundaryParser({
       ...config,
       syntax: config.textSyntax ?? config.syntax,
     })
     const inline = boundaryInlineParser(config)
-    if (!base || !inline)
-      throw new Error('Formatted find configuration is unsupported.')
+    if (!base || !inline) throw new UnsupportedRenderedFind()
+    // The editor parses the entire note. A hidden suffix can close visible syntax.
+    const { textEnd = source.normalizedLength, ...syntax } = config
     this.#source = source
+    if (textEnd < prefix || !this.validStart(textEnd))
+      throw new UnsupportedRenderedFind()
+    this.#textEnd = textEnd
     this.#referenceResolver = references
     this.prefix = prefix
-    this.#config = config
+    this.#config = syntax
     // Grouping the boundary tree must not size a transient inline parse.
     this.#windowSize = config.chunkSize * Math.min(config.groupSize, 8)
-    this.#reader = new Reader(source)
+    this.#reader = new Reader(this.#source)
     this.#inline = inline
     const runs = createPlainTextRunExtension()
     const full = base.configure(runs.extension)
@@ -248,7 +253,7 @@ export class RenderedTextIndex {
       trackReadAhead: false,
     })
     this.#input = {
-      length: source.normalizedLength,
+      length: this.#source.normalizedLength,
       lineChunks: false,
       chunk: (at) => this.#reader.chunk(at),
       read: (from, to) => this.#reader.read(from, to),
@@ -267,7 +272,7 @@ export class RenderedTextIndex {
   }
   adoptSource(source: SourceSnapshot) {
     this.#source = source
-    this.#reader.source = source
+    this.#reader.source = this.#source
   }
   validStart(position: number) {
     const raw = this.#source.editorToRaw(position)
@@ -321,7 +326,10 @@ export class RenderedTextIndex {
       if (tree) return tree
     }
   }
-  *#window(at: number, retain = true): Generator<void, Window> {
+  *#window(
+    at: number,
+    project?: (range: RenderedRange) => PartialParse,
+  ): Generator<void, Window> {
     if (at >= this.#syntaxInput.length)
       return { from: at, to: this.length, frames: [], nodes: 0 }
     const width = this.#windowSize
@@ -331,14 +339,15 @@ export class RenderedTextIndex {
       (value) => value.from <= from && value.to >= to,
     )
     if (found) return found
-    const tree = yield* this.#advance(
-      this.#parser.startChunkedParse(
-        this.#syntaxInput,
-        this.#fragments,
-        { from, to },
-        this.prefix,
-      ),
-    )
+    const parse = project
+      ? project({ from, to })
+      : this.#parser.startChunkedParse(
+          this.#syntaxInput,
+          this.#fragments,
+          { from, to },
+          this.prefix,
+        )
+    const tree = yield* this.#advance(parse)
     const frames = parsedChunks(tree, { from, to })
     let coveredTo = to
     for (const frame of frames)
@@ -354,7 +363,7 @@ export class RenderedTextIndex {
     }
     this.#maximumWindowNodes = Math.max(this.#maximumWindowNodes, nodes)
     const result = { from, to: coveredTo, frames, nodes }
-    if (retain) {
+    if (!project) {
       this.#windows.push(result)
       if (this.#windows.length > 2) this.#windows.shift()
     }
@@ -403,7 +412,8 @@ export class RenderedTextIndex {
         definitions,
         resolveFootnotes,
         false,
-        (label) => {
+        (label, from) => {
+          if (from >= this.#textEnd) return false
           if (!this.#referenceResolver) throw new UnsupportedRenderedFind()
           references.add(label)
           return false
@@ -421,9 +431,14 @@ export class RenderedTextIndex {
     this.#mask.resetLeaves()
     const width = this.#windowSize
     const end = this.#syntaxInput.length
+    const project = this.#parser.projection(
+      this.#syntaxInput,
+      this.#fragments,
+      this.prefix,
+    )
     let from = 0
     while (from < end) {
-      const { frames, to: coveredTo } = yield* this.#window(from, false)
+      const { frames, to: coveredTo } = yield* this.#window(from, project)
       // A later line can close emphasis beyond the parser's lookahead.
       // Only reuse the first parse when it covers one complete physical line.
       const singleLine =
@@ -548,7 +563,14 @@ export class RenderedTextIndex {
   }
   *runs(from = 0): Generator<RenderedRun> {
     if (!this.#complete) throw new Error('Find coverage is incomplete.')
-    yield* this.#mask.runs(from)
+    if (this.#textEnd === this.length) {
+      yield* this.#mask.runs(from)
+      return
+    }
+    for (const run of this.#mask.runs(from, this.#textEnd)) {
+      if (run.to > this.#textEnd) break
+      yield run
+    }
   }
   *range(
     from: number,
@@ -675,7 +697,7 @@ export class RenderedTextIndex {
           opaque = false,
           first = -1,
           last = -1
-        for (const run of this.runs(open.to)) {
+        for (const run of this.#mask.runs(open.to)) {
           if (run.from >= close.from) break
           if (run.barrier) {
             opaque = true
@@ -798,9 +820,9 @@ export class RenderedTextIndex {
       return null
     if (!this.validStart(from)) from--
     if (!this.validStart(to)) to++
-    const first = this.runs(from).next().value
+    const first = this.#mask.runs(from).next().value
     if (first?.text !== undefined) from = Math.min(from, first.from)
-    const last = this.runs(Math.max(from, to - 1)).next().value
+    const last = this.#mask.runs(Math.max(from, to - 1)).next().value
     if (last?.text !== undefined) to = Math.max(to, last.to)
     return { from, to }
   }
@@ -1042,7 +1064,7 @@ export class RenderedTextIndex {
       if (changed) signature = [...active.keys()].sort().join('|')
       return 'T' + signature + '\u0000' + text
     }
-    for (const run of this.runs(range.from)) {
+    for (const run of this.#mask.runs(range.from)) {
       if (run.from >= range.to) break
       const start = Math.max(range.from, run.from),
         end = Math.min(range.to, run.to)
@@ -1121,6 +1143,10 @@ export class RenderedTextIndex {
     replacement: string,
     edits: readonly RenderedEdit[],
   ): Generator<void, boolean | null> {
+    if (
+      edits.some((edit) => edit.from < this.prefix || edit.to > this.#textEnd)
+    )
+      return null
     const fork = SourceStore.fromSnapshot(this.#source)
     const changes = sourceChangesFromEditor(fork.snapshot(), edits)
     let snapshot = fork.snapshot()
@@ -1138,6 +1164,15 @@ export class RenderedTextIndex {
         contentVersion: snapshot.version + 1,
         changes,
       }).after
+    let shift = 0
+    const mapped = edits.map((edit) => {
+      const fromB = edit.from + shift,
+        toB = fromB + normalizedSource(edit.insert).length
+      shift = toB - edit.to
+      return { fromA: edit.from, toA: edit.to, fromB, toB }
+    })
+    // An edit joining CR and LF across a protected boundary changes its coordinates.
+    if (snapshot.normalizedLength !== this.length + shift) return null
     if (
       this.#plainTail &&
       edits.every(
@@ -1152,13 +1187,6 @@ export class RenderedTextIndex {
         : undefined
       return yield* this.#plainProof(match, replacement, edits, references)
     }
-    let shift = 0
-    const mapped = edits.map((edit) => {
-      const fromB = edit.from + shift,
-        toB = fromB + normalizedSource(edit.insert).length
-      shift = toB - edit.to
-      return { fromA: edit.from, toA: edit.to, fromB, toB }
-    })
     const map: PositionMap = (position, side = -1) => {
       let shift = 0
       for (const edit of mapped) {
@@ -1190,7 +1218,7 @@ export class RenderedTextIndex {
     const next = new RenderedTextIndex(
       snapshot,
       this.prefix,
-      this.#config,
+      { ...this.#config, textEnd: this.#textEnd + shift },
       references,
     )
     next.#definitions = this.#definitions

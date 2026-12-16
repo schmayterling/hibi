@@ -13,7 +13,7 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { installTheme } from '../src/addons/obsidian-themes/store.ts'
-import { electron, waitForAddonShortcut } from './electron.mjs'
+import { electron, waitForAddonShortcut, waitForAsync } from './electron.mjs'
 
 const fixtures = fileURLToPath(new URL('./obsidian/fixtures/', import.meta.url))
 
@@ -309,7 +309,7 @@ test('obsidian themes are listed in Appearance with their options, snippets and 
   const tags = settings.getByRole('checkbox', { name: 'Snippet: accent-tags' })
   assert.equal(await tags.isChecked(), true)
   await tags.uncheck()
-  await page.waitForFunction(async () => {
+  await waitForAsync(page, async () => {
     const state = await window.hibi.queryAddon('obsidian-themes', 'state')
     return state.selection.snippets.length === 0
   })
@@ -480,7 +480,8 @@ test('--disable-obsidian-themes starts without the chosen theme', {
     await close()
   }
   const { page } = await launch(profile, ['--disable-obsidian-themes'])
-  await page.waitForFunction(
+  await waitForAsync(
+    page,
     async () =>
       (await window.hibi.queryAddon('obsidian-themes', 'state')).disabled,
   )

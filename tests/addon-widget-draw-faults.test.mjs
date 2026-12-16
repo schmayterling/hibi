@@ -123,32 +123,48 @@ async function open(
   const folder = await mkdtemp(join(tmpdir(), 'hibi-widget-faults-'))
   const profile = join(folder, 'profile')
   const file = join(folder, 'note.md')
-  await writeFile(file, source)
-  if (!noAddons) {
-    await install(profile, 'bad-ext', [presentation], code)
-    await install(profile, 'good-ext', [presentation], goodAddon(presentation))
-    await writeFile(
-      join(profile, 'addons.json'),
-      JSON.stringify({ 'bad-ext': true, 'good-ext': true }),
-    )
+  const clean = () => rm(folder, { recursive: true, force: true })
+  let app
+  try {
+    await writeFile(file, source)
+    if (!noAddons) {
+      await install(profile, 'bad-ext', [presentation], code)
+      await install(
+        profile,
+        'good-ext',
+        [presentation],
+        goodAddon(presentation),
+      )
+      await writeFile(
+        join(profile, 'addons.json'),
+        JSON.stringify({ 'bad-ext': true, 'good-ext': true }),
+      )
+    }
+    app = await electron.launch({
+      signal: t.signal,
+      args: [resolve('.'), `--user-data-dir=${profile}`],
+    })
+  } catch (error) {
+    await clean()
+    throw error
   }
-  const app = await electron.launch({
-    args: [resolve('.'), `--user-data-dir=${profile}`],
-  })
   const child = app.process()
   t.after(async () => {
-    // A page that stopped answering never lets the app close by itself.
-    await withDeadline(
-      app
-        .evaluate(({ dialog }) => {
-          dialog.showMessageBox = async () => ({ response: 1 })
-          dialog.showErrorBox = () => {}
-        })
-        .then(() => app.close()),
-      15000,
-    )
-    child.kill('SIGKILL')
-    await rm(folder, { recursive: true, force: true })
+    try {
+      // A page that stopped answering never lets the app close by itself.
+      await withDeadline(
+        app
+          .evaluate(({ dialog }) => {
+            dialog.showMessageBox = async () => ({ response: 1 })
+            dialog.showErrorBox = () => {}
+          })
+          .then(() => app.close()),
+        15000,
+      )
+    } finally {
+      child.kill('SIGKILL')
+      await clean()
+    }
   })
   const page = await app.firstWindow()
   const context = { app, page, file, errors: [] }

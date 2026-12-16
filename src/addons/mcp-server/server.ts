@@ -166,7 +166,10 @@ export class McpServer {
   private closing: Promise<void> = Promise.resolve()
   private state: ServerStatus = { state: 'stopped', message: '', url: '' }
 
-  constructor(private readonly version: string) {}
+  constructor(
+    private readonly version: string,
+    private readonly paused: () => boolean = () => false,
+  ) {}
 
   snapshot(): ServerStatus {
     return { ...this.state }
@@ -266,6 +269,12 @@ export class McpServer {
     for (const pending of this.pendingEdits.values())
       pending.finish({ id: pending.request.id, ok: false, message })
     for (const poller of this.pollers) poller(null)
+  }
+
+  /** Keep the listener until the native host confirms quit or disables this addon. */
+  cancelRequests() {
+    this.server?.closeAllConnections()
+    this.clearRelay(OPEN_EDIT_TIMEOUT)
   }
 
   stop(): ServerStatus {
@@ -395,6 +404,10 @@ export class McpServer {
       httpError(response, 401)
       return
     }
+    if (this.paused()) {
+      httpError(response, 503)
+      return
+    }
     const protocol = request.headers['mcp-protocol-version']
     if (
       protocol !== undefined &&
@@ -432,6 +445,8 @@ export class McpServer {
     }
     const result = await dispatch(message, this.version, {
       isCurrentOwner: () =>
+        !this.paused() &&
+        !response.destroyed &&
         this.server === server &&
         this.state.state === 'running' &&
         this.allowEdits,

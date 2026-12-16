@@ -212,12 +212,13 @@ export async function workspaceAction(
     if (!folder && !supportedName(source))
       throw new Error('Choose a supported document.')
     if (action === 'delete') {
-      if (!(await confirmDiscardAll(window, source))) return null
+      const confirmed = await confirmDiscardAll(window, source)
+      if (!confirmed) return null
       if (await lstat(source).catch(missing)) {
         if (!(await trashWorkspaceEntry(window, base, source))) return null
         treeChanged = true
       }
-      await closeDeletedDocuments(window, source)
+      await closeDeletedDocuments(window, source, confirmed)
       resultPath = source
     } else {
       if (action === 'rename') {

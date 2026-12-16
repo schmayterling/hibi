@@ -1,3 +1,4 @@
+import { once } from 'node:events'
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, utilityProcess } from 'electron'
 import {
@@ -30,6 +31,7 @@ dialog.showErrorBox = () => {
 
 Object.assign(globalThis, {
   diagnosticFixture: {
+    firstPaint: () => initialPaint,
     sampling() {
       return {
         armedBeforeReady,
@@ -197,14 +199,16 @@ Object.assign(globalThis, {
     },
   },
 })
-void app.whenReady().then(() => {
+const initialPaint = app.whenReady().then(async () => {
   const window = new BrowserWindow({
     show: false,
     focusable: false,
     webPreferences: { sandbox: true, contextIsolation: true },
   })
   diagnostics.observeWindow(window)
+  const painted = once(window, 'ready-to-show')
   void window.loadURL(
     'data:text/html,<title>isolated diagnostic fixture</title>',
   )
+  await painted
 })

@@ -9,15 +9,12 @@ import fsPromises, {
 import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import test from 'node:test'
-import { createServer } from 'vite'
 import { fixtureVault } from './obsidian/harness.mjs'
+import { createModuleServer } from './vite-modules.mjs'
 
 test('obsidian packages and overlays stay outside the source vault', async (t) => {
-  const server = await createServer({
-    configFile: false,
+  const server = await createModuleServer({
     optimizeDeps: { noDiscovery: true, include: [] },
-    server: { middlewareMode: true, hmr: false },
-    appType: 'custom',
   })
   t.after(() => server.close())
   const {
@@ -90,11 +87,8 @@ test('obsidian packages and overlays stay outside the source vault', async (t) =
 })
 
 test('package reader accepts desktop manifests but refuses oversized, invalid utf-8, symlink and remote css assets', async (t) => {
-  const server = await createServer({
-    configFile: false,
+  const server = await createModuleServer({
     optimizeDeps: { noDiscovery: true, include: [] },
-    server: { middlewareMode: true, hmr: false },
-    appType: 'custom',
   })
   t.after(() => server.close())
   const { readObsidianPackage } = await server.ssrLoadModule(
@@ -156,11 +150,8 @@ test('package reader accepts desktop manifests but refuses oversized, invalid ut
 })
 
 test('stored package integrity is checked before enabling or serving', async (t) => {
-  const server = await createServer({
-    configFile: false,
+  const server = await createModuleServer({
     optimizeDeps: { noDiscovery: true, include: [] },
-    server: { middlewareMode: true, hmr: false },
-    appType: 'custom',
   })
   t.after(() => server.close())
   const { ObsidianStore, readObsidianPackage } = await server.ssrLoadModule(
@@ -183,11 +174,8 @@ test('stored package integrity is checked before enabling or serving', async (t)
 })
 
 test('reinstalling a stored package survives the Windows folder rename refusal', async (t) => {
-  const server = await createServer({
-    configFile: false,
+  const server = await createModuleServer({
     optimizeDeps: { noDiscovery: true, include: [] },
-    server: { middlewareMode: true, hmr: false },
-    appType: 'custom',
   })
   t.after(() => server.close())
   const { ObsidianStore, readObsidianPackage } = await server.ssrLoadModule(
@@ -223,11 +211,8 @@ test('reinstalling a stored package survives the Windows folder rename refusal',
 })
 
 test('refused symlink storage creates no folders inside the vault', async (t) => {
-  const server = await createServer({
-    configFile: false,
+  const server = await createModuleServer({
     optimizeDeps: { noDiscovery: true, include: [] },
-    server: { middlewareMode: true, hmr: false },
-    appType: 'custom',
   })
   t.after(() => server.close())
   const { ObsidianStore, readObsidianPackage } = await server.ssrLoadModule(
@@ -243,11 +228,8 @@ test('refused symlink storage creates no folders inside the vault', async (t) =>
 })
 
 test('CSS validation refuses escaped CRLF imports and unterminated comments', async (t) => {
-  const server = await createServer({
-    configFile: false,
+  const server = await createModuleServer({
     optimizeDeps: { noDiscovery: true, include: [] },
-    server: { middlewareMode: true, hmr: false },
-    appType: 'custom',
   })
   t.after(() => server.close())
   const { validatePluginCss } = await server.ssrLoadModule(

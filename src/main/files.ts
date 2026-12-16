@@ -62,6 +62,17 @@ export function validateMarkdown(value: unknown): asserts value is string {
     throw new Error('Choose a UTF-8 text document.')
 }
 
+function sameFileState(before: Stats | null, after: Stats | null) {
+  if (!before || !after) return before === after
+  return (
+    before.dev === after.dev &&
+    before.ino === after.ino &&
+    before.size === after.size &&
+    before.mtimeMs === after.mtimeMs &&
+    before.ctimeMs === after.ctimeMs
+  )
+}
+
 export async function* readMarkdownChunks(
   path: string,
   maximumBytes = Infinity,
@@ -101,12 +112,7 @@ export async function* readMarkdownChunks(
     }
     const extra = await file.read(bytes, 0, 1, offset),
       after = await file.stat()
-    if (
-      extra.bytesRead ||
-      after.size !== info.size ||
-      after.mtimeMs !== info.mtimeMs ||
-      after.ctimeMs !== info.ctimeMs
-    )
+    if (extra.bytesRead || !sameFileState(info, after))
       throw new Error('The file changed while opening. Try again.')
     const tail = decoder.decode()
     if (tail) yield tail
@@ -304,11 +310,7 @@ export async function writeText(
           if (error.code !== 'ENOENT') throw error
           return null
         })
-        if (
-          now?.size !== existing?.size ||
-          now?.mtimeMs !== existing?.mtimeMs ||
-          now?.ino !== existing?.ino
-        )
+        if (!sameFileState(existing, now))
           throw Object.assign(
             new Error(
               'Could not save because this file changed outside Hibi while Hibi was waiting to save it. Your text is still here. Save again to review the change.',

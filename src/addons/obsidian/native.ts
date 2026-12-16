@@ -35,7 +35,7 @@ import {
   desktopAccessChanged,
   desktopWorkspaceState,
   fullAccessChallenge,
-} from './desktop-native'
+} from './desktop-access'
 import { preparePluginModules } from './embedded-modules'
 import {
   type CommunityPluginSource,

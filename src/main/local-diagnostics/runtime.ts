@@ -308,12 +308,19 @@ export class LocalDiagnostics {
       this.stopMainLoop()
       refresh()
     }
+    // On macOS a window can become visible without an immediate show event.
+    // Let all ready-to-show listeners finish opening it before checking.
+    const afterReveal = () => queueMicrotask(refresh)
     const watch = (window: BrowserWindow) => {
+      window.once('ready-to-show', afterReveal)
+      window.on('focus', afterReveal)
       window.on('show', refresh)
       window.on('hide', refresh)
       window.on('minimize', refresh)
       window.on('restore', refresh)
       window.once('closed', () => {
+        window.removeListener('ready-to-show', afterReveal)
+        window.removeListener('focus', afterReveal)
         window.removeListener('show', refresh)
         window.removeListener('hide', refresh)
         window.removeListener('minimize', refresh)

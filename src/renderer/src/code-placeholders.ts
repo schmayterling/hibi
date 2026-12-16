@@ -16,8 +16,9 @@ import {
   type ViewUpdate,
   WidgetType,
 } from '@codemirror/view'
+import { boundarySyntaxIds } from '../../shared/markdown-boundary-syntax.ts'
 import { uncovered } from './chunked-markdown'
-import { formattedTree } from './formatted-contributions'
+import { formattedMarkdown, formattedTree } from './formatted-contributions'
 
 /*
  * The formatted view draws code lines whole, one row each, while prose
@@ -154,6 +155,9 @@ function refresh(
   })
 }
 
+const supportsCodeIndex = (state: EditorState) =>
+  boundarySyntaxIds(state.facet(formattedMarkdown)) !== null
+
 const placeholders = StateField.define<Placeholders>({
   create: () => ({
     extents: RangeSet.empty,
@@ -190,13 +194,16 @@ const placeholders = StateField.define<Placeholders>({
         },
       }
     }
+    if (transaction.reconfigured && !supportsCodeIndex(state))
+      next = { ...next, extents: RangeSet.empty, set: Decoration.none }
     for (const effect of transaction.effects)
       if (effect.is(setCodeExtents)) {
+        if (!supportsCodeIndex(state)) continue
         const { from, to, extents } = effect.value
         next = {
           ...next,
           extents: next.extents.update({
-            filter: (start, end) => end < from || start > to,
+            filter: (start, end) => end <= from || start >= to,
             filterFrom: from,
             filterTo: to,
             add: extents.map((extent) =>

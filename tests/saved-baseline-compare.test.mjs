@@ -116,6 +116,20 @@ function holdWrite(file, during) {
 const text = 'same saved text\n'
 const away = 'away saved text\n'
 
+test('both tabs read clean after reverting edits and switching back', async () => {
+  await note(text)
+  const first = document.getDocument().tabId
+  edit(away)
+  edit(text)
+  await note(text)
+  const second = document.getDocument().tabId
+  edit(away)
+  edit(text)
+  await document.selectDocumentTab(window, first)
+  assert.equal(await settled(), false)
+  assert.equal(document.getDocumentForTab(second).dirty, false)
+})
+
 test('text edited back to what a save is writing reads saved once it lands', async () => {
   const file = await note(text)
   edit(away)

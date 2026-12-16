@@ -1,29 +1,12 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
-import { stripTypeScriptTypes } from 'node:module'
 import test from 'node:test'
-
-const source = await readFile('src/addons/keybeats/index.ts', 'utf8')
-const create = new Function(
-  'environment',
-  `const { lazy, defineAddon, manifest, navigator, Audio, loadEngine,
-    requestIdleCallback, cancelIdleCallback } = environment
-  ${stripTypeScriptTypes(source.slice(source.indexOf('let generation')))
-    .replace('export default', 'return')
-    .replace("import('./engine')", 'loadEngine()')}`,
-)
-const settle = () => new Promise((resolve) => setImmediate(resolve))
+import { keybeatsAudio, settle } from './keybeats-audio.mjs'
 
 function fixture() {
-  let enumerations = 0,
-    starts = 0,
-    stops = 0
+  let enumerations = 0
   const callbacks = new Map(),
     warmups = []
-  const addon = create({
-    lazy() {},
-    defineAddon: (addon) => addon,
-    manifest: {},
+  const { addon, context, events } = keybeatsAudio({
     navigator: {
       mediaDevices: {
         async enumerateDevices() {
@@ -45,14 +28,6 @@ function fixture() {
         this.loads++
       }
     },
-    async loadEngine() {
-      return {
-        startKeybeats() {
-          starts++
-          return () => stops++
-        },
-      }
-    },
     requestIdleCallback(callback) {
       callbacks.set(1, callback)
       return 1
@@ -63,20 +38,25 @@ function fixture() {
   })
   return {
     addon,
+    context,
     callbacks,
     warmups,
     async ready(event = 'canplaythrough') {
       warmups.at(-1)[`on${event}`]()
       await settle()
     },
-    counts: () => ({ enumerations, starts, stops }),
+    counts: () => ({
+      enumerations,
+      starts: events.filter((event) => event === 'construct').length,
+      stops: events.filter((event) => event === 'close').length,
+    }),
   }
 }
 
 for (const event of ['canplaythrough', 'error']) {
   test(`startup waits for audio-only warm-up ${event} before idle construction`, async () => {
     const f = fixture()
-    f.addon.start({ notify: assert.fail })
+    f.addon.start(f.context)
     await settle()
     assert.deepEqual(f.counts(), { enumerations: 0, starts: 0, stops: 0 })
     assert.equal(f.callbacks.size, 0)
@@ -103,7 +83,7 @@ for (const event of ['canplaythrough', 'error']) {
 
 test('stop releases pending warm-up and rejects its stale completion after restart', async () => {
   const f = fixture()
-  f.addon.start({ notify: assert.fail })
+  f.addon.start(f.context)
   await settle()
   assert.equal(f.warmups.length, 1)
   const old = f.warmups[0],
@@ -113,7 +93,7 @@ test('stop releases pending warm-up and rejects its stale completion after resta
   assert.equal(old.loads, 1)
   assert.equal(old.oncanplaythrough, null)
   assert.equal(old.onerror, null)
-  f.addon.start({ notify: assert.fail })
+  f.addon.start(f.context)
   queued()
   await settle()
   assert.equal(f.callbacks.size, 0)
@@ -127,7 +107,7 @@ test('stop releases pending warm-up and rejects its stale completion after resta
 
 test('stop cancels idle preparation and invalidates a callback already queued for delivery', async () => {
   const f = fixture()
-  f.addon.start({ notify: assert.fail })
+  f.addon.start(f.context)
   await settle()
   await f.ready()
   const queued = f.callbacks.get(1)
@@ -136,7 +116,7 @@ test('stop cancels idle preparation and invalidates a callback already queued fo
   assert.equal(f.callbacks.size, 0)
   queued()
   assert.equal(f.counts().starts, 0)
-  f.addon.start({ notify: assert.fail })
+  f.addon.start(f.context)
   f.addon.stop()
   await settle()
   assert.equal(f.callbacks.size, 0)

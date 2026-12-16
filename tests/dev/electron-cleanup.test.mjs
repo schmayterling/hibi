@@ -2,7 +2,14 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { EventEmitter, once } from 'node:events'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -331,18 +338,23 @@ async function snapshotFixture(t, ps, lsof) {
     process.env.PATH = path
     await rm(root, { recursive: true, force: true })
   })
+  // Executing a new script for each command can spend its entire timeout on startup.
+  const bin = join(root, 'bin')
+  await mkdir(bin)
+  await symlink(process.execPath, join(bin, 'node'))
+  const launcher = join(import.meta.dirname, 'fixtures', 'snapshot-command.sh')
   for (const [name, body] of [
     ['ps', ps],
     ['lsof', lsof],
   ])
-    if (body !== undefined)
-      await writeFile(join(root, name), `#!${process.execPath}\n${body}\n`, {
-        mode: 0o700,
-      })
+    if (body !== undefined) {
+      await writeFile(join(root, name), body)
+      await symlink(launcher, join(bin, name))
+    }
   // Extensionless fakes must stay CommonJS when TMPDIR sits inside a
   // "type": "module" package, such as a checkout's .scratch directory.
   await writeFile(join(root, 'package.json'), '{"type":"commonjs"}')
-  process.env.PATH = root
+  process.env.PATH = bin
   const messages = []
   t.mock.method(console, 'error', (...args) => messages.push(args.join(' ')))
   return { root, messages }

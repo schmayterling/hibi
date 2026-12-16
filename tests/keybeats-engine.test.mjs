@@ -1,147 +1,20 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
-import { stripTypeScriptTypes } from 'node:module'
 import test from 'node:test'
-
-const source = await readFile('src/addons/keybeats/engine.ts', 'utf8')
-const run = new Function(
-  'environment',
-  `const { AudioContext, context, window, document, getPreferences, setPreferences,
-    settingsEvent, profiles, urls, fetch, setTimeout, clearTimeout, Volume2, VolumeX } = environment
-  ${stripTypeScriptTypes(source.slice(source.indexOf('export function startKeybeats'))).replace('export function', 'function')}
-  return startKeybeats(context)`,
-)
-const settle = () => new Promise((resolve) => setImmediate(resolve))
-const key = (phase = 'down', code = 'KeyA') => ({
-  phase,
-  code,
-  key: 'a',
-  repeat: false,
-  metaKey: false,
-  ctrlKey: false,
-  altKey: false,
-})
+import { key, keybeatsAudio, settle } from './keybeats-audio.mjs'
 
 async function fixture(t) {
   t.mock.timers.enable({ apis: ['setTimeout'] })
-  const window = new EventTarget()
-  const document = new EventTarget()
-  document.hidden = false
-  document.activeElement = { closest: () => true }
-  let listener,
-    stopped = false,
-    resumeGate
-  let preferences = { profile: 'first', volume: 0.15, muted: false }
-  const events = [],
-    fetched = [],
-    voices = []
-  const audio = {
-    state: 'running',
-    destination: {},
-    createGain: () => ({ gain: {}, connect() {}, disconnect() {} }),
-    decodeAudioData: async (bytes) => bytes,
-    createBufferSource() {
-      const voice = {
-        connect() {},
-        disconnect() {},
-        start() {
-          assert.equal(audio.state, 'running')
-          events.push('start')
-        },
-        stop() {
-          events.push('stop')
-        },
-      }
-      voices.push(voice)
-      return voice
-    },
-    async suspend() {
-      events.push('suspend')
-      audio.state = 'suspended'
-    },
-    async resume() {
-      events.push('resume')
-      await resumeGate
-      audio.state = 'running'
-    },
-    async close() {
-      events.push('close')
-      audio.state = 'closed'
-    },
-  }
-  const stop = run({
-    AudioContext: new Proxy(class {}, {
-      construct() {
-        events.push('construct')
-        return audio
-      },
-    }),
-    context: {
-      toolbar: { register: () => ({ update() {}, dispose() {} }) },
-      editor: {
-        onKeyEvent(callback) {
-          listener = callback
-          return () => {
-            listener = undefined
-          }
-        },
-      },
-      notify: (message) => assert.fail(message),
-    },
-    window,
-    document,
-    getPreferences: () => preferences,
-    setPreferences() {},
-    settingsEvent: 'settings',
-    profiles: ['first', 'second'].map((id) => ({
-      id,
-      press: { GENERIC: id },
-      release: { GENERIC: id },
-    })),
-    urls: { './sounds/first': 'first', './sounds/second': 'second' },
-    async fetch(url) {
-      fetched.push(url)
-      return { ok: true, arrayBuffer: async () => ({ url }) }
-    },
-    setTimeout,
-    clearTimeout,
-    Volume2: null,
-    VolumeX: null,
-  })
-  const dispose = () => {
+  const fixture = keybeatsAudio()
+  const stop = fixture.startKeybeats(fixture.context)
+  let stopped = false
+  fixture.stop = () => {
     if (stopped) return
     stopped = true
     stop()
   }
-  t.after(dispose)
+  t.after(fixture.stop)
   await settle()
-  return {
-    audio,
-    events,
-    fetched,
-    voices,
-    stop: dispose,
-    send: (event = key()) => listener?.(event),
-    configure(changes) {
-      preferences = { ...preferences, ...changes }
-      window.dispatchEvent(new Event('settings'))
-    },
-    blur: () => window.dispatchEvent(new Event('blur')),
-    leaveEditor() {
-      document.activeElement = { closest: () => null }
-      document.dispatchEvent(new Event('focusin'))
-    },
-    focus: () => window.dispatchEvent(new Event('focus')),
-    hide() {
-      document.hidden = true
-      document.dispatchEvent(new Event('visibilitychange'))
-    },
-    deferResume() {
-      resumeGate = new Promise((resolve) => {
-        this.finishResume = resolve
-      })
-    },
-  }
+  return fixture
 }
 
 test('prepared audio suspends until eligible playback has resumed', async (t) => {

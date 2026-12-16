@@ -12,7 +12,7 @@ import { Decoration, EditorView, keymap } from '@codemirror/view'
 import type { MarkdownExtension } from '../../addons/api'
 import type { SourceSnapshot } from '../../shared/source-buffer.ts'
 import { normalizedSource } from '../../shared/source-projection.ts'
-import { formattedPrefix } from './formatted-contributions.ts'
+import { formattedBodyEnd, formattedPrefix } from './formatted-contributions.ts'
 import { projectMarkdown } from './markdown-projection.ts'
 import { sourceOperationEcho } from './source-session.ts'
 
@@ -136,6 +136,7 @@ export function formattedProjection(
       },
     }),
     formattedPrefix.of((state) => state.field(body).from),
+    formattedBodyEnd.from(body, (value) => value.to),
     EditorState.readOnly.from(body, (value) => value.readOnly),
     Prec.high(
       EditorView.contentAttributes.compute([EditorState.readOnly], (state) => ({

@@ -1,4 +1,5 @@
 import type { DocumentSession } from '../../shared/document-session.ts'
+import type { CodeExtentPage } from '../../shared/document-worker-protocol.ts'
 import {
   type ClientOptions,
   DocumentWorkerClient,
@@ -175,8 +176,24 @@ function workerGroup(session: DocumentSession, initial: ClientOptions) {
   const group = {
     connect(owner: ClientOptions): DocumentWorkerConnection {
       owners.add(owner)
-      const codeSubscriptions = new Set<() => void>()
+      const codeSubscriptions = new Map<
+        (page: CodeExtentPage) => void,
+        (() => void) | undefined
+      >()
       let disposed = false
+      let acceptsCode = true
+      // Reattaching replays the retained heights even when no edit has occurred.
+      const setCodeActive = (active: boolean) => {
+        if (acceptsCode === active) return
+        acceptsCode = active
+        for (const [receive, unsubscribe] of codeSubscriptions) {
+          unsubscribe?.()
+          codeSubscriptions.set(
+            receive,
+            active ? client.subscribeCodeExtents(receive) : undefined,
+          )
+        }
+      }
       return {
         find(...args) {
           if (disposed) return
@@ -195,32 +212,36 @@ function workerGroup(session: DocumentSession, initial: ClientOptions) {
         boundaries(...args) {
           if (disposed) return
           releaseBoundaries(owner, true)
+          setCodeActive(true)
           boundaryQueue.push({ owner, args })
           nextBoundaries()
         },
-        releaseBoundaries: (retain) => releaseBoundaries(owner, retain),
+        releaseBoundaries(retain) {
+          if (!retain) setCodeActive(false)
+          releaseBoundaries(owner, retain)
+        },
         subscribeCodeExtents(receive) {
           if (disposed) return () => {}
-          let active = true
-          const unsubscribe = client.subscribeCodeExtents((page) => {
-            if (active && !disposed) receive(page)
-          })
-          const stop = () => {
-            if (!active) return
-            active = false
-            codeSubscriptions.delete(stop)
-            unsubscribe()
+          const listener = (page: CodeExtentPage) => {
+            if (acceptsCode && codeSubscriptions.has(listener)) receive(page)
           }
-          codeSubscriptions.add(stop)
-          return stop
+          codeSubscriptions.set(
+            listener,
+            acceptsCode ? client.subscribeCodeExtents(listener) : undefined,
+          )
+          return () => {
+            codeSubscriptions.get(listener)?.()
+            codeSubscriptions.delete(listener)
+          }
         },
         dispose() {
           if (disposed) return
           disposed = true
-          for (const stop of codeSubscriptions) stop()
+          setCodeActive(false)
+          codeSubscriptions.clear()
           owners.delete(owner)
           releaseMetadata(owner)
-          releaseBoundaries(owner)
+          releaseBoundaries(owner, owners.size > 0)
           cancelFind(owner)
           if (owners.size) return
           client.dispose()

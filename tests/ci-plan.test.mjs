@@ -268,7 +268,7 @@ test('docs-only checks rebuild bundled help and retain documentation tests witho
   )
 })
 
-test('a test file change selects that test alone even though the harness starts processes', (t) => {
+test('a test edit selects its own checks and the scans that read its source', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'hibi-ci-harness-'))
   t.after(() => removeFolder(root))
   const files = {
@@ -281,6 +281,7 @@ test('a test file change selects that test alone even though the harness starts 
     'tests/helper.mjs': "import './electron.mjs'",
     'tests/helped.test.mjs': "import './helper.mjs'",
     'tests/formatted-engine-gaps.test.mjs': "import 'node:fs/promises'",
+    'tests/harness-pages.test.mjs': "import 'node:fs/promises'",
   }
   for (const [file, source] of Object.entries(files)) {
     mkdirSync(dirname(join(root, file)), { recursive: true })
@@ -292,19 +293,21 @@ test('a test file change selects that test alone even though the harness starts 
     .filter((file) => file.endsWith('.test.mjs'))
     .sort()
   const plan = (changed) => planChecks(root, { changed, previousTests }).tests
-  // Except the test that reads every test file against its ledger.
   assert.deepEqual(plan(['tests/desktop.test.mjs']), [
     'tests/desktop.test.mjs',
     'tests/formatted-engine-gaps.test.mjs',
+    'tests/harness-pages.test.mjs',
   ])
   // A helper can reach what a process-starting test runs; a change to it still selects that test.
   assert.deepEqual(plan(['tests/helper.mjs']), [
+    'tests/harness-pages.test.mjs',
     'tests/helped.test.mjs',
     'tests/spawns.test.mjs',
   ])
   assert.deepEqual(plan(['src/shared/one.ts']), [
     'tests/desktop.test.mjs',
     'tests/formatted-engine-gaps.test.mjs',
+    'tests/harness-pages.test.mjs',
     'tests/helped.test.mjs',
     'tests/other.test.mjs',
     'tests/spawns.test.mjs',
@@ -2009,6 +2012,45 @@ const rows = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,lstart=,comm='], {
 const births = Object.fromEntries(rows.map(([pid, parent, , month, day, time, year]) => [
   pid, { parent: Number(parent), created: Date.parse([day, month, year, time, 'GMT'].join(' ')) },
 ]))
+// The stop command takes the observed start with each pid. Record attempts
+// before checking it, including attempts against synthetic processes.
+const targets = fs.readFileSync(0, 'utf8')
+if (targets) {
+  const stopping = new Set()
+  for (const item of targets.split(',')) {
+    const [pid, created] = item.split(':').map(Number)
+    fs.appendFileSync(process.env.NOTES, '{"key":"signal","value":true}\\n')
+    if (process.env.RECORD_STOPS || !births[pid]) continue
+    let birth = rewrite.created?.[pid] ?? births[pid].created
+    const late = rewrite.late?.[pid]
+    if (late) {
+      const looks = fs.readFileSync(process.env.ROOT + '/listed', 'utf8').trim().split('\\n')
+      const seen = looks.map((look) => JSON.parse(look)).findLast((look) => look.pids.includes(String(late.parent)))
+      if (seen) birth = seen.start + late.after
+    }
+    if (birth !== created) continue
+    try {
+      process.kill(pid, 'SIGKILL')
+      stopping.add(pid)
+    } catch (error) {
+      if (error.code !== 'ESRCH') throw error
+    }
+  }
+  while (stopping.size) {
+    const states = execFileSync('ps', ['-A', '-o', 'pid=,stat='], { encoding: 'utf8' })
+    const live = new Set()
+    for (const row of states.trim().split('\\n')) {
+      const [pid, state] = row.trim().split(/\\s+/)
+      if (!state.startsWith('Z')) live.add(Number(pid))
+    }
+    for (const pid of stopping) {
+      if (live.has(pid)) continue
+      stopping.delete(pid)
+      fs.writeSync(1, pid + '\\t' + Date.now() + '\\n')
+    }
+  }
+  process.exit()
+}
 fs.appendFileSync(process.env.ROOT + '/listed', JSON.stringify({ start, scanner: process.pid, pids: Object.keys(births), births }) + '\\n')
 const listed = fs.readFileSync(process.env.ROOT + '/listed', 'utf8').trim().split('\\n').map((line) => JSON.parse(line))
 for (const row of rows) {
@@ -2103,6 +2145,7 @@ subscribe('child_process', ({ process: child }) => {
     writeFileSync(process.env.ROOT + '/launch-' + child.pid, String(launch))
   })
 })
+process.env.RECORD_STOPS = '1'
 process.kill = () => appendFileSync(process.env.NOTES, '{"key":"signal","value":true}\\n')
 `,
     )

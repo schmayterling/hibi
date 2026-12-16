@@ -1416,7 +1416,7 @@
     "src/addons/vim/Settings.tsx"
   ],
   "fd6aeda967ca": [
-    "src/addons/obsidian/desktop-native.ts"
+    "src/addons/obsidian/desktop-access.ts"
   ],
   "9a41e1077dca": [
     "src/addons/obsidian/store.ts"
@@ -2308,7 +2308,7 @@
     "src/ui/Sidebar.tsx"
   ],
   "f61205d72b10": [
-    "src/main/media.ts"
+    "src/main/workspace-media.ts"
   ],
   "3ec6ee9e87d8": [
     "src/renderer/src/main.tsx"
@@ -2920,7 +2920,7 @@
     "src/renderer/src/workspace-session.ts"
   ],
   "1faac4dd411e": [
-    "src/addons/obsidian/desktop-native.ts"
+    "src/addons/obsidian/desktop-access.ts"
   ],
   "f071bfbe6e03": [
     "src/addons/ui-preview/index.tsx"
@@ -2973,8 +2973,7 @@
     "src/renderer/src/FormattedEditor.tsx"
   ],
   "4b2a8fba1fa4": [
-    "src/shared/document-worker-service.ts",
-    "src/shared/rendered-text.ts"
+    "src/shared/document-worker-service.ts"
   ],
   "f1c65e14817e": [
     "src/main/index.ts"
@@ -3922,7 +3921,7 @@
     "src/renderer/src/workspace-session.ts"
   ],
   "38f048094b0e": [
-    "src/main/workspace-settings.ts"
+    "src/main/workspace-preferences.ts"
   ],
   "5acc423ed1f6": [
     "src/main/addon-storage.ts"
@@ -7042,6 +7041,9 @@
   "eab0ba025b4c": [
     "src/shared/addon-manifest.ts"
   ],
+  "acacc772826c": [
+    "src/main/workspace.ts"
+  ],
   "001f6029cf84": [
     "src/renderer/src/recovery-offer.tsx"
   ],
@@ -7863,7 +7865,7 @@
     "src/addons/obsidian/store.ts"
   ],
   "4ec49438f659": [
-    "src/addons/obsidian/desktop-native.ts",
+    "src/addons/obsidian/desktop-access.ts",
     "src/addons/obsidian/native.ts"
   ],
   "412faf788288": [
@@ -8031,6 +8033,9 @@
   ],
   "5470a94f5135": [
     "src/preload/addon-window.ts"
+  ],
+  "b75998356ed1": [
+    "src/main/index.ts"
   ],
   "c04f0fb5e9da": [
     "src/addons/ui-preview/index.tsx"

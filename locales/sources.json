@@ -1658,6 +1658,9 @@
   "243d7d0be442": [
     "src/renderer/src/main.tsx"
   ],
+  "9144ec4558d6": [
+    "src/renderer/src/pdf-export.ts"
+  ],
   "7f43531f5a30": [
     "src/addons/documentation/native.ts",
     "src/addons/documentation/prepare.ts",
@@ -7628,6 +7631,9 @@
   "5e45a67e1633": [
     "src/addons/obsidian/CommunityBrowser.tsx"
   ],
+  "201563bbe508": [
+    "src/addons/mermaid/render.ts"
+  ],
   "e0642a812b2e": [
     "src/addons/dictionary/pack-verification.ts"
   ],
@@ -7912,6 +7918,9 @@
   ],
   "5089081cf601": [
     "src/renderer/src/document-edits.ts"
+  ],
+  "0be86e1f4e5d": [
+    "src/renderer/src/AddonReadme.tsx"
   ],
   "a45e4ec1016d": [
     "src/main/index.ts"

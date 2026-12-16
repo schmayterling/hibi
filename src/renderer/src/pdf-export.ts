@@ -40,7 +40,8 @@ export async function exportPdf(
     const body = DOMPurify.sanitize(rendered.html, {
       ...renderedHtmlOptions,
       RETURN_DOM: true,
-    }) as HTMLElement
+    })
+    if (!body) throw new Error('Could not prepare the document for printing.')
     await Promise.all(
       [...body.querySelectorAll('img')].map(async (image) => {
         const src = image.getAttribute('src') ?? ''

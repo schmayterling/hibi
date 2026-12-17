@@ -3062,8 +3062,11 @@ export function SourceEditor({
     // it has drawn or parsed them. A late listener gets the index replayed.
     const unsubscribeCode = formatted
       ? getWorker().subscribeCodeExtents((page) => {
+          if (disposed) return
+          // A redraw can erase a native selection before selectionchange.
+          // Flushing can also commit an edit, so check the version afterwards.
+          if (editor.hasFocus) observer.flush()
           if (
-            disposed ||
             page.version !== session.snapshot().version ||
             !bridge.isCurrent()
           )

@@ -279,24 +279,16 @@ test('Mermaid and BBCode edit, preview, and export without executing content', {
     await page.getByRole('button', { name: /^normal$/i }).isDisabled(),
     true,
   )
-  const exported = join(temp, 'diagram.html')
-  await app.evaluate(({ dialog }, path) => {
-    dialog.showSaveDialog = async () => ({ canceled: false, filePath: path })
-  }, exported)
-  await page.getByRole('button', { name: /^Export HTML$/i }).click()
-  await page.waitForFunction(
-    () => !document.querySelector('.format-preview button')?.disabled,
-  )
-  for (let attempt = 0; attempt < 50; attempt++) {
-    if (
-      await readFile(exported).then(
-        () => true,
-        () => false,
-      )
-    )
-      break
-    await new Promise((resolve) => setTimeout(resolve, 100))
+  const exportHtml = async (path) => {
+    await app.evaluate(({ dialog }, path) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: path })
+    }, path)
+    const button = page.getByRole('button', { name: /^Export HTML$/i })
+    await button.click()
+    await button.and(page.locator(':enabled')).waitFor()
   }
+  const exported = join(temp, 'diagram.html')
+  await exportHtml(exported)
   assert.deepEqual(
     await page
       .locator('.format-preview .document-notice:visible')
@@ -476,20 +468,7 @@ test('Mermaid and BBCode edit, preview, and export without executing content', {
   // Exported HTML has no theme colors, yet code keeps a background and
   // tables keep their borders.
   const exportedPost = join(temp, 'forum.html')
-  await app.evaluate(({ dialog }, path) => {
-    dialog.showSaveDialog = async () => ({ canceled: false, filePath: path })
-  }, exportedPost)
-  await page.getByRole('button', { name: /^Export HTML$/i }).click()
-  for (let attempt = 0; attempt < 50; attempt++) {
-    if (
-      await readFile(exportedPost).then(
-        () => true,
-        () => false,
-      )
-    )
-      break
-    await new Promise((resolve) => setTimeout(resolve, 100))
-  }
+  await exportHtml(exportedPost)
   const exportedLook = await app.evaluate(async ({ BrowserWindow }, path) => {
     const view = new BrowserWindow({ show: false })
     await view.loadFile(path)

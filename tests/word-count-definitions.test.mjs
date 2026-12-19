@@ -93,6 +93,12 @@ function fixture(t, text, config = syntax) {
   return { store, model, read, edit, expected }
 }
 
+test('without bracket lookahead a reference title stops before a code fence', (t) => {
+  const source = '[guide]: /notes\n"draft\n~~~ "\n\n[link]: /notes\n~~~'
+  const f = fixture(t, source, { ...syntax, gfm: false })
+  assert.deepEqual(f.read(), countText('"draft\n\n[link]: /notes'))
+})
+
 test('regional definitions without bracket lookahead respect gfm table boundaries', (t) => {
   for (const [open, close] of [
     ['"', '"'],

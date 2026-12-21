@@ -28,12 +28,30 @@ export function validateWorkspaceName(name: unknown): asserts name is string {
     )
 }
 
+function validateExistingWorkspaceName(name: unknown): asserts name is string {
+  if (
+    typeof name !== 'string' ||
+    !name ||
+    name === '.' ||
+    name === '..' ||
+    name.includes('\0') ||
+    (sep === '\\' &&
+      (/[\\<>:"|?*]|\p{Cc}/u.test(name) ||
+        /[. ]$/.test(name) ||
+        /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)))
+  )
+    throw new Error(
+      'Choose a file or folder name without slashes or reserved characters.',
+    )
+}
+
 /** Resolve one workspace-relative entry without following symbolic links. */
 export async function resolveWorkspaceEntry(
   base: string,
   value: unknown,
   allowMissing = false,
   allowRoot = false,
+  existing = false,
 ): Promise<string> {
   if (allowRoot && value === '') return base
   if (
@@ -46,7 +64,8 @@ export async function resolveWorkspaceEntry(
   const parts = value.split('/')
   let path = base
   for (const [index, part] of parts.entries()) {
-    validateWorkspaceName(part)
+    if (existing) validateExistingWorkspaceName(part)
+    else validateWorkspaceName(part)
     path = join(path, part)
     const stat = await lstat(path).catch(missing)
     if (!stat && allowMissing && index === parts.length - 1) return path
@@ -66,4 +85,14 @@ export async function resolveWorkspaceEntry(
       )
   }
   return path
+}
+
+/** Resolve an entry the workspace already lists, including names reserved for creation. */
+export function resolveWorkspaceExistingEntry(
+  base: string,
+  value: unknown,
+  allowMissing = false,
+  allowRoot = false,
+): Promise<string> {
+  return resolveWorkspaceEntry(base, value, allowMissing, allowRoot, true)
 }

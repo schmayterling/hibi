@@ -283,3 +283,76 @@ test('workspace scan accepts uncapped entries and bounded core header responses'
     1,
   )
 })
+
+test('Show all files entries can be revealed and moved to trash', {
+  timeout: 60000,
+}, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hibi-all-files-actions-'))
+  const folder = join(root, 'workspace')
+  await mkdir(folder, { recursive: true })
+  const names =
+    process.platform === 'win32'
+      ? ['.env']
+      : ['.env', 'con.md', 'trailing.', 'trailing ']
+  for (const name of names) await writeFile(join(folder, name), name)
+  await mkdir(join(root, 'profile'))
+  await writeFile(
+    join(root, 'profile', 'workspace-settings.json'),
+    JSON.stringify({
+      enabled: false,
+      showAllFiles: true,
+      entryLimit: 50000,
+      path: null,
+      startup: 'empty',
+      startupFolder: null,
+    }),
+  )
+  const app = await electron.launch({
+    args: [resolve('.'), `--user-data-dir=${join(root, 'profile')}`],
+  })
+  t.after(async () => {
+    await app.evaluate(({ dialog }) => {
+      dialog.showMessageBox = async () => ({ response: 1 })
+    })
+    await app.close()
+    await rm(root, { recursive: true, force: true })
+  })
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(10000)
+  await page.getByRole('textbox', { name: 'Document editor' }).waitFor()
+  await app.evaluate(({ dialog, shell }, path) => {
+    dialog.showOpenDialog = async () => ({
+      canceled: false,
+      filePaths: [path],
+    })
+    dialog.showMessageBox = async () => ({ response: 1 })
+    globalThis.revealedItems = []
+    globalThis.trashedItems = []
+    shell.showItemInFolder = (item) => globalThis.revealedItems.push(item)
+    shell.trashItem = async (item) => {
+      globalThis.trashedItems.push(item)
+    }
+  }, folder)
+  await page.evaluate(() => window.hibi.openWorkspace())
+  const target = await page.evaluate(() =>
+    window.hibi.getWorkspace().then(({ id, workspaceGeneration }) => ({
+      workspaceId: id,
+      workspaceGeneration,
+    })),
+  )
+  for (const name of names) {
+    await page.evaluate(
+      ([name, target]) => window.hibi.revealWorkspaceEntry(name, target),
+      [name, target],
+    )
+    await page.evaluate(
+      ([name, target]) =>
+        window.hibi.workspaceAction({ action: 'delete', path: name, target }),
+      [name, target],
+    )
+  }
+  const canonical = await realpath(folder)
+  const expected = names.map((name) => join(canonical, name))
+  assert.deepEqual(await app.evaluate(() => globalThis.revealedItems), expected)
+  assert.deepEqual(await app.evaluate(() => globalThis.trashedItems), expected)
+})

@@ -18,7 +18,10 @@ import test from 'node:test'
 import { build } from 'esbuild'
 import { WorkspaceChangeStream } from '../src/main/workspace-change-stream.ts'
 import { createExclusiveText } from '../src/main/workspace-exclusive-create.ts'
-import { resolveWorkspaceEntry } from '../src/main/workspace-paths.ts'
+import {
+  resolveWorkspaceEntry,
+  resolveWorkspaceExistingEntry,
+} from '../src/main/workspace-paths.ts'
 
 test('workspace stream snapshot handoff and ordered generation changes', () => {
   const stream = new WorkspaceChangeStream()
@@ -187,6 +190,35 @@ test('workspace paths reject traversal and symlinks; create is exclusive', async
     (await readdir(root)).filter((name) => name.endsWith('.tmp')).length,
     0,
   )
+})
+
+test('existing workspace entries resolve names that creation rejects', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hibi-workspace-existing-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const names =
+    process.platform === 'win32'
+      ? ['.env']
+      : ['.env', 'con.md', 'trailing.', 'trailing ', 'question?.md']
+  for (const name of names) {
+    const file = join(root, name)
+    await writeFile(file, name)
+    assert.equal(await resolveWorkspaceExistingEntry(root, name), file)
+    await assert.rejects(
+      resolveWorkspaceEntry(root, name),
+      /without slashes or reserved/,
+    )
+  }
+  for (const invalid of ['../outside.md', '.'])
+    await assert.rejects(
+      resolveWorkspaceExistingEntry(root, invalid),
+      /without slashes or reserved/,
+    )
+  await assert.rejects(resolveWorkspaceExistingEntry(root, 'a//b'))
+  for (const invalid of ['/tmp/outside.md', 'missing.md', 'link.md']) {
+    if (invalid === 'link.md')
+      await symlink(join(root, '.env'), join(root, invalid))
+    await assert.rejects(resolveWorkspaceExistingEntry(root, invalid))
+  }
 })
 
 test('scoped text service guards reads, creates and closed-file updates', async (t) => {

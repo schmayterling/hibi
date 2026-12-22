@@ -348,6 +348,7 @@ test('Mermaid and BBCode edit, preview, and export without executing content', {
       '[ol]\n[*]Starred\n[*]Again\n[/ol]',
       '[ul]\n*Bare\n*Too\n[/ul]',
       '[email]sales&support@example.com[/email] [url=https://example.com/?a=1&b=2]query[/url]',
+      '[url=https://example.com/File:a?q=red%26blue]encoded[/url] [url=""]https://example.com/b[/url]',
       '[img class=document-notice style=position:fixed]missing.png[/img]',
       '[table][tr][th]Round[/th][th]Date[/th][/tr][tr][td]Finals[/td][td]Sep 26[/td][/tr][/table]',
       '[pre]  kept  [/pre]',
@@ -426,6 +427,8 @@ test('Mermaid and BBCode edit, preview, and export without executing content', {
         'mailto:team@example.com',
         'mailto:sales&support@example.com',
         'https://example.com/?a=1&b=2',
+        'https://example.com/File:a?q=red%26blue',
+        'https://example.com/b',
       ],
       image: [null, null],
       quote: ['May', 'Hello'],
@@ -494,6 +497,18 @@ test('Mermaid and BBCode edit, preview, and export without executing content', {
   await copyFile(join(temp, 'image.png'), join(temp, 'rock&roll.png'))
   await open('rock.bbcode', '[img]rock&roll.png[/img]', 'BBCode')
   await page.locator('.bbcode-content img[src^="data:image/png"]').waitFor()
+  // Between the items of a list a line break would show as an empty line. A [*]
+  // that is not an item is text, and leaves the spoiler around it closed.
+  await open(
+    'lists.bbcode',
+    '[ul]\n[li]One[/li] aside\n[*]Two\n[li]Three[*]Four[/li]\n*Five\n[/ul][list=a][b]Title[/b]\n[li]Six[/li]\n[li]Seven[/li][i]end[/i][/list][list][*]Eight[/list][spoiler][*]a [*=x]b[/spoiler]',
+    'BBCode',
+  )
+  await page.locator('.bbcode-content ol').waitFor()
+  assert.equal(
+    await page.locator('.bbcode-content').innerHTML(),
+    '<ul>\n<li>One </li>aside\n<li>Two\n</li><li>Three</li><li>Four\n</li><li>Five\n</li></ul><ol type="a"><strong>Title</strong>\n<li>Six\n</li><li>Seven</li><em>end</em></ol><ul><li>Eight</li></ul><span class="bbcode-spoiler">[*]a [*]b</span>',
+  )
   await page.getByRole('button', { name: /^bold$/i, exact: true }).waitFor()
   const original =
     '_keep_\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\nuntouched _tail_\n'

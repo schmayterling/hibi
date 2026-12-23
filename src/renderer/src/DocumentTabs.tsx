@@ -48,7 +48,7 @@ export function DocumentTabs({
   const active = useRef<HTMLDivElement>(null)
   const positions = useRef(new Map<string, number>())
   const wasClosing = useRef(false)
-  const dragged = useRef<string | null>(null)
+  const [dragged, setDragged] = useState<HTMLElement | null>(null)
   const keyboardFocus = useRef<string | null>(null)
   const navigationFocus = useRef<string | null>(null)
   const navigationFrame = useRef(0)
@@ -61,6 +61,24 @@ export function DocumentTabs({
     id: string
     side: 'before' | 'after'
   } | null>(null)
+  useEffect(() => {
+    if (!dragged) return
+    const end = () => {
+      setDragged(null)
+      setDrop(null)
+    }
+    // As in TabSplitDrop: the dragend of a tab closed mid-drag reaches only the
+    // tab itself, and a drag macOS refuses sends none, so a pointer event ends it.
+    const pointerEnds = ['pointermove', 'pointerdown'] as const
+    dragged.addEventListener('dragend', end)
+    for (const type of pointerEnds)
+      window.document.addEventListener(type, end, true)
+    return () => {
+      dragged.removeEventListener('dragend', end)
+      for (const type of pointerEnds)
+        window.document.removeEventListener(type, end, true)
+    }
+  }, [dragged])
   const [rendered, setRendered] = useState(document.tabs)
   const tabIds = document.tabs.map((tab) => tab.id).join(',')
   // One membership set per tab-list change serves retention, closing rows, and cleanup.
@@ -316,16 +334,12 @@ export function DocumentTabs({
             ref={selected ? active : undefined}
             draggable={!closing && !paused}
             onDragStart={(event) => {
-              dragged.current = tab.id
+              setDragged(event.currentTarget)
               event.dataTransfer.setData('application/x-hibi-tab', tab.id)
               event.dataTransfer.effectAllowed = 'move'
             }}
-            onDragEnd={() => {
-              dragged.current = null
-              setDrop(null)
-            }}
             onDragOver={(event) => {
-              if (!dragged.current || closing) return
+              if (!dragged || closing) return
               event.preventDefault()
               event.dataTransfer.dropEffect = 'move'
               const bounds = event.currentTarget.getBoundingClientRect()
@@ -346,7 +360,7 @@ export function DocumentTabs({
               }
             }}
             onDrop={(event) => {
-              const id = dragged.current
+              const id = dragged?.dataset.tabKey
               if (!id || closing) return
               event.preventDefault()
               const bounds = event.currentTarget.getBoundingClientRect()
@@ -357,7 +371,7 @@ export function DocumentTabs({
                 event.clientX > bounds.x + bounds.width / 2
                   ? (document.tabs[index + 1]?.id ?? null)
                   : tab.id
-              dragged.current = null
+              setDragged(null)
               setDrop(null)
               if (id !== beforeId) onMove(id, beforeId)
             }}

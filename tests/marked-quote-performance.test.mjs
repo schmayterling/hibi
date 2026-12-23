@@ -525,15 +525,23 @@ for (const [shape, unit] of Object.entries({
 })) {
   const source = unit.repeat(Math.ceil((1024 * 1024) / unit.length))
   for (const operation of ['export', 'count']) {
-    test(`one MiB ${shape} quote ${operation} stays under 20 seconds`, () => {
-      // Processor time, so a busy machine can't spend the budget.
-      const start = process.cpuUsage()
-      const result =
-        operation === 'export'
-          ? parser().parse(source, { async: false })
-          : countText(richText(source, syntax))
-      const { user, system } = process.cpuUsage(start)
-      const elapsed = (user + system) / 1000
+    test(`one MiB ${shape} quote ${operation} grows in step with its source`, () => {
+      const read = (source) => {
+        const start = process.cpuUsage()
+        const result =
+          operation === 'export'
+            ? parser().parse(source, { async: false })
+            : countText(richText(source, syntax))
+        const { user, system } = process.cpuUsage(start)
+        return { result, elapsed: (user + system) / 1000 }
+      }
+      // An eighth of the note on the same machine is the yardstick, once warm:
+      // a slow machine is slow at both, and eight times the source takes 8
+      // times as long when the work is linear and 64 when it is quadratic.
+      const eighth = unit.repeat(Math.ceil((128 * 1024) / unit.length))
+      read(eighth)
+      const yardstick = read(eighth).elapsed
+      const { result, elapsed } = read(source)
       const units = source.length / unit.length
       if (operation === 'export') {
         const pattern =
@@ -562,7 +570,10 @@ for (const [shape, unit] of Object.entries({
           result.words,
           units * (shape === 'lazy' || shape === 'nested' ? 3 : 2),
         )
-      assert.ok(elapsed < 20000, `${operation}: ${elapsed.toFixed(0)}ms`)
+      assert.ok(
+        elapsed < 32 * yardstick,
+        `${operation}: ${elapsed.toFixed(0)} ms, an eighth ${yardstick.toFixed(0)} ms`,
+      )
     })
   }
 }

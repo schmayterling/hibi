@@ -4,6 +4,7 @@ import { Marked, Tokenizer } from 'marked'
 import { richText } from '../src/addons/word-count/formatted-text.ts'
 import { blockMarkdown } from '../src/shared/marked-blocks.ts'
 import { defaultNoteSyntax } from '../src/shared/note-syntax.ts'
+import { readOneMiB } from './one-mib.mjs'
 
 const cases = [
   ['list', '- a'],
@@ -47,21 +48,15 @@ for (const [name, prefix] of cases)
         )
       }
     })
-    test(`one MiB plain lazy ${name} ${operation} stays under 20 cpu seconds`, (t) => {
-      const source = prefix + 'b\nc\n'.repeat(2 ** 18),
-        start = process.cpuUsage()
-      const result = read(source)
+    test(`one MiB plain lazy ${name} ${operation} grows in step with its source`, (t) => {
+      const { result } = readOneMiB(
+        t,
+        read,
+        (size) => prefix + 'b\nc\n'.repeat(size / 4),
+      )
       assert.equal(
         result.replace(/<[^>]*>/g, '').replace(/\s/g, ''),
         'a' + 'bc'.repeat(2 ** 18),
-      )
-      const { user, system } = process.cpuUsage(start)
-      t.diagnostic(
-        JSON.stringify({ cpuMs: (user + system) / 1000, bytes: source.length }),
-      )
-      assert.ok(
-        user + system < 20_000_000,
-        `${(user + system) / 1e6} cpu seconds`,
       )
     })
   }

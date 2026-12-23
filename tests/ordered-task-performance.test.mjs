@@ -3,6 +3,7 @@ import test from 'node:test'
 import { countText } from '../src/addons/word-count/count.ts'
 import { richText } from '../src/addons/word-count/formatted-text.ts'
 import { defaultNoteSyntax } from '../src/shared/note-syntax.ts'
+import { readOneMiB } from './one-mib.mjs'
 
 for (const loose of [false, true]) {
   const unit = `1. [x] done\n${loose ? '\n' : ''}`
@@ -29,22 +30,23 @@ for (const loose of [false, true]) {
       )
     }
   })
-  test(`one MiB ${loose ? 'loose' : 'tight'} task paragraphs stay under 20 cpu seconds`, () => {
+  test(`one MiB ${loose ? 'loose' : 'tight'} task paragraphs grow in step with their source`, (t) => {
     // ponytail: long bodies isolate projection work; dense tiny tasks hit Marked's
     // quadratic inlineQueue scan. Add a dense budget when that scan is bounded.
     const body = 'done '.repeat(1024).trimEnd()
     const paragraph = `1. [x] ${body}\n${loose ? '\n' : ''}`
     const count = Math.ceil(2 ** 20 / paragraph.length)
-    const source = paragraph.repeat(count)
-    const start = process.cpuUsage()
-    const text = richText(source, defaultNoteSyntax)
-    const result = countText(text)
-    const { user, system } = process.cpuUsage(start)
-    assert.equal(result.words, count * 1024)
-    assert.equal(text.replaceAll('\n', ''), body.repeat(count))
-    assert.ok(
-      user + system < 20_000_000,
-      `${(user + system) / 1e6} cpu seconds`,
+    const {
+      result: { text, words },
+    } = readOneMiB(
+      t,
+      (source) => {
+        const text = richText(source, defaultNoteSyntax)
+        return { text, words: countText(text).words }
+      },
+      (size) => paragraph.repeat(Math.ceil(size / paragraph.length)),
     )
+    assert.equal(words, count * 1024)
+    assert.equal(text.replaceAll('\n', ''), body.repeat(count))
   })
 }

@@ -158,6 +158,26 @@ test('late ready-to-show skips windows that are closing, destroyed or quitting',
   }
 })
 
+test('a window destroyed while it is being revealed does not throw', () => {
+  let destroyed = false
+  const window = Object.assign(new EventEmitter(), {
+    isDestroyed: () => destroyed,
+    webContents: { getURL: () => 'app://hibi/' },
+    setFocusable() {},
+    show() {
+      destroyed = true
+    },
+    focus() {
+      throw new TypeError('Object has been destroyed')
+    },
+  })
+  const app = new EventEmitter()
+  showElectronTestWindows({ app, BrowserWindow: { getAllWindows: () => [] } })
+  app.emit('browser-window-created', {}, window)
+  window.emit('ready-to-show')
+  assert.equal(destroyed, true)
+})
+
 const electronProcess = () =>
   Object.assign(new EventEmitter(), {
     exitCode: null,

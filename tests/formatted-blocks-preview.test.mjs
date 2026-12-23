@@ -824,6 +824,8 @@ test('toggling one of 20,000 tasks is one edit that redraws one checkbox', {
       changes: { from: at + 1, to: at + 2, insert: 'x' },
       userEvent: 'input.toggle',
     })
+    // The edit parses for one slice; on a slow machine idle slices finish it.
+    while (preview.settling()) await preview.settle()
     await preview.settle()
     proto.toDOM = toDOM
     proto.updateDOM = updateDOM

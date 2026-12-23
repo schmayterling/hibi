@@ -827,6 +827,59 @@ test('the space below the last line follows what is typed or deleted among the l
   assert.deepEqual(result, { before: '16px', definition: '', heading: true })
 })
 
+test('changing paragraph spacing redraws the view without parsing the note again', {
+  timeout: 60000,
+}, async () => {
+  const result = await harness.evaluate(
+    async ({ long, tail }) => {
+      const preview = window.livePreview
+      const gaps = () =>
+        [...document.querySelectorAll('.hibi-lp-gap')]
+          .slice(0, 3)
+          .map((line) => line.getBoundingClientRect().height)
+      const mount = async (doc) => {
+        await preview.mount(doc, { width: 800, height: 600 })
+        while (!preview.covered(0, doc.length))
+          await new Promise(requestAnimationFrame)
+        await preview.settle()
+      }
+      await mount(long)
+      preview.reset()
+      preview.setParagraphSpacing(4)
+      await preview.settle()
+      const { parsedUnits } = preview.probe
+      const close = gaps()
+      preview.setParagraphSpacing(24)
+      await preview.settle()
+      const wide = gaps()
+      // After a heading, the space at the end follows only the empty paragraph.
+      await mount(tail)
+      preview.setParagraphSpacing(24)
+      await preview.settle()
+      const end = () =>
+        preview.view().contentDOM.style.getPropertyValue('--hibi-end')
+      const changed = end()
+      const last = tail.length
+      preview.edit(last, last, '\n\n')
+      return { parsedUnits, close, wide, changed, typed: end() }
+    },
+    {
+      long: Array.from(
+        { length: 200 },
+        (_, i) => `Paragraph ${i} with a few words of prose.`,
+      ).join('\n\n'),
+      tail: '# Heading\n\n',
+    },
+  )
+  assert.deepEqual(result, {
+    parsedUnits: 0,
+    close: [4, 4, 4],
+    wide: [24, 24, 24],
+    changed: '24px',
+    typed: '24px',
+  })
+})
+
 test('the space below the last line stays while the end is out of view, so scrolling back reaches the bottom', {
   timeout: 60000,
 }, async () => {

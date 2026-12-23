@@ -12,7 +12,7 @@
   overflow: visible;
   font-family: var(--font-ui);
   font-size: var(--text-editor);
-  line-height: 1.75;
+  line-height: var(--editor-line-height, 1.75);
 }
 .cm-editor.hibi-formatted .cm-content {
   padding: var(--editor-padding);

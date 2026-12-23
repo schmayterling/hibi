@@ -29,7 +29,10 @@ import {
   showMarkdownMarkers,
 } from '../../src/renderer/src/formatted-contributions'
 import { formattedSyntax } from '../../src/renderer/src/formatted-syntax'
-import { livePreview } from '../../src/renderer/src/live-preview'
+import {
+  formattedParagraphSpacing,
+  livePreview,
+} from '../../src/renderer/src/live-preview'
 import { markdownSyntax } from '../../src/renderer/src/markdown-syntax'
 import { keepReading } from '../../src/renderer/src/reading-position'
 import {
@@ -199,6 +202,8 @@ Object.assign(window, {
           doc,
           extensions: [
             livePreview(syntax),
+            // The removed rich view, whose drawing the goldens keep, spaced paragraphs 16px apart.
+            formattedParagraphSpacing.of(16),
             options.editable
               ? [
                   history({ newGroupDelay: options.historyGroupDelay }),

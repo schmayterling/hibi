@@ -50,7 +50,14 @@ import { CodeSyntaxSettings } from './CodeSyntaxSettings'
 import { colorschemes } from './colorschemes'
 import { DependencySettings } from './DependencySettings'
 import type { CursorSettings } from './EditorCursor'
-import { editorPreferences, useEditorPreference } from './editor-preferences'
+import {
+  defaultLineHeight,
+  defaultParagraphSpacing,
+  editorPreferences,
+  lineHeightRange,
+  paragraphSpacingRange,
+  useEditorPreference,
+} from './editor-preferences'
 import { FormatsSettings } from './FormatsSettings'
 import { HibiSettings } from './HibiSettings'
 import { HotkeySettings } from './HotkeySettings'
@@ -646,6 +653,7 @@ export function SettingsScreen({
                   </Button>
                 </div>
               </SettingRow>
+              <SpacingSettings />
               <SettingRow id="line-numbers" label="Show line numbers">
                 <Toggle
                   id="line-numbers"
@@ -1005,6 +1013,69 @@ export function SettingsScreen({
         </div>
       </main>
     </SettingsDiscovery>
+  )
+}
+
+function SpacingSettings() {
+  const [lineHeight, setLineHeight] = useEditorPreference(
+    editorPreferences.lineHeight,
+  )
+  const [paragraphSpacing, setParagraphSpacing] = useEditorPreference(
+    editorPreferences.paragraphSpacing,
+  )
+  return (
+    <>
+      <SettingRow
+        id="line-height"
+        label="Line height"
+        description="Set the height of each line in formatted text."
+      >
+        <div className="setting-controls">
+          <div className="padding-control">
+            <Slider
+              id="line-height"
+              aria-describedby="line-height-description"
+              {...lineHeightRange}
+              value={lineHeight}
+              onChange={(event) => setLineHeight(Number(event.target.value))}
+            />
+            <output htmlFor="line-height">{lineHeight}</output>
+          </div>
+          <Button
+            type="button"
+            onClick={() => setLineHeight(defaultLineHeight)}
+          >
+            Reset to 1.75
+          </Button>
+        </div>
+      </SettingRow>
+      <SettingRow
+        id="paragraph-spacing"
+        label="Paragraph spacing"
+        description="Set the space that Enter adds between paragraphs in formatted text."
+      >
+        <div className="setting-controls">
+          <div className="padding-control">
+            <Slider
+              id="paragraph-spacing"
+              aria-describedby="paragraph-spacing-description"
+              {...paragraphSpacingRange}
+              value={paragraphSpacing}
+              onChange={(event) =>
+                setParagraphSpacing(Number(event.target.value))
+              }
+            />
+            <output htmlFor="paragraph-spacing">{paragraphSpacing} px</output>
+          </div>
+          <Button
+            type="button"
+            onClick={() => setParagraphSpacing(defaultParagraphSpacing)}
+          >
+            Reset to 8 px
+          </Button>
+        </div>
+      </SettingRow>
+    </>
   )
 }
 

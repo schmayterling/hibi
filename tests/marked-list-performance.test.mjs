@@ -5,6 +5,7 @@ import {
   blockMarkdown,
   blockScanCounters,
 } from '../src/shared/marked-blocks.ts'
+import { readOneMiB } from './one-mib.mjs'
 
 for (const underline of ['===', '=']) {
   test(`lazy list ${underline} candidates have bounded scan work`, () => {
@@ -50,19 +51,16 @@ for (const underline of ['===', '=']) {
     }
   })
 
-  test(`one MiB lazy list ${underline} stays under 20 cpu seconds`, () => {
+  test(`one MiB lazy list ${underline} grows in step with its source`, (t) => {
     const unit = `b\n${underline}\n`
-    const source = '- a\n' + unit.repeat(Math.ceil(2 ** 20 / unit.length))
-    const start = process.cpuUsage()
-    const tokens = new Marked(blockMarkdown).lexer(source)
-    const { user, system } = process.cpuUsage(start)
+    const { source, result: tokens } = readOneMiB(
+      t,
+      (source) => new Marked(blockMarkdown).lexer(source),
+      (size) => '- a\n' + unit.repeat(Math.ceil(size / unit.length)),
+    )
     assert.equal(tokens.length, 1)
     assert.equal(tokens[0].raw, source)
     assert.equal(tokens[0].items[0].tokens.length, 1)
     assert.equal(tokens[0].items[0].tokens[0].type, 'text')
-    assert.ok(
-      user + system < 20_000_000,
-      `${(user + system) / 1e6} cpu seconds`,
-    )
   })
 }

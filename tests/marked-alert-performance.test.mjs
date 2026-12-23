@@ -10,6 +10,7 @@ import { richText } from '../src/addons/word-count/formatted-text.ts'
 import { blockMarkdown } from '../src/shared/marked-blocks.ts'
 import { markedGithubFootnote } from '../src/shared/marked-footnotes.ts'
 import { defaultNoteSyntax } from '../src/shared/note-syntax.ts'
+import { readOneMiB } from './one-mib.mjs'
 
 const unit = '> [!NOTE]\n> a\n'
 const syntax = {
@@ -73,19 +74,12 @@ for (const operation of ['export', 'count']) {
       )
     }
   })
-  test(`one MiB long alert ${operation} stays under 20 cpu seconds`, (t) => {
-    const count = Math.ceil(2 ** 20 / unit.length)
-    const source = unit.repeat(count)
-    const start = process.cpuUsage()
-    const result = read(source, operation)
-    const { user, system } = process.cpuUsage(start)
-    check(result, operation, count)
-    t.diagnostic(
-      JSON.stringify({ cpuMs: (user + system) / 1000, bytes: source.length }),
+  test(`one MiB long alert ${operation} grows in step with its source`, (t) => {
+    const { source, result } = readOneMiB(
+      t,
+      (source) => read(source, operation),
+      (size) => unit.repeat(Math.ceil(size / unit.length)),
     )
-    assert.ok(
-      user + system < 20_000_000,
-      `${(user + system) / 1e6} cpu seconds`,
-    )
+    check(result, operation, source.length / unit.length)
   })
 }

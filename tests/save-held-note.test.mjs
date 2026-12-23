@@ -210,6 +210,35 @@ async function open(t, { autosave = false, notes = ['note.md'] } = {}) {
         }
       })
     })
+  // An attempt also rests its tab for ten times its length on the page's
+  // clock, and a slow disk makes attempts long: go past that rest too.
+  if (autosave)
+    await page.evaluate(() => {
+      const save = window.hibi.autosaveDocument
+      window.autosaving = 0
+      window.restsUntil = 0
+      window.hibi.autosaveDocument = async (...args) => {
+        const started = performance.now()
+        window.autosaving++
+        try {
+          return await save(...args)
+        } finally {
+          const now = performance.now()
+          window.restsUntil = now + 10 * (now - started)
+          window.autosaving--
+        }
+      }
+    })
+  const nextAttempt = async (ms) => {
+    await waitForAsync(page, () => window.autosaving === 0, undefined, {
+      label: 'the autosave attempt under way to end',
+      timeout: 20000,
+    })
+    const rest = await page.evaluate(
+      () => window.restsUntil - performance.now(),
+    )
+    await page.clock.fastForward(Math.max(ms, rest + 1000))
+  }
   const attempts = () => app.evaluate(() => globalThis.attempts)
   const moreAttempts = (seen, timeout = 20000) =>
     waitForAsync(
@@ -236,6 +265,7 @@ async function open(t, { autosave = false, notes = ['note.md'] } = {}) {
     watchAttempts,
     attempts,
     moreAttempts,
+    nextAttempt,
   }
 }
 
@@ -362,17 +392,17 @@ test(
   'autosave keeps trying while a program holds the note',
   limits,
   async (t) => {
-    const { page, file, edit, saved, hold, status } = await open(t, {
-      autosave: true,
-    })
+    const { page, file, edit, saved, hold, status, nextAttempt } = await open(
+      t,
+      { autosave: true },
+    )
     await page.clock.install()
     const release = await hold()
     await edit('held')
     await status.getByText('Autosave · retrying').waitFor()
     assert.equal(await readFile(file, 'utf8'), 'note.md')
     await release()
-    // A refused save also rests for ten times the attempt's duration.
-    await page.clock.fastForward(30000)
+    await nextAttempt(30000)
     await saved('held')
     await status.getByText('Autosave · saved').waitFor()
     assert.equal(await page.locator('.toast').count(), 0)
@@ -386,16 +416,16 @@ test(
     const { page, edit, saved, hold, notice, status, ...rest } = await open(t, {
       autosave: true,
     })
-    const { watchAttempts, attempts, moreAttempts } = rest
+    const { watchAttempts, attempts, moreAttempts, nextAttempt } = rest
     await watchAttempts()
     await page.clock.install()
     const release = await hold()
     await edit('held')
     await status.getByText('Autosave · retrying').waitFor()
-    await page.clock.fastForward(50000)
+    await nextAttempt(50000)
     await moreAttempts((await attempts()).length)
     assert.equal(await page.locator('.toast').count(), 0)
-    await page.clock.fastForward(10000)
+    await nextAttempt(10000)
     await notice().waitFor()
     // No attempt in what used to be two delays, typing or not.
     const seen = (await attempts()).length
@@ -406,13 +436,13 @@ test(
     await delay(2500)
     assert.equal((await attempts()).length, seen)
     // 30 s from the last attempt, well short of 30 s from the typing.
-    await page.clock.fastForward(12000)
+    await nextAttempt(12000)
     await moreAttempts(seen, 10000)
     await delay(500)
     assert.equal(await page.locator('.toast').count(), 1)
     assert.deepEqual([...new Set(await attempts())], ['held'])
     await release()
-    await page.clock.fastForward(30000)
+    await nextAttempt(30000)
     await saved('held and typing')
     await notice().waitFor({ state: 'detached' })
     await status.getByText('Autosave · saved').waitFor()
@@ -423,14 +453,13 @@ test(
   'a manual save ends what autosave said about a held note',
   limits,
   async (t) => {
-    const { app, page, edit, saved, hold, notice, status } = await open(t, {
-      autosave: true,
-    })
+    const { app, page, edit, saved, hold, notice, status, nextAttempt } =
+      await open(t, { autosave: true })
     await page.clock.install()
     const release = await hold()
     await edit('held')
     await status.getByText('Autosave · retrying').waitFor()
-    await page.clock.fastForward(60000)
+    await nextAttempt(60000)
     await notice().waitFor()
     await release()
     await pressShortcut(app, `${command}+s`)
@@ -444,15 +473,16 @@ test(
   'text put back, a turned-off autosave or a conflict ends what autosave said',
   limits,
   async (t) => {
-    const { page, file, edit, hold, notice, status } = await open(t, {
-      autosave: true,
-    })
+    const { page, file, edit, hold, notice, status, nextAttempt } = await open(
+      t,
+      { autosave: true },
+    )
     await page.clock.install()
     const release = await hold()
     const said = async (text) => {
       await edit(text)
       await status.getByText('Autosave · retrying').waitFor()
-      await page.clock.fastForward(60000)
+      await nextAttempt(60000)
       await notice().waitFor()
     }
     const turnAutosave = async (on) => {
@@ -472,7 +502,7 @@ test(
     await said('held once more')
     await release()
     await writeFile(file, 'outside')
-    await page.clock.fastForward(30000)
+    await nextAttempt(30000)
     await status.getByText('Autosave · paused').waitFor()
     await notice().waitFor({ state: 'detached' })
     assert.equal(await readFile(file, 'utf8'), 'outside')
@@ -485,7 +515,7 @@ test(
   async (t) => {
     const { app, page, folder, edit, hold, shows, notice, status, ...rest } =
       await open(t, { autosave: true, notes: ['a.md', 'b.md'] })
-    const { watchAttempts, attempts, moreAttempts } = rest
+    const { watchAttempts, attempts, moreAttempts, nextAttempt } = rest
     await watchAttempts()
     await page.clock.install()
     const a = join(folder, 'a.md')
@@ -514,7 +544,7 @@ test(
     const before = (await attempts()).length
     let seen = before
     for (let turn = 0; turn < 3; turn++) {
-      await page.clock.fastForward(30000)
+      await nextAttempt(30000)
       await moreAttempts(seen)
       seen = (await attempts()).length
     }
@@ -526,7 +556,7 @@ test(
       ),
       [],
     )
-    await page.clock.fastForward(60000)
+    await nextAttempt(60000)
     await notice('a.md').waitFor()
     await notice('b.md').waitFor()
     // Showing the other held tab shows it retrying, 30 s before its next turn.
@@ -541,7 +571,7 @@ test(
     await notice('b.md').waitFor({ state: 'detached' })
     await notice('a.md').waitFor()
     await releases[0]()
-    await page.clock.fastForward(30000)
+    await nextAttempt(30000)
     await waitForAsync(
       page,
       async () => !(await window.hibi.getDocument()).dirty,
@@ -615,7 +645,7 @@ test(
     const { app, page, file, edit, hold, status, ...rest } = await open(t, {
       autosave: true,
     })
-    const { watchAttempts, attempts, moreAttempts } = rest
+    const { watchAttempts, attempts, moreAttempts, nextAttempt } = rest
     await watchAttempts()
     await page.clock.install()
     const release = await hold()
@@ -634,7 +664,7 @@ test(
         return handler(...args)
       })
     })
-    await page.clock.fastForward(30000)
+    await nextAttempt(30000)
     await waitForAsync(app, () => !!globalThis.attemptGate.go, undefined, {
       label: 'an attempt under way',
     })
@@ -662,8 +692,17 @@ test(
   'autosave firing behind a close prompt is not paused by it',
   limits,
   async (t) => {
-    const { app, page, edit, saved, hold, status, watchAttempts, attempts } =
-      await open(t, { autosave: true })
+    const {
+      app,
+      page,
+      edit,
+      saved,
+      hold,
+      status,
+      watchAttempts,
+      attempts,
+      nextAttempt,
+    } = await open(t, { autosave: true })
     await watchAttempts()
     await page.clock.install()
     const release = await hold()
@@ -680,7 +719,7 @@ test(
       label: 'the close prompt',
     })
     // The first answer that isn't a refusal comes from behind the prompt.
-    await page.clock.fastForward(30000)
+    await nextAttempt(30000)
     await waitForAsync(
       app,
       () => globalThis.attempts.at(-1) !== 'held',
@@ -734,7 +773,7 @@ test(
       t,
       { autosave: true },
     )
-    const { watchAttempts, attempts } = rest
+    const { watchAttempts, attempts, nextAttempt } = rest
     await watchAttempts()
     await page.clock.install()
     const undo = await readOnly()
@@ -753,7 +792,7 @@ test(
     assert.equal((await attempts()).length, seen)
     assert.deepEqual((await readdir(folder)).sort(), ['note.md', 'profile'])
     await undo()
-    await page.clock.fastForward(30000)
+    await nextAttempt(30000)
     await saved('kept')
     await said.waitFor({ state: 'detached' })
     await status.getByText('Autosave · saved').waitFor()

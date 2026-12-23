@@ -827,6 +827,24 @@ test('the space below the last line follows what is typed or deleted among the l
   assert.deepEqual(result, { before: '16px', definition: '', heading: true })
 })
 
+test('an extra blank line in a quote or list is as tall as a line of text', {
+  timeout: 60000,
+}, async () => {
+  const heights = await harness.evaluate(async () => {
+    const preview = window.livePreview
+    await preview.mount('> one\n>\n>\n> two\n\n- three\n\n\n  four', {
+      width: 800,
+      height: 600,
+    })
+    preview.view().dom.style.setProperty('--editor-line-height', '2.25')
+    await preview.settle()
+    return [...document.querySelectorAll('.cm-line')].map(
+      (line) => line.getBoundingClientRect().height,
+    )
+  })
+  assert.deepEqual(heights, [36, 16, 36, 36, 16, 36, 16, 36, 36])
+})
+
 test('changing paragraph spacing redraws the view without parsing the note again', {
   timeout: 60000,
 }, async () => {

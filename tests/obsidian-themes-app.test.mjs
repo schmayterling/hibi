@@ -324,8 +324,9 @@ test('obsidian themes are listed in Appearance with their options, snippets and 
   const wide = settings.getByRole('checkbox', { name: 'Wide lines' })
   await wide.waitFor()
   assert.equal(await wide.isChecked(), true)
-  assert.ok(
-    await page.evaluate(() => document.body.classList.contains('garden-wide')),
+  // The options show at once; the theme's own classes follow its styles.
+  await page.waitForFunction(() =>
+    document.body.classList.contains('garden-wide'),
   )
   await wide.uncheck()
   await page.waitForFunction(
@@ -337,6 +338,45 @@ test('obsidian themes are listed in Appearance with their options, snippets and 
     .click()
   await page.waitForFunction(
     () => document.documentElement.dataset.colorscheme === 'hibi-light',
+  )
+})
+
+test('a late reply for the theme chosen before leaves the one chosen since', {
+  timeout: 60000,
+}, async (t) => {
+  const { profile } = await themedVault(t)
+  const { app, page } = await launch(profile)
+  const { theme: before } = await adopt(page, { theme: 'paper-lantern' })
+  const { theme: since } = await adopt(page, { theme: 'settings-garden' })
+  // No public path orders two replies, so hold the first theme's in main.
+  await app.evaluate(({ ipcMain }, before) => {
+    const query = ipcMain._invokeHandlers.get('addons:query')
+    const late = new Promise((release) => {
+      globalThis.releaseLate = release
+    })
+    globalThis.lateHeld = new Promise((held) => {
+      ipcMain._invokeHandlers.set('addons:query', async (...args) => {
+        const reply = await query(...args)
+        if (args[2] === 'active' && args[3]?.theme === before) {
+          held()
+          await late
+        }
+        return reply
+      })
+    })
+  }, before)
+  await apply(page, before)
+  await app.evaluate(() => globalThis.lateHeld)
+  await apply(page, since)
+  await page.waitForFunction(() =>
+    document.body.classList.contains('garden-wide'),
+  )
+  await app.evaluate(() => globalThis.releaseLate())
+  // A reply sent after the late one arrives after it.
+  await page.evaluate(() => window.hibi.queryAddon('obsidian-themes', 'state'))
+  assert.equal(
+    await page.evaluate(() => document.body.classList.contains('garden-wide')),
+    true,
   )
 })
 

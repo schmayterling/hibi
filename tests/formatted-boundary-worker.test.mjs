@@ -8,10 +8,11 @@ import { build } from 'vite'
 import { electron, waitForDocumentEditor } from './electron.mjs'
 import { harnessPage } from './harness-page.mjs'
 
-// Its cases mount several 50 MiB notes, among them one fenced code block.
-test('a real worker formats a never-visited 50 mib far jump without main-thread scanning and declines unknown blocks', {
-  timeout: 240000,
-}, async (t) => {
+// Its cases mount several 50 MiB notes, among them one fenced code block. Each
+// has its own limit: a shared one ran out on a slow machine while every case
+// was still within its own waits, and closed the app under the rest.
+const caseLimit = { timeout: 240000 }
+test('a real worker formats a never-visited 50 mib far jump without main-thread scanning and declines unknown blocks', async (t) => {
   const folder = await mkdtemp(join(tmpdir(), 'hibi-boundary-worker-'))
   let app, server
   t.after(async () => {
@@ -88,6 +89,7 @@ test('a real worker formats a never-visited 50 mib far jump without main-thread 
   await page.waitForFunction(() => Boolean(window.livePreview))
   await t.test(
     'a restarted worker replaces its partial index for the same document',
+    caseLimit,
     async () => {
       await page.evaluate(async () => {
         const NativeWorker = window.Worker
@@ -160,6 +162,7 @@ test('a real worker formats a never-visited 50 mib far jump without main-thread 
   )
   await t.test(
     'a short structural repair keeps the unchanged 52 mib suffix in the view',
+    caseLimit,
     async () => {
       await page.evaluate(async () => {
         const unit = '# heading\n\nparagraph **bold** words\n\n- one\n- two\n\n'
@@ -250,6 +253,7 @@ test('a real worker formats a never-visited 50 mib far jump without main-thread 
   )
   await t.test(
     'frontmatter activation refreshes boundaries without a text edit',
+    caseLimit,
     async () => {
       await page.evaluate(async () => {
         await window.livePreview.mount(
@@ -287,6 +291,7 @@ test('a real worker formats a never-visited 50 mib far jump without main-thread 
   )
   await t.test(
     'properties keystrokes retain worker boundaries and a complete footnote index',
+    caseLimit,
     async () => {
       await page.evaluate(async () => {
         const prefix = '---\ntitle: exact\n---\n\n'
@@ -356,6 +361,7 @@ test('a real worker formats a never-visited 50 mib far jump without main-thread 
 
   await t.test(
     'foreground far-jump work stays bounded when idle prefetch precedes sampling',
+    caseLimit,
     async (t) => {
       t.after(() => page.evaluate(() => window.prefetchIdle?.restore()))
       await page.evaluate(async () => {
@@ -500,6 +506,7 @@ test('a real worker formats a never-visited 50 mib far jump without main-thread 
 
   await t.test(
     'warm edits reuse mapped boundaries without retransferring the index',
+    caseLimit,
     async () => {
       const samples = []
       for (const fraction of [0.99, 0.5]) {
@@ -555,6 +562,7 @@ test('a real worker formats a never-visited 50 mib far jump without main-thread 
 
   await t.test(
     'typing a mid-note fence after idle edits settles without repeated adoption or scanning',
+    caseLimit,
     async () => {
       const before = await page.evaluate(() => {
         const preview = window.livePreview
@@ -620,6 +628,7 @@ test('a real worker formats a never-visited 50 mib far jump without main-thread 
 
   await t.test(
     'edited indexes retain far jumps and rebuild after structural undo and redo',
+    caseLimit,
     async () => {
       for (const fraction of [0.01, 0.5, 0.99]) {
         const at = await page.evaluate((fraction) => {
@@ -734,6 +743,7 @@ test('a real worker formats a never-visited 50 mib far jump without main-thread 
 
   await t.test(
     'a code language change inside one 50 mib fence keeps the worker index',
+    caseLimit,
     async () => {
       await page.evaluate(async () => {
         const line = 'const value = 1\n'

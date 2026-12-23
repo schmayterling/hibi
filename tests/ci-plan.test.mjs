@@ -1080,7 +1080,7 @@ setTimeout(() => {
     // processes in groups of their own, as Playwright does with Electron.
     [spin]: `// ci: timeout 2 s (spins)\n${testFile(
       'spin',
-      "const { spawn } = await import('node:child_process')\n  const { writeFileSync } = await import('node:fs')\n  const held = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' })\n  writeFileSync(`${process.env.HELD}/held`, String(held.pid))\n  spawn(process.execPath, ['tests/leader.cjs'], { detached: true, stdio: 'ignore' })\n  spawn(process.execPath, ['tests/breeder.cjs'], { detached: true, stdio: 'ignore' })\n  spawn(process.execPath, ['tests/daemon.cjs'], { detached: true, stdio: 'ignore' })\n  const bare = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { env: {}, stdio: 'ignore' })\n  writeFileSync(`${process.env.HELD}/bare`, String(bare.pid))\n  for (const end = Date.now() + 60000; Date.now() < end; );",
+      "const { spawn } = await import('node:child_process')\n  const { writeFileSync } = await import('node:fs')\n  const held = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' })\n  writeFileSync(`${process.env.HELD}/held`, String(held.pid))\n  spawn(process.execPath, ['tests/leader.cjs'], { detached: true, stdio: 'ignore' })\n  spawn(process.execPath, ['tests/breeder.cjs'], { detached: true, stdio: 'ignore' })\n  spawn(process.execPath, ['tests/daemon.cjs'], { detached: true, stdio: 'ignore' })\n  const bare = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { env: {}, stdio: 'ignore' })\n  writeFileSync(`${process.env.HELD}/bare`, String(bare.pid))\n  for (const end = Date.now() + 60000; Date.now() < end; );\n  appendFileSync(process.env.RAN, 'spin-done ')",
     )}`,
     // Its runner dies under it, and leaves what it started behind.
     'tests/orphan.test.mjs': testFile(
@@ -1129,7 +1129,6 @@ setTimeout(() => {
   git('add', '.')
   git('commit', '-qm', 'first')
   const { NODE_TEST_CONTEXT: _, ...env } = process.env
-  const started = Date.now()
   const held = join(root, 'held')
   mkdirSync(held)
   let heldPids = []
@@ -1187,11 +1186,10 @@ setTimeout(() => {
     readFileSync(join(held, name), 'utf8').trim().split('\n').map(Number),
   )
   assert.equal(status, 1)
-  // Stopped, not waited out: the spin alone would take a minute.
-  assert.ok(Date.now() - started < 45000, `took ${Date.now() - started} ms`)
   assert.equal(existsSync(join(repo, '.cache/ci/success.json')), false)
   const runs = readFileSync(ran, 'utf8').trim().split(' ')
-  // Each file ran once: stopping one stops nothing else.
+  // Each file ran once: stopping one stops nothing else. The spin was stopped,
+  // not waited out: it has no spin-done.
   assert.deepEqual(runs.sort(), [
     'app',
     // The file's own limit leaves this check the first word.
@@ -2277,12 +2275,12 @@ test('on Windows, a file owns its process tree, and what it had to stop is named
       "const left = hold()\nleft.unref()\nnote('leak', left.pid)\nawait new Promise((done) => setTimeout(done, 3000))",
     ),
     'tests/spin.test.mjs': noting(
-      "note('held', hold().pid)\nfor (const end = Date.now() + 60000; Date.now() < end; );",
+      "note('held', hold().pid)\nfor (const end = Date.now() + 60000; Date.now() < end; );\nnote('waited out', true)",
       '// ci: timeout 2 s (spins)',
     ),
   })
   assert.equal(run.status, 1)
-  assert.ok(run.ms < 45000, `took ${run.ms} ms`)
+  assert.equal(run.note('waited out'), undefined)
   // The Windows look ran, not the one this machine has.
   assert.ok(run.looked)
   assert.match(

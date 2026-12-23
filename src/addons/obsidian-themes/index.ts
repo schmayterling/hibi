@@ -19,6 +19,7 @@ export default defineAddon({
       null
     let shown = false
     let previewing = false
+    let refreshes = 0
     let themes: ObsidianThemesState['themes'] = []
     let registered = ''
     let schemes: (() => void)[] = []
@@ -36,6 +37,9 @@ export default defineAddon({
     // The installed theme Hibi's current colorscheme stands for, if any.
     const chosen = () => scheme.exec(context.colorschemes.getActive().id)?.[1]
     const refresh = async () => {
+      const current = ++refreshes
+      // Replies can arrive out of order; only the newest choice may show.
+      const outdated = () => disposed || previewing || current !== refreshes
       const preferences = context.colorschemes.getPreferences()
       chosenThemes.set([
         ...new Set(
@@ -48,13 +52,13 @@ export default defineAddon({
       const active = await context.native.query<Active>('active', {
         theme: chosen() ?? null,
       })
-      if (disposed || previewing) return
+      if (outdated()) return
       if (!active.css) {
         runtime?.clear()
         return
       }
       const theme = await load()
-      if (disposed || previewing) return
+      if (outdated()) return
       theme.show(active.css, {}, active.classes)
       if (!shown) {
         shown = true

@@ -17,6 +17,7 @@ import {
   frozenOracle,
   frozenSnapshot,
   overlayScrollbars,
+  recordedSpacing,
 } from './frozen-oracle.mjs'
 import { clickMenu, pressShortcut } from './keyboard.mjs'
 
@@ -277,6 +278,7 @@ test('the formatted view’s handle keeps the rich view’s colors and its recor
   timeout: 120000,
 }, async (t) => {
   await overlayScrollbars(t, page)
+  await recordedSpacing(t, page)
   await open('note.md')
   await page.locator('.rich-pane .hibi-lp-h1').waitFor()
   const blocks = {

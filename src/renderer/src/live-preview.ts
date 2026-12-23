@@ -44,6 +44,7 @@ import {
 import { listWindow, parsedChunks, uncovered } from './chunked-markdown'
 import { codeHighlighter } from './code-languages'
 import { codePlaceholders } from './code-placeholders'
+import { defaultParagraphSpacing } from './editor-preferences'
 import {
   blockAtom,
   blockBreak,
@@ -111,6 +112,11 @@ const codeScroll = BlockWrapper.create({
 /** Whether Tab indents formatted text and code; list items always take Tab. */
 export const formattedTabIndents = Facet.define<boolean, boolean>({
   combine: (values) => values.at(-1) ?? true,
+})
+
+/** Space between paragraphs in px. */
+export const formattedParagraphSpacing = Facet.define<number, number>({
+  combine: (values) => values.at(-1) ?? defaultParagraphSpacing,
 })
 
 type Revealed = { from: number; to: number }
@@ -248,7 +254,7 @@ function blockSpace(name: string): { top: number; bottom: number } {
     case 'CodeBlock':
       return { top: 16, bottom: 16 }
     default:
-      return { top: 0, bottom: 16 }
+      return { top: 0, bottom: blocks.paragraphSpacing }
   }
 }
 
@@ -257,12 +263,14 @@ type Blocks = {
   literal: ReadonlySet<string>
   views: (type: NodeType) => FormattedNodeViews
   shapes: (node: SyntaxNode) => FormattedContainer | undefined
+  paragraphSpacing: number
 }
 const noViews: FormattedNodeViews = { views: [], grouped: [] }
 const noBlocks: Blocks = {
   literal: new Set(),
   views: () => noViews,
   shapes: () => undefined,
+  paragraphSpacing: defaultParagraphSpacing,
 }
 let blocks = noBlocks
 
@@ -353,13 +361,15 @@ function shownLine(doc: Text, node: SyntaxNode) {
 
 /** A block's margins in its container: list items and the blocks inside them sit closer. */
 function margins(node: SyntaxNode): { top: number; bottom: number } {
-  // Syntax shown as written keeps a paragraph's 1em margins on both sides.
-  if (literalText(node, blocks.literal)) return { top: 16, bottom: 16 }
+  const { paragraphSpacing } = blocks
+  // Syntax shown as written keeps a paragraph's margins on both sides.
+  if (literalText(node, blocks.literal))
+    return { top: paragraphSpacing, bottom: paragraphSpacing }
   const parent = node.parent
-  // Items and nested lists sit 0.3em apart; blocks after the first in an item one line apart.
+  // Items and nested lists sit 0.3em apart; blocks after the first in an item are spaced as paragraphs.
   if (parent?.name === 'ListItem') {
     if (isList(node)) return { top: 4.8, bottom: 0 }
-    return { top: blockSibling(node, false) ? 16 : 0, bottom: 0 }
+    return { top: blockSibling(node, false) ? paragraphSpacing : 0, bottom: 0 }
   }
   if (parent && isList(parent))
     return { top: blockSibling(node, false) ? 4.8 : 0, bottom: 0 }
@@ -629,7 +639,12 @@ function inline(
     shapeCache.set(key, shape)
     return shape
   }
-  blocks = { literal, views, shapes }
+  blocks = {
+    literal,
+    views,
+    shapes,
+    paragraphSpacing: state.facet(formattedParagraphSpacing),
+  }
   const decorations: Range<Decoration>[] = []
   /**
    * Marks of views for a node's group. One set nests marks over the same
@@ -1443,8 +1458,9 @@ function spacing(
       const info = line(blank.from)
       info.classes.push('hibi-lp-gap')
       info.margin = number === first
-      const height = info.margin ? gap : 28
-      info.style.push(`height: ${height}px`, `line-height: ${height}px`)
+      if (info.margin)
+        info.style.push(`height: ${gap}px`, `line-height: ${gap}px`)
+      else info.style.push('height: 1lh')
     }
   }
   const visit = (parent: SyntaxNode, range: { from: number; to: number }) => {
@@ -1478,7 +1494,7 @@ function spacing(
  */
 const endSpaces = new WeakMap<
   Text,
-  { from: number; margin: number; below: number | null }
+  { from: number; margin: number; paragraph: number; below: number | null }
 >()
 
 /** An edit above the lines after the last block, or of whitespace among them, keeps their space. */
@@ -1497,7 +1513,7 @@ function keepEndSpace(update: ViewUpdate) {
   else if (blank)
     endSpaces.set(state.doc, {
       ...known,
-      below: endSpace(state.doc, known.from, known.margin),
+      below: endSpace(state.doc, known.from, known.margin, known.paragraph),
     })
 }
 
@@ -1525,7 +1541,7 @@ function blankAfter(doc: Text, end: number) {
  * above an empty paragraph, which shows on the next line, so the last line
  * shows one after an odd run of empty lines.
  */
-function endSpace(doc: Text, from: number, margin: number) {
+function endSpace(doc: Text, from: number, margin: number, paragraph: number) {
   const end = doc.lineAt(from).number
   if (end === doc.lines) return margin
   const before = doc.line(doc.lines - 1)
@@ -1537,7 +1553,7 @@ function endSpace(doc: Text, from: number, margin: number) {
       doc.lines,
       (at) => before.to - doc.line(at).from === doc.lines - 1 - at,
     )
-  return run % 2 ? blockSpace('Paragraph').bottom : 0
+  return run % 2 ? paragraph : 0
 }
 
 /**
@@ -1557,20 +1573,27 @@ function ending(view: EditorView, tree: Tree, line: (pos: number) => LineInfo) {
   // Text after the last block that is not parsed yet may hold more blocks.
   if (uncovered(tree, end.to, doc.length)) return 0
   const after = bottomMargin(last)
+  const paragraph = blockSpace('Paragraph')
   let known = endSpaces.get(doc)
-  if (known?.from !== end.to || known.margin !== after) {
+  if (
+    known?.from !== end.to ||
+    known.margin !== after ||
+    known.paragraph !== paragraph.bottom
+  ) {
     known = {
       from: end.to,
       margin: after,
+      paragraph: paragraph.bottom,
       // Text after the last block, such as a definition, leaves no space.
-      below: blankAfter(doc, end.number) ? endSpace(doc, end.to, after) : null,
+      below: blankAfter(doc, end.number)
+        ? endSpace(doc, end.to, after, paragraph.bottom)
+        : null,
     }
     endSpaces.set(doc, known)
   }
   if (known.below === null) return 0
   const { viewport } = view
   if (end.to < viewport.from || end.to > viewport.to) return known.below
-  const paragraph = blockSpace('Paragraph')
   let margin = after,
     shown = false
   for (let number = end.number + 1; number <= doc.lines; number++) {
@@ -2271,6 +2294,8 @@ export function livePreview(
           this.held ||
           update.state.facet(formattedBlockEdges) !==
             update.startState.facet(formattedBlockEdges) ||
+          update.state.facet(formattedParagraphSpacing) !==
+            update.startState.facet(formattedParagraphSpacing) ||
           changedReveal ||
           changedDrawn ||
           tree !== syntax.tree(update.startState) ||

@@ -17,6 +17,7 @@ import {
   frozenOracle,
   frozenSnapshot,
   overlayScrollbars,
+  recordedSpacing,
 } from './frozen-oracle.mjs'
 import { pressShortcut } from './keyboard.mjs'
 
@@ -300,6 +301,7 @@ test('wikilinks, embeds and highlights keep the rich view’s styles and their r
   timeout: 120000,
 }, async (t) => {
   await overlayScrollbars(t, page)
+  await recordedSpacing(t, page)
   await open('parity.md')
   await page
     .locator('.rich-pane .hibi-lp-h1', { hasText: 'Wiki parity' })

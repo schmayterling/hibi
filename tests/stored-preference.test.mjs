@@ -84,6 +84,38 @@ test('autosave is on unless turned off, and a damaged value stays off', () => {
     assert.equal(read(damaged).enabled, false, damaged)
 })
 
+test('spacing keeps saved slider values and falls back from damaged ones', () => {
+  const read = (key, saved) =>
+    stores({ getItem: (name) => (name === key ? saved : null), setItem() {} })
+      .editorPreferences
+  for (const [saved, expected] of [
+    ['1.25', 1.25],
+    ['2.25', 2.25],
+    ['1.125', 1.75],
+    ['2.375', 1.75],
+    ['1.3', 1.75],
+    ['', 1.75],
+    ['tall', 1.75],
+    [null, 1.75],
+  ])
+    assert.equal(read('line-height', saved).lineHeight.get(), expected, saved)
+  for (const [saved, expected] of [
+    ['0', 0],
+    ['32', 32],
+    ['-4', 8],
+    ['36', 8],
+    ['6', 8],
+    ['', 8],
+    ['wide', 8],
+    [null, 8],
+  ])
+    assert.equal(
+      read('paragraph-spacing', saved).paragraphSpacing.get(),
+      expected,
+      saved,
+    )
+})
+
 for (const [name, key, changed, defaults, damaged = defaults] of [
   [
     'tabIndent',

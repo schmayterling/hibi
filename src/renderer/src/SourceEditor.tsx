@@ -125,7 +125,7 @@ import {
   hasEditorInteractionProviders,
   onEditorInteractionProvidersChanged,
 } from './editor-interaction-presence'
-import { editorPreferences } from './editor-preferences'
+import { editorPreferences, useEditorPreference } from './editor-preferences'
 import { editorViewRegistry } from './editor-view-api'
 import type { FindMove, FindStatus } from './FindBar'
 import { flavorSyntax } from './flavor-syntax'
@@ -148,7 +148,11 @@ import { formattedLiteralEdits } from './formatted-source-edits'
 import { formattedSyntax, restoredOpening } from './formatted-syntax'
 import { tabIndent } from './indentation'
 import { LikelyAddonError } from './likely-addons'
-import { formattedTabIndents, livePreview } from './live-preview'
+import {
+  formattedParagraphSpacing,
+  formattedTabIndents,
+  livePreview,
+} from './live-preview'
 import { mountedDocumentEdits } from './mounted-document-edits'
 import { multipleSelections } from './multiple-selections'
 import { mappedPositionAt } from './native-dom-selection'
@@ -501,6 +505,15 @@ const featureExtensions = (
   return [extensions, formatted ? formattedRenderInputs.of(extensions) : []]
 }
 
+function formattedSpacing(lineHeight: number, paragraphSpacing: number) {
+  return [
+    formattedParagraphSpacing.of(paragraphSpacing),
+    EditorView.editorAttributes.of({
+      style: `--editor-line-height: ${lineHeight}`,
+    }),
+  ]
+}
+
 /** CodeMirror internal: lays out and draws what the viewport now shows. */
 type MeasuredView = { measure: (flush?: boolean) => void }
 
@@ -790,8 +803,24 @@ export function SourceEditor({
   const display = useRef(new Compartment())
   const findHighlights = useRef(new Compartment())
   // Later changes reconfigure the display compartment without a new editor.
-  const displayOptions = useRef({ markers, spellCheck, documentRevision })
-  displayOptions.current = { markers, spellCheck, documentRevision }
+  const [lineHeight] = useEditorPreference(editorPreferences.lineHeight)
+  const [paragraphSpacing] = useEditorPreference(
+    editorPreferences.paragraphSpacing,
+  )
+  const displayOptions = useRef({
+    markers,
+    spellCheck,
+    documentRevision,
+    lineHeight,
+    paragraphSpacing,
+  })
+  displayOptions.current = {
+    markers,
+    spellCheck,
+    documentRevision,
+    lineHeight,
+    paragraphSpacing,
+  }
   const find = useRef({
     active: findActive,
     query: findQuery,
@@ -2382,6 +2411,10 @@ export function SourceEditor({
                     revision: displayOptions.current.documentRevision,
                     tabId: document.tabId,
                   }),
+                  formattedSpacing(
+                    displayOptions.current.lineHeight,
+                    displayOptions.current.paragraphSpacing,
+                  ),
                 ]
               : EditorView.contentAttributes.of({ spellcheck: 'false' }),
           ),
@@ -3369,6 +3402,7 @@ export function SourceEditor({
           revision: documentRevision,
           tabId: document.tabId,
         }),
+        formattedSpacing(lineHeight, paragraphSpacing),
       ]),
     })
   }, [
@@ -3376,6 +3410,8 @@ export function SourceEditor({
     formatted,
     markers,
     spellCheck,
+    lineHeight,
+    paragraphSpacing,
     documentRevision,
     document.tabId,
   ])

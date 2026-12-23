@@ -99,3 +99,19 @@ function near(actual, expected, tolerance, path) {
       near(actual[key], expected[key], tolerance, `${path}.${key}`)
   } else assert.equal(actual, expected, path)
 }
+
+/**
+ * Space paragraphs in the app's window as the removed rich view did, 16px
+ * apart, for the rest of test `t`. Goldens that hold positions were drawn so.
+ */
+export async function recordedSpacing(t, page) {
+  const space = (gap) =>
+    page.evaluate((gap) => {
+      const key = 'paragraph-spacing'
+      if (gap === null) localStorage.removeItem(key)
+      else localStorage.setItem(key, gap)
+      dispatchEvent(new StorageEvent('storage', { key }))
+    }, gap)
+  await space('16')
+  t.after(() => space(null))
+}

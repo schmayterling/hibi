@@ -217,8 +217,8 @@ before(
     await writeFile(join(folder, 'notes', 'parity.md'), parityNote)
     await writeFile(join(folder, 'notes', 'differences.md'), differencesNote)
     for (const [name, count] of [
-      ['short.md', 2000],
-      ['long.md', 8000],
+      ['short.md', 3000],
+      ['long.md', 12000],
     ])
       await writeFile(join(folder, 'notes', name), tagged(count))
     app = await electron.launch({
@@ -653,8 +653,8 @@ test('typing scans only rendered tagged paragraphs in notes of different sizes',
       jumped: await settled(),
     }
   }
-  const short = await measure('short.md', 2000)
-  const long = await measure('long.md', 8000)
+  const short = await measure('short.md', 3000)
+  const long = await measure('long.md', 12000)
   console.log(JSON.stringify({ short, long }))
   // Both open in the formatted view, below the source-first opening size.
   assert.ok(long.length < 256 * 1024 && long.length > 3.9 * short.length)

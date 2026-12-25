@@ -127,6 +127,6 @@
     "luaparse": "0.3.1",
     "marked-github-footnote": "1.0.0",
     "moment": "2.31.0",
-    "sanitize-html": "2.18.1"
+    "sanitize-html": "2.18.2"
   }
 }

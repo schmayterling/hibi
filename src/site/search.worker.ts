@@ -1,8 +1,7 @@
 import { type SearchEntry, siteSearchIndex } from './search'
 
 export type SearchJob =
-  | { kind: 'add'; records: SearchEntry[] }
-  | { kind: 'find'; query: string }
+  { kind: 'add'; records: SearchEntry[] } | { kind: 'find'; query: string }
 
 const index = siteSearchIndex()
 self.addEventListener(

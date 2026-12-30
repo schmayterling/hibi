@@ -435,10 +435,12 @@ test('settings opened while a restored version, file, tab or new note opens stay
         // A saved change makes a version to restore from the history dialog.
         await waitForDocumentEditor(app, page)
         const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+        // A click waits for the editor's box to hold still, but its height
+        // changes for as long as this large note is parsed in idle slices.
         await page
           .locator('.rich-pane .cm-content, .source-pane .cm-content')
           .first()
-          .click()
+          .focus()
         await page.keyboard.press(`${mod}+End`)
         await page.keyboard.type(' more')
         await pressShortcut(app, `${mod}+s`)

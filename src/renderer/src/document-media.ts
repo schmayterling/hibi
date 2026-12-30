@@ -216,6 +216,9 @@ export function observeDocumentMedia(
       for (const entry of entries.values()) {
         if (entry.revision !== revision) continue
         delete entry.media
+        // The main process aborts a resolution on any file change until it
+        // knows its paths, so any change must resolve this one again.
+        entry.paths = null
         resolve(entry)
       }
     })

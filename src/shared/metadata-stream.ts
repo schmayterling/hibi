@@ -5,14 +5,7 @@ export const recordSliceCharacters = 32 * 1024
 export const recordSliceTokens = 8192
 export const recordSliceBytes = 256 * 1024
 export type RecordToken =
-  | '{'
-  | '}'
-  | '['
-  | ']'
-  | [string, boolean]
-  | number
-  | boolean
-  | null
+  '{' | '}' | '[' | ']' | [string, boolean] | number | boolean | null
 export type RecordSlice = { tokens: RecordToken[]; done: boolean }
 
 export type WorkspaceMetadataDetailSource = {

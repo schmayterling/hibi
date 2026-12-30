@@ -86,7 +86,8 @@ async function openSplit(t, original) {
     name: 'Markdown editor',
     exact: true,
   })
-  await waitForDocumentEditor(app, page)
+  // Seven seconds is for each step below; startup gets the suite's own limit.
+  await waitForDocumentEditor(app, page, { timeout: 30000 })
   await rich.waitFor()
   await page.waitForFunction(
     (addons) =>
@@ -184,11 +185,12 @@ async function cmSplit(t, original) {
         (await source.evaluate((element) => document.activeElement === element))
       ) {
         if (canonical.includes('$y^2$'))
-          assert.ok(
-            (
-              await rich.locator('.katex annotation').allTextContents()
-            ).includes('y^2'),
-          )
+          // A mounted formula shows its source until a later frame renders it.
+          await rich
+            .locator('.katex annotation')
+            .filter({ hasText: /^y\^2$/ })
+            .first()
+            .waitFor({ state: 'attached' })
         if (canonical.includes('![first]'))
           assert.ok(await rich.locator('img').count())
         if (canonical.includes('| a | b |'))

@@ -42,6 +42,8 @@ type Reading = {
   isTop?: boolean
   /** Lined up with another pane's caret, which the reader follows while this view has no focus. */
   linedUp?: boolean
+  /** Half the height the lined up text was drawn with: its middle holds, as parsing can draw it taller, such as a heading's. */
+  half?: number
 }
 const reading = new WeakMap<EditorView, Reading | null>()
 
@@ -290,7 +292,7 @@ function drawnText(view: EditorView, pos: number) {
  * Where the page draws the text at `pos`. Scroll handlers run while the
  * editor updates, when it can't measure positions itself.
  */
-function drawnTop(view: EditorView, pos: number) {
+function drawnBox(view: EditorView, pos: number) {
   let { node, offset } = view.domAtPos(pos, 1)
   // Between elements, as before a widget's buffer at a row that starts at a
   // join of lines: the line's next text.
@@ -316,8 +318,17 @@ function drawnTop(view: EditorView, pos: number) {
     offset < (node.nodeValue?.length ?? 0)
   )
     range.setEnd(node, offset + 1)
-  const box = range.getClientRects()[0]
-  return box ? box.top : null
+  return range.getClientRects()[0] ?? null
+}
+function drawnTop(view: EditorView, pos: number) {
+  return drawnBox(view, pos)?.top ?? null
+}
+
+/** Where the page draws a place's text, by its top or by the middle it was lined up by. */
+function placeTop(view: EditorView, { pos, half }: Reading) {
+  const box = drawnBox(view, pos)
+  if (!box) return null
+  return half === undefined ? box.top : box.top + box.height / 2 - half
 }
 
 /** Reading positions the editor is asked to draw so they can be scrolled back, by view. */
@@ -379,7 +390,7 @@ function reveal(view: EditorView, position: Reading) {
  */
 function screenTop(view: EditorView, position: Reading) {
   const drawn =
-    (position.text ? drawnTop(view, position.pos) : null) ??
+    (position.text ? placeTop(view, position) : null) ??
     view.coordsAtPos(position.pos, 1)?.top
   if (drawn !== undefined) return drawn
   return view.documentTop + view.lineBlockAt(position.pos).top + position.offset
@@ -407,7 +418,12 @@ export function holdLinedUp(view: EditorView, pos: number, top: number) {
   const position = reader(view, scrollingPane(view), pos, top)
   if (!position) return
   kept.delete(view)
-  hold(view, { ...position, linedUp: true })
+  const box = position.text ? drawnBox(view, pos) : null
+  hold(view, {
+    ...position,
+    linedUp: true,
+    ...(box && { half: box.height / 2 }),
+  })
 }
 
 /**
@@ -589,7 +605,7 @@ export const keepRead = [
     const position = revealing.get(view)
     revealing.delete(view)
     if (position && range.head === position.pos) {
-      const now = drawnTop(view, position.pos)
+      const now = placeTop(view, position)
       if (now === null) return false
       position.pane.scrollTop += now - paneTop(position.pane) - position.top
       const keep = kept.get(view)

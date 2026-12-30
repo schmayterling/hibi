@@ -6,6 +6,7 @@ import { richText } from '../src/addons/word-count/formatted-text.ts'
 import { blockMarkdown } from '../src/shared/marked-blocks.ts'
 import { markedGithubFootnote } from '../src/shared/marked-footnotes.ts'
 import { defaultNoteSyntax } from '../src/shared/note-syntax.ts'
+import { readOneMiB } from './one-mib.mjs'
 
 const parse = (source) =>
   new Marked(blockMarkdown, markedGithubFootnote()).parse(source)
@@ -57,19 +58,11 @@ for (const closed of [false, true])
         )
       }
     })
-    test(`one MiB dense footnotes ${closed ? 'with' : 'without'} closer ${operation} stays under 20 cpu seconds`, (t) => {
-      const source = sourceFor(Math.ceil(2 ** 20 / unit.length)),
-        start = process.cpuUsage()
-      const result = read(source)
+    test(`one MiB dense footnotes ${closed ? 'with' : 'without'} closer ${operation} grows in step with its source`, (t) => {
+      const { result } = readOneMiB(t, read, (size) =>
+        sourceFor(Math.ceil(size / unit.length)),
+      )
       assert.ok(result.includes(unit.repeat(32)))
-      const { user, system } = process.cpuUsage(start)
-      t.diagnostic(
-        JSON.stringify({ cpuMs: (user + system) / 1000, bytes: source.length }),
-      )
-      assert.ok(
-        user + system < 20_000_000,
-        `${(user + system) / 1e6} cpu seconds`,
-      )
     })
   }
 test('count keeps references supplied by another source owner', () => {

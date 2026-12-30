@@ -251,6 +251,7 @@ export class MarkdownRenderer extends MarkdownRenderChild {
       FORBID_ATTR: [...(renderedHtmlOptions.FORBID_ATTR ?? []), 'style'],
       RETURN_DOM_FRAGMENT: true,
     })
+    if (!fragment) throw new Error('Markdown rendering is not available.')
     if (formulas.size) {
       for (const slot of fragment.querySelectorAll('span[data-hibi-formula]')) {
         const formula = formulas.get(
@@ -261,7 +262,7 @@ export class MarkdownRenderer extends MarkdownRenderChild {
             DOMPurify.sanitize(formula, {
               ...renderedHtmlOptions,
               RETURN_DOM_FRAGMENT: true,
-            }),
+            }) ?? '',
           )
       }
     }

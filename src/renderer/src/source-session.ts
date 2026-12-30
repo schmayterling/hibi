@@ -449,7 +449,12 @@ export function createSourceSession(
       const caret = editorSelection(snapshot, at(left.anchor, left.head)),
         line = editorSelection(snapshot, at(left.top, left.top))
       return caret && line
-        ? { selection: caret, top: line.main.head, margin: left.margin }
+        ? {
+            selection: caret,
+            top: line.main.head,
+            margin: left.margin,
+            caret: null,
+          }
         : null
     } catch {
       // Positions inside a line break the replica splits differently are not restored.
@@ -779,15 +784,19 @@ export function createSourceSession(
     /**
      * Keep the view's selection and the line at its top for this pane's next
      * view, which `place` returns. The session maps both through the edits
-     * made meanwhile, like any view's selection.
+     * made meanwhile, like any view's selection. `caret` is the caret's line
+     * and how far below the view's top it was, when that line is to stay put.
      */
     keepPlace(
       view: Pick<EditorView, 'state' | 'update'>,
       top: number,
       margin: number,
+      caret: { line: number; margin: number } | null = null,
     ) {
-      // A hidden view's top line maps through the echoes it has not shown.
-      if (pending) top = pending.mapPos(top, 1)
+      // A hidden view's lines map through the echoes it has not shown.
+      const shown = (pos: number) => pending?.mapPos(pos, 1) ?? pos
+      top = shown(top)
+      const caretLine = caret && shown(caret.line)
       flush()
       if (failed) return
       try {
@@ -801,11 +810,19 @@ export function createSourceSession(
           snapshot.version,
           `${viewId}\0top`,
         )
+        if (caretLine !== null)
+          session.select(
+            rawSelection(snapshot, EditorSelection.single(caretLine)),
+            snapshot.version,
+            `${viewId}\0caret`,
+          )
       } catch {
         // A closing or synchronizing session keeps no place.
         return
       }
       session.keptMargins.set(viewId, margin)
+      if (caret) session.keptMargins.set(`${viewId}\0caret`, caret.margin)
+      else session.keptMargins.delete(`${viewId}\0caret`)
     },
     /**
      * The place this pane kept, in this replica's positions; taking it forgets
@@ -815,16 +832,29 @@ export function createSourceSession(
     place(reopen: boolean) {
       const selection = session.selection(`${viewId}\0selection`),
         top = session.selection(`${viewId}\0top`),
-        margin = session.keptMargins.get(viewId)
+        caret = session.selection(`${viewId}\0caret`),
+        margin = session.keptMargins.get(viewId),
+        caretMargin = session.keptMargins.get(`${viewId}\0caret`)
       session.releaseView(`${viewId}\0selection`)
       session.releaseView(`${viewId}\0top`)
+      session.releaseView(`${viewId}\0caret`)
       session.keptMargins.delete(viewId)
+      session.keptMargins.delete(`${viewId}\0caret`)
       if (margin === undefined) return openingPlace(reopen)
       try {
         const kept = editorSelection(snapshot, selection),
-          line = editorSelection(snapshot, top)
+          line = editorSelection(snapshot, top),
+          caretLine = editorSelection(snapshot, caret)
         return kept && line
-          ? { selection: kept, top: line.main.head, margin }
+          ? {
+              selection: kept,
+              top: line.main.head,
+              margin,
+              caret:
+                caretLine && caretMargin !== undefined
+                  ? { line: caretLine.main.head, margin: caretMargin }
+                  : null,
+            }
           : null
       } catch {
         // Positions the replica no longer holds, as after a reload, are not restored.

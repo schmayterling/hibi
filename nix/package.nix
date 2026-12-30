@@ -1,10 +1,10 @@
 { lib, buildNpmPackage, fetchFromGitHub, makeWrapper, makeDesktopItem
-, copyDesktopItems, autoPatchelfHook, stdenv, nodejs_24, electron_44
+, copyDesktopItems, autoPatchelfHook, stdenv, nodejs_24, electron_45
 , version ? "0.1.0"
 }:
 
 let
-  electron = electron_44;
+  electron = electron_45;
 
   # scripts/docs.mjs normally clones hibigarden/docs at ./docs-revision.
   # No network in the sandbox, so fetch that revision here and hand it
@@ -15,7 +15,7 @@ let
     owner = "hibigarden";
     repo = "docs";
     rev = lib.fileContents ../docs-revision;
-    hash = "sha256-MXxEF1NqTEXzNA6x4yyPSd7dZ4r5XfPYxmyFbmmovGA=";
+    hash = "sha256-sYbMdutLi6qYvhpUwT1RWTzjqVDBhW1Bzy7jwJgwGWw=";
   };
 
   mimeTypes = [
@@ -33,7 +33,7 @@ buildNpmPackage {
   src = lib.cleanSource ./..;
 
   nodejs = nodejs_24;
-  npmDepsHash = "sha256-xiX/5okby2IJOTeJGf9AvvdmJ2xV1CCAB0vwAVq6ujU=";
+  npmDepsHash = "sha256-KvnduWumKm57K/JXtjPOXZG537TaqSQSs1nWE3UWnq4=";
   # npmConfigHook runs `npm rebuild`, which fires the root postinstall
   # (install-electron downloads -> fetch failed). Skip it; deps are prebuilt.
   npmRebuildFlags = [ "--ignore-scripts" ];

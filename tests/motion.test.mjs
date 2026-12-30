@@ -329,14 +329,17 @@ test('source font and layout are ready before the pane starts moving', {
           })
         : load(font, text)
     const request = window.requestAnimationFrame.bind(window)
+    const heldMeasures = []
     window.requestAnimationFrame = (callback) =>
       callback.toString().includes('this.measure()')
         ? request((time) => {
             // Hold CodeMirror measures at run time, including frames queued before the hold.
             if (!window.holdSourceMeasure) return callback(time)
+            // Both panes can wait here, and one never run again would not draw.
+            heldMeasures.push(callback)
             window.releaseSourceMeasure = () => {
               window.holdSourceMeasure = false
-              request(callback)
+              for (const held of heldMeasures.splice(0)) request(held)
             }
           })
         : request(callback)

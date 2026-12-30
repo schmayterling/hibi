@@ -1050,18 +1050,21 @@ test('a file that runs past its time is stopped and named, and every other file 
     'tests/file-limit.mjs': '',
     'tests/electron.mjs': "export const later = () => import('playwright')",
     // Starts a process that outlives it in its group, as Electron's launcher
-    // does, then leaves.
+    // does, then leaves. Windows can't prove whose a child is when a look saw
+    // its parent only before its birth, and the spin is stopped before the next
+    // look, so there this parent and the daemon's stay until they're stopped.
     'tests/leader.cjs': `const { spawn } = require('node:child_process')
 const helper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
 require('node:fs').writeFileSync(\`\${process.env.HELD}/helper\`, String(helper.pid))
-setTimeout(() => process.exit(0), 1500)
+setTimeout(() => process.exit(0), process.platform === 'win32' ? 60000 : 1500)
 `,
     // Starts a process in a new session and leaves at once, as a crash
     // handler's launcher does: its child belongs to no one but init.
     'tests/daemon.cjs': `const { spawn } = require('node:child_process')
 const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' })
 require('node:fs').writeFileSync(\`\${process.env.HELD}/daemon\`, String(child.pid))
-process.exit(0)
+if (process.platform === 'win32') setTimeout(() => process.exit(0), 60000)
+else process.exit(0)
 `,
     // Starts processes in groups of their own while it's being stopped.
     'tests/breeder.cjs': `const { spawn } = require('node:child_process')
@@ -2015,8 +2018,26 @@ const births = Object.fromEntries(rows.map(([pid, parent, , month, day, time, ye
 const targets = fs.readFileSync(0, 'utf8')
 if (targets) {
   const stopping = new Set()
-  for (const item of targets.split(',')) {
+  const items = targets.split(',')
+  const ids = new Set(items.map((item) => Number(item.split(':')[0])))
+  const top = (item) => !ids.has(births[item.split(':')[0]]?.parent)
+  // Windows stops them in any order. Here the runner goes last, and only once
+  // it has had time to report the end of the file it was running.
+  if (process.env.RUNNER_LAST) items.sort((a, b) => top(a) - top(b))
+  const live = () => {
+    const states = execFileSync('ps', ['-A', '-o', 'pid=,stat='], { encoding: 'utf8' })
+    const running = new Set()
+    for (const row of states.trim().split('\\n')) {
+      const [pid, state] = row.trim().split(/\\s+/)
+      if (!state.startsWith('Z')) running.add(Number(pid))
+    }
+    return running
+  }
+  for (const item of items) {
     const [pid, created] = item.split(':').map(Number)
+    if (process.env.RUNNER_LAST && top(item))
+      for (const end = Date.now() + 5000; Date.now() < end && live().has(pid); )
+        execFileSync('sleep', ['0.05'])
     fs.appendFileSync(process.env.NOTES, '{"key":"signal","value":true}\\n')
     if (process.env.RECORD_STOPS || !births[pid]) continue
     let birth = rewrite.created?.[pid] ?? births[pid].created
@@ -2035,14 +2056,9 @@ if (targets) {
     }
   }
   while (stopping.size) {
-    const states = execFileSync('ps', ['-A', '-o', 'pid=,stat='], { encoding: 'utf8' })
-    const live = new Set()
-    for (const row of states.trim().split('\\n')) {
-      const [pid, state] = row.trim().split(/\\s+/)
-      if (!state.startsWith('Z')) live.add(Number(pid))
-    }
+    const running = live()
     for (const pid of stopping) {
-      if (live.has(pid)) continue
+      if (running.has(pid)) continue
       stopping.delete(pid)
       fs.writeSync(1, pid + '\\t' + Date.now() + '\\n')
     }
@@ -2101,6 +2117,7 @@ const onWindows = async (
     coldMs,
     during,
     recordStops,
+    runnerLast = false,
   } = {},
 ) => {
   const root = mkdtempSync(join(tmpdir(), 'hibi-ci-windows-'))
@@ -2208,6 +2225,7 @@ process.kill = () => appendFileSync(process.env.NOTES, '{"key":"signal","value":
         LOOK_GARBLED: garbled ? '1' : '',
         LOOK_DELAY: lookDelay ? String(lookDelay) : '',
         COLD_MS: coldMs ? String(coldMs) : '',
+        RUNNER_LAST: runnerLast ? '1' : '',
         CI_BASE: '',
         CI_CLEAN: '',
         CI_FULL: 'true',
@@ -2288,6 +2306,26 @@ test('on Windows, a file owns its process tree, and what it had to stop is named
     /^ci: 2 failing tests\n {2}node {2}tests\/leak\.test\.mjs {2}did not stop what it started: left node \d+ running\n {2}node {2}tests\/spin\.test\.mjs {2}did not finish within 2 s: stopped with everything it started$/,
   )
   for (const key of ['leak', 'held']) await stopped(run.note(key), key)
+})
+
+test('on Windows, a file stopped before its runner is not also a failing test', {
+  skip: off,
+}, async (t) => {
+  const run = await onWindows(
+    t,
+    {
+      'tests/spin.test.mjs': noting(
+        "note('worker', process.pid)\nfor (const end = Date.now() + 60000; Date.now() < end; );",
+        '// ci: timeout 2 s (spins)',
+      ),
+    },
+    { runnerLast: true },
+  )
+  assert.equal(
+    run.reds,
+    'ci: 1 failing tests\n  node  tests/spin.test.mjs  did not finish within 2 s: stopped with everything it started',
+  )
+  await stopped(run.note('worker'), 'the spinning file kept running')
 })
 
 test('on Windows, a leak is learned while its file runs, with no other file to look', {

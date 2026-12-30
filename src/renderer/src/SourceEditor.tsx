@@ -125,7 +125,7 @@ import {
   hasEditorInteractionProviders,
   onEditorInteractionProvidersChanged,
 } from './editor-interaction-presence'
-import { editorPreferences } from './editor-preferences'
+import { editorPreferences, useEditorPreference } from './editor-preferences'
 import { editorViewRegistry } from './editor-view-api'
 import type { FindMove, FindStatus } from './FindBar'
 import { flavorSyntax } from './flavor-syntax'
@@ -148,7 +148,11 @@ import { formattedLiteralEdits } from './formatted-source-edits'
 import { formattedSyntax, restoredOpening } from './formatted-syntax'
 import { tabIndent } from './indentation'
 import { LikelyAddonError } from './likely-addons'
-import { formattedTabIndents, livePreview } from './live-preview'
+import {
+  formattedParagraphSpacing,
+  formattedTabIndents,
+  livePreview,
+} from './live-preview'
 import { mountedDocumentEdits } from './mounted-document-edits'
 import { multipleSelections } from './multiple-selections'
 import { mappedPositionAt } from './native-dom-selection'
@@ -220,23 +224,46 @@ const scrollerOf = (view: EditorView) =>
  */
 function placeWithoutDrawing(view: EditorView) {
   const { viewState } = view as unknown as {
-    viewState: { paddingTop: number } & Pick<EditorView, 'lineBlockAtHeight'>
+    viewState: { paddingTop: number } & Pick<
+      EditorView,
+      'lineBlockAt' | 'lineBlockAtHeight'
+    >
   }
   const scroller = scrollerOf(view)
   const height =
     scroller.getBoundingClientRect().top -
     view.contentDOM.getBoundingClientRect().top -
     viewState.paddingTop
-  const line = viewState.lineBlockAtHeight(height)
-  return { top: line.from, margin: line.top - height }
+  return placeAt(view, viewState, height)
+}
+
+/**
+ * The line at `height`, the top of what the pane shows, and the caret's line
+ * if the pane shows its start: the reader is there, as for `keepReading`.
+ */
+function placeAt(
+  view: EditorView,
+  heights: Pick<EditorView, 'lineBlockAt' | 'lineBlockAtHeight'>,
+  height: number,
+) {
+  const line = heights.lineBlockAtHeight(height)
+  const caret = heights.lineBlockAt(view.state.selection.main.head)
+  const below = caret.top - height
+  return {
+    top: line.from,
+    margin: line.top - height,
+    caret:
+      below >= 0 && below < scrollerOf(view).clientHeight
+        ? { line: caret.from, margin: below }
+        : null,
+  }
 }
 
 function placeOf(view: EditorView) {
   // Pending layout can move the scroller; measure before reading its offset.
   view.lineBlockAtHeight(0)
   const height = scrollerOf(view).getBoundingClientRect().top - view.documentTop
-  const line = view.lineBlockAtHeight(height)
-  return { top: line.from, margin: line.top - height }
+  return placeAt(view, view, height)
 }
 
 /** Properties whose transitions move or resize a pane, as when it slides in and widens. */
@@ -499,6 +526,15 @@ const featureExtensions = (
   const extensions = installed.map(({ extension }) => extension)
   // Cached renderers must see the fields installed with their input.
   return [extensions, formatted ? formattedRenderInputs.of(extensions) : []]
+}
+
+function formattedSpacing(lineHeight: number, paragraphSpacing: number) {
+  return [
+    formattedParagraphSpacing.of(paragraphSpacing),
+    EditorView.editorAttributes.of({
+      style: `--editor-line-height: ${lineHeight}`,
+    }),
+  ]
 }
 
 /** CodeMirror internal: lays out and draws what the viewport now shows. */
@@ -790,8 +826,24 @@ export function SourceEditor({
   const display = useRef(new Compartment())
   const findHighlights = useRef(new Compartment())
   // Later changes reconfigure the display compartment without a new editor.
-  const displayOptions = useRef({ markers, spellCheck, documentRevision })
-  displayOptions.current = { markers, spellCheck, documentRevision }
+  const [lineHeight] = useEditorPreference(editorPreferences.lineHeight)
+  const [paragraphSpacing] = useEditorPreference(
+    editorPreferences.paragraphSpacing,
+  )
+  const displayOptions = useRef({
+    markers,
+    spellCheck,
+    documentRevision,
+    lineHeight,
+    paragraphSpacing,
+  })
+  displayOptions.current = {
+    markers,
+    spellCheck,
+    documentRevision,
+    lineHeight,
+    paragraphSpacing,
+  }
   const find = useRef({
     active: findActive,
     query: findQuery,
@@ -1276,9 +1328,16 @@ export function SourceEditor({
     // A note that shrank since its view left still gets the place it kept.
     const place = bridge.place(editorPreferences.reopenPlace.get())
     const selection = place?.selection ?? bridge.selection()
-    const restore = place && keptPlaceScroll(place.top, place.margin)
+    // The line that stays still while the text above it is laid out again.
+    const still =
+      place && (place.caret ?? { line: place.top, margin: place.margin })
+    const restore = still && keptPlaceScroll(still.line, still.margin)
     // Until it gets there, a restored view's place is the one it kept.
-    shownPlace.current = place && { top: place.top, margin: place.margin }
+    shownPlace.current = place && {
+      top: place.top,
+      margin: place.margin,
+      caret: place.caret,
+    }
     // Where this view is, for the note to open there next time.
     // It is read from the view only when it is sent, not on every change.
     const reportPlace = (editor: EditorView) => {
@@ -1958,17 +2017,17 @@ export function SourceEditor({
       // The session takes no selection until the edit that got here returns.
       queueMicrotask(() => {
         const place = placeBeforeRedraw ?? shownPlace.current
-        if (place) bridge.keepPlace(view, place.top, place.margin)
+        if (place) bridge.keepPlace(view, place.top, place.margin, place.caret)
         retryBridge((retry) => retry + 1)
       })
     }
     const editor = new EditorView({
       parent: host.current,
-      ...(place
+      ...(still
         ? {
-            scrollTo: EditorView.scrollIntoView(place.top, {
+            scrollTo: EditorView.scrollIntoView(still.line, {
               y: 'start',
-              yMargin: place.margin,
+              yMargin: still.margin,
             }),
           }
         : {}),
@@ -2382,15 +2441,25 @@ export function SourceEditor({
                     revision: displayOptions.current.documentRevision,
                     tabId: document.tabId,
                   }),
+                  formattedSpacing(
+                    displayOptions.current.lineHeight,
+                    displayOptions.current.paragraphSpacing,
+                  ),
                 ]
               : EditorView.contentAttributes.of({ spellcheck: 'false' }),
           ),
           EditorView.updateListener.of((update) => {
-            if (update.docChanged && shownPlace.current)
-              shownPlace.current.top = update.changes.mapPos(
-                shownPlace.current.top,
-                1,
-              )
+            if (update.docChanged && shownPlace.current) {
+              const { top, margin, caret } = shownPlace.current
+              shownPlace.current = {
+                top: update.changes.mapPos(top, 1),
+                margin,
+                caret: caret && {
+                  ...caret,
+                  line: update.changes.mapPos(caret.line, 1),
+                },
+              }
+            }
             if (update.selectionSet) reportPlace(update.view)
             if (
               !update.transactions.length &&
@@ -3369,6 +3438,7 @@ export function SourceEditor({
           revision: documentRevision,
           tabId: document.tabId,
         }),
+        formattedSpacing(lineHeight, paragraphSpacing),
       ]),
     })
   }, [
@@ -3376,6 +3446,8 @@ export function SourceEditor({
     formatted,
     markers,
     spellCheck,
+    lineHeight,
+    paragraphSpacing,
     documentRevision,
     document.tabId,
   ])

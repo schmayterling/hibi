@@ -15,7 +15,7 @@ let
     owner = "hibigarden";
     repo = "docs";
     rev = lib.fileContents ../docs-revision;
-    hash = "sha256-MXxEF1NqTEXzNA6x4yyPSd7dZ4r5XfPYxmyFbmmovGA=";
+    hash = "sha256-sYbMdutLi6qYvhpUwT1RWTzjqVDBhW1Bzy7jwJgwGWw=";
   };
 
   mimeTypes = [

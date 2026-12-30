@@ -118,6 +118,7 @@ async function open(
     addon,
     code = addon && widgetAddon(presentation, addon),
     noAddons = false,
+    beforeOpening = async () => {},
   },
 ) {
   const folder = await mkdtemp(join(tmpdir(), 'hibi-widget-faults-'))
@@ -179,6 +180,7 @@ async function open(
     }).observe(document, { childList: true, subtree: true })
   })
   await waitForDocumentEditor(app, page, { timeout: 20000 })
+  await beforeOpening(page)
   await app.evaluate(({ dialog }, path) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
   }, file)
@@ -1114,13 +1116,41 @@ test('a source view that fails drawing what its own scroll brings in is named an
   await typingAndSavingWork(context, source, 'x')
 })
 
-for (const [presentation, headings, lateReading] of [
+/**
+ * Keeps the formatted view from parsing, as a slow machine does for a while:
+ * each parse ends after one step and its idle slices wait for the release.
+ */
+const holdParsing = (page) =>
+  page.evaluate(() => {
+    const idle = window.requestIdleCallback
+    const now = performance.now.bind(performance)
+    const held = []
+    let passed = 0
+    window.requestIdleCallback = (task, options) =>
+      /this\.run\(\)|runNear/.test(String(task))
+        ? 1e9 + held.push([task, options])
+        : idle.call(window, task, options)
+    performance.now = () => {
+      passed += 10
+      return now() + passed
+    }
+    window.releaseParsing = () => {
+      window.requestIdleCallback = idle
+      performance.now = () => now() + passed
+      for (const [task, options] of held.splice(0))
+        idle.call(window, task, options)
+    }
+  })
+
+for (const [presentation, headings, lateReading, unparsed] of [
   ['formatted', false],
   ['source', false],
   ['formatted', true],
   ['formatted', false, true],
+  ['formatted', true, false, 'since it opened'],
+  ['formatted', true, false, 'since the failure'],
 ])
-  test(`the rebuilt ${presentation} editor keeps the place being read${headings ? ' in a note with headings' : ''}${lateReading ? ' before older reading work finishes' : ''}`, {
+  test(`the rebuilt ${presentation} editor keeps the place being read${headings ? ' in a note with headings' : ''}${lateReading ? ' before older reading work finishes' : ''}${unparsed ? ` not parsed ${unparsed}` : ''}`, {
     timeout: 60000,
   }, async (t) => {
     const far = Array.from(
@@ -1132,6 +1162,7 @@ for (const [presentation, headings, lateReading] of [
       source,
       presentation,
       code: decorationsAddon(presentation),
+      ...(unparsed === 'since it opened' && { beforeOpening: holdParsing }),
     })
     await context.page.setViewportSize({ width: 1000, height: 720 })
     await opened(context, source, presentation)
@@ -1177,6 +1208,7 @@ for (const [presentation, headings, lateReading] of [
         ),
     )
     const before = await lineTop()
+    if (unparsed === 'since the failure') await holdParsing(context.page)
     if (lateReading)
       await context.page.evaluate(() => {
         const queue = window.queueMicrotask
@@ -1215,7 +1247,7 @@ for (const [presentation, headings, lateReading] of [
           const content = document.querySelector(`${pane} .cm-content`)
           if (!content || content === failed) return
           const line = [...content.querySelectorAll('.cm-line')].find((each) =>
-            each.textContent.startsWith('line 300'),
+            each.textContent.includes('line 300'),
           )
           if (line) painted.push(line.getBoundingClientRect().top)
         }).observe(pulse)
@@ -1245,6 +1277,12 @@ for (const [presentation, headings, lateReading] of [
         `bookmark moved ${before} to ${aligned}`,
       )
     }
+    if (unparsed) {
+      await context.page.evaluate(() => window.releaseParsing())
+      await context.page
+        .locator(`${context.pane} .hibi-lp-heading`, { hasText: 'line 300' })
+        .waitFor()
+    }
     const after = await lineTop(lateReading)
     if (lateReading)
       assert.ok(
@@ -1252,7 +1290,13 @@ for (const [presentation, headings, lateReading] of [
         'the delayed reading work ran',
       )
     t.diagnostic(`line moved ${before} to ${after}`)
-    assert.ok(Math.abs(after - before) < 60, `line moved ${before} to ${after}`)
+    // Formatting the text above the caret must not move the caret's line, but
+    // its own text sits a few pixels lower in a heading.
+    const limit = unparsed ? 8 : 60
+    assert.ok(
+      Math.abs(after - before) < limit,
+      `line moved ${before} to ${after}`,
+    )
     if (presentation === 'formatted') {
       await context.page.waitForFunction(() => window.paintedLine.length > 0)
       const painted = await context.page.evaluate(() => {
@@ -1260,11 +1304,44 @@ for (const [presentation, headings, lateReading] of [
         return window.paintedLine
       })
       assert.ok(
-        painted.every((top) => Math.abs(top - before) < 60),
+        painted.every((top) => Math.abs(top - before) < limit),
         `line painted ${before} at ${painted.join(', ')}`,
       )
     }
   })
+
+test('an edit moves the kept place once when an addon reads the layout during it', {
+  timeout: 60000,
+}, async (t) => {
+  const source = 'one\n\ntwo\n\nend'
+  // Reading the layout measures, and the view records its place in the new
+  // text before the editor's own listener hears of the edit.
+  const context = await open(t, {
+    source,
+    code: `export default (sdk) => ({ start(context) {
+      const { Prec } = sdk.codeMirror.state
+      const { EditorView } = sdk.codeMirror.view
+      context.editor.registerFormatted({ id: 'bad', create: () => Prec.highest(EditorView.updateListener.of((update) => {
+        if (update.docChanged) update.view.coordsAtPos(update.state.doc.length)
+      })) })
+    } })`,
+  })
+  await opened(context, source)
+  await context.page.evaluate((pane) => {
+    const view = document.querySelector(`${pane} .cm-content`).cmTile.root.view
+    view.focus()
+    view.dispatch({ selection: { anchor: view.state.doc.length } })
+  }, context.pane)
+  // A place moved twice is past the end of the text, which throws: the error
+  // fails this test once it ends.
+  await context.page.keyboard.press('Enter')
+  await context.page.keyboard.type('last')
+  await waitForAsync(
+    context.page,
+    async (expected) => (await window.hibi.getDocument()).markdown === expected,
+    `${source}\n\nlast`,
+  )
+})
 
 test('a focused rebuilt formatted editor keeps its place when lines change height', {
   timeout: 60000,
@@ -1296,7 +1373,7 @@ test('a focused rebuilt formatted editor keeps its place when lines change heigh
   await named(context, 'bad-ext.bad: decorations boom')
   await editorReady(context)
   // The rebuilt view holds its place until input; here it has focus, so
-  // CodeMirror holds its top line itself when line heights change.
+  // CodeMirror first holds its top line itself when line heights change.
   await context.page.waitForFunction((pane) => {
     const lines = [...document.querySelectorAll(`${pane} .cm-line`)]
     return (
@@ -1323,19 +1400,20 @@ test('a focused rebuilt formatted editor keeps its place when lines change heigh
         ),
     )
   await frames()
-  // The line at the pane's top, which the view holds.
-  const kept = await context.page.evaluate((pane) => {
-    const scroller = document.querySelector(pane)
-    const top = scroller.getBoundingClientRect().top
-    const line = [...scroller.querySelectorAll('.cm-line')].find(
-      (each) => each.getBoundingClientRect().bottom > top,
+  // The caret's line, which the view holds as any view does.
+  const caretLine = () =>
+    context.page.evaluate(
+      ({ pane, at }) => {
+        const scroller = document.querySelector(pane)
+        const view = scroller.querySelector('.cm-content').cmTile.root.view
+        return {
+          top: view.coordsAtPos(at).top - scroller.getBoundingClientRect().top,
+          scroll: scroller.scrollTop,
+        }
+      },
+      { pane: context.pane, at },
     )
-    return {
-      text: line.textContent,
-      top: line.getBoundingClientRect().top - top,
-      scroll: scroller.scrollTop,
-    }
-  }, context.pane)
+  const kept = await caretLine()
   await context.page.addStyleTag({
     content: `${context.pane} .cm-line { padding-bottom: 0.25px !important }`,
   })
@@ -1353,20 +1431,9 @@ test('a focused rebuilt formatted editor keeps its place when lines change heigh
   )
   await frames()
   await frames()
-  const after = await context.page.evaluate(
-    ({ pane, text }) => {
-      const scroller = document.querySelector(pane)
-      const line = [...scroller.querySelectorAll('.cm-line')].find(
-        (each) => each.textContent === text,
-      )
-      return (
-        line.getBoundingClientRect().top - scroller.getBoundingClientRect().top
-      )
-    },
-    { pane: context.pane, text: kept.text },
-  )
+  const after = await caretLine()
   assert.ok(
-    Math.abs(after - kept.top) < 1,
-    `${kept.text} moved ${kept.top} to ${after}`,
+    Math.abs(after.top - kept.top) < 1,
+    `the caret's line moved ${kept.top} to ${after.top}`,
   )
 })

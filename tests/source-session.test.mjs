@@ -124,12 +124,17 @@ test('a hidden pane keeps its top line mapped through the edits it has not shown
   source.bridge.setVisible(false)
   f.session.edit([{ from: 0, to: 0, insert: 'new\n' }], 'visual', 'prefix')
   // The view's own top line is still in the text it showed before the edit.
-  source.bridge.keepPlace(source.view, 400, -5)
+  source.bridge.keepPlace(source.view, 400, -5, { line: 500, margin: 280 })
   source.dispose()
-  const place = createSourceSession(f.session, 'source').place()
+  const next = createSourceSession(f.session, 'source'),
+    place = next.place()
   assert.equal(place.selection.main.head, 504)
   assert.equal(place.top, 404)
   assert.equal(place.margin, -5)
+  assert.deepEqual(place.caret, { line: 504, margin: 280 })
+  // A place kept without the caret's line does not get the last one's.
+  next.keepPlace(source.view, 404, -5)
+  assert.equal(next.place().caret, null)
   assert.deepEqual(f.errors, [])
   f.session.dispose()
 })

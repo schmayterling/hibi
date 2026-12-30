@@ -23,6 +23,48 @@ const disclosure = (name: string, content: Node['content']) =>
     element('summary', {}, [name]),
     ...(Array.isArray(content) ? content : [content ?? null]),
   ])
+// In attributes BBob writes the colon of file:, data: and a few others as %3A.
+// Escaping each % here lets renderBBCode decode that and nothing else.
+const linked =
+  (scheme: string): Tags[string] =>
+  (node, { render }) => {
+    const address = String(argument(node) || render(node.content ?? []))
+    const href = scheme + address.replaceAll('%', '%25')
+    return element('a', { href }, node.content)
+  }
+
+const children = (node: Node) => [node.content ?? []].flat()
+/**
+ * The items of a list with both [li] and [*], or of a [list] with an [li].
+ * Null for any other list. An item runs to its closing tag or to the next item.
+ */
+function mixedItems(list: Node) {
+  const kinds = new Set(list.tag === 'list' ? ['*'] : [])
+  const items: ReturnType<typeof children> = []
+  let open = items
+  let closed = false
+  const add = (node: (typeof items)[number]) => {
+    if (typeof node === 'object' && (node?.tag === 'li' || node?.tag === '*')) {
+      kinds.add(node.tag)
+      open = []
+      closed = false
+      items.push(element('li', {}, open))
+      children(node).forEach(add)
+      closed = Boolean(node.end)
+      return
+    }
+    // A line break after a closed item goes into it, or it would show.
+    if (closed && (typeof node !== 'string' || node.trim())) open = items
+    open.push(node)
+  }
+  for (const node of children(list)) {
+    if (typeof node === 'string' && node.startsWith('*')) {
+      add(element('*', {}, []))
+      open.push(node.slice(1))
+    } else add(node)
+  }
+  return kinds.size > 1 ? items : null
+}
 
 // osu! reads a size as a percentage from 30 to 200, or as one of these
 // words. BBob reads other numbers as tenths of the normal size.
@@ -50,6 +92,8 @@ const tags = preset.extend((defaults) => {
       ? Rest
       : never
   ) => {
+    const items = mixedItems(node)
+    if (items) return element(tag, {}, items)
     const content = Array.isArray(node.content) ? node.content : []
     // BBob's [list] starts an item at [*], or at text that starts with *.
     const starred = content.some((item) => {
@@ -94,9 +138,15 @@ const tags = preset.extend((defaults) => {
         quoted,
       ])
     },
-    email: (node, { render }) => {
-      const address = argument(node) ?? render(node.content ?? [])
-      return element('a', { href: `mailto:${address}` }, node.content)
+    url: linked(''),
+    email: linked('mailto:'),
+    list: (node, data, options) => {
+      const items = mixedItems(node)
+      if (!items) return list(node, data, options)
+      return {
+        ...list({ ...node, content: [] }, data, options),
+        content: items,
+      }
     },
     ul: (node, data, options) => listOf('ul', node, data, options),
     ol: (node, data, options) => listOf('ol', node, data, options),
@@ -121,6 +171,7 @@ export function renderBBCode(source: string) {
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
+  // BBob writes a [*] that is not an item as the tag <*>. Show it as text.
   const clean = DOMPurify.sanitize(
     html(escaped, [tags()], {
       onlyAllowTags: [
@@ -158,7 +209,7 @@ export function renderBBCode(source: string) {
         'td',
       ],
       contextFreeTags: ['code'],
-    }),
+    }).replace(/<\*[^>]*>/g, '[*]'),
     {
       ALLOWED_TAGS: [
         'strong',
@@ -192,12 +243,9 @@ export function renderBBCode(source: string) {
   )
   const document = new DOMParser().parseFromString(clean, 'text/html')
   for (const link of document.querySelectorAll('a[href]')) {
-    let href = unescapeSource(link.getAttribute('href') ?? '')
-    try {
-      href = decodeURIComponent(href)
-    } catch {
-      /* Keep malformed escapes inert. */
-    }
+    const href = unescapeSource(
+      decodeURIComponent(link.getAttribute('href') ?? ''),
+    )
     if (/^(?:https?:\/\/|mailto:|#)/i.test(href))
       link.setAttribute('href', href)
     else link.removeAttribute('href')

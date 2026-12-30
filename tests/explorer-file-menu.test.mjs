@@ -23,7 +23,6 @@ test('the file menu opens a note to the right and shows a file in the file manag
   await writeFile(join(root, 'b.md'), 'note b')
   await writeFile(join(root, 'c.md'), 'note c')
   await writeFile(join(temp, 'outside.md'), 'outside')
-  await symlink(join(temp, 'outside.md'), join(root, 'linked.md'))
   const app = await electron.launch({
     args: [resolve('.'), `--user-data-dir=${join(temp, 'profile')}`],
   })
@@ -151,7 +150,14 @@ test('the file menu opens a note to the right and shows a file in the file manag
 
   await t.test(
     'a link inside the workspace to a file outside it is refused',
-    async () => {
+    async (t) => {
+      try {
+        await symlink(join(temp, 'outside.md'), join(root, 'linked.md'))
+      } catch (error) {
+        if (process.platform === 'win32' && error.code === 'EPERM')
+          return t.skip('Windows symbolic links require privileges')
+        throw error
+      }
       await assert.rejects(reveal('linked.md'), /symbolic link/)
       assert.equal(
         (await app.evaluate(() => globalThis.revealedItems)).length,

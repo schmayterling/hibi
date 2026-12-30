@@ -857,8 +857,9 @@ test('changing paragraph spacing redraws the view without parsing the note again
           .map((line) => line.getBoundingClientRect().height)
       const mount = async (doc) => {
         await preview.mount(doc, { width: 800, height: 600 })
+        // Asking for frames here would leave no idle time to parse the rest in.
         while (!preview.covered(0, doc.length))
-          await new Promise(requestAnimationFrame)
+          await new Promise((resolve) => requestIdleCallback(resolve))
         await preview.settle()
       }
       await mount(long)

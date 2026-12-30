@@ -366,6 +366,22 @@ test('tasks, entities, alerts, html blocks and images keep the rich view’s sty
   }
 })
 
+/**
+ * The view has parsed its viewport and resolved every image it drew there. A
+ * slow machine parses the start of a note after the frames `settle` waits for.
+ */
+const mediaDrawn = () =>
+  harness.waitForFunction(() => {
+    const preview = window.livePreview
+    const { from, to } = preview.view().viewport
+    const images = [...document.querySelectorAll('.document-media img')]
+    return (
+      preview.covered(from, to) &&
+      images.length > 0 &&
+      images.every((image) => image.hasAttribute('src'))
+    )
+  })
+
 test('20,000 images resolve only the media in view', {
   timeout: 90000,
 }, async () => {
@@ -373,20 +389,21 @@ test('20,000 images resolve only the media in view', {
     { length: 20000 },
     (_, i) => `![image ${i}](image-${i}.png)`,
   ).join('\n\n')
-  const opened = await harness.evaluate(async (doc) => {
+  await harness.evaluate(async (doc) => {
+    window.formattedBlocks.media.requests.length = 0
+    await window.livePreview.mount(doc, { width: 800, height: 600 })
+  }, doc)
+  await mediaDrawn()
+  const opened = await harness.evaluate(() => {
     const { media } = window.formattedBlocks
     const preview = window.livePreview
-    media.requests.length = 0
-    await preview.mount(doc, { width: 800, height: 600 })
-    await preview.settle()
-    await new Promise((resolve) => setTimeout(resolve))
     const opened = media.requests.length
     media.requests.length = 0
-    const view = preview.view()
-    window.middle = view.state.doc.lineAt(Math.floor(doc.length / 2))
+    const { doc } = preview.view().state
+    window.middle = doc.lineAt(Math.floor(doc.length / 2))
     preview.scrollTo(window.middle.from)
     return opened
-  }, doc)
+  })
   // A far jump formats once the block scan and parse reach the new viewport.
   await harness.waitForFunction(
     () => {
@@ -426,17 +443,18 @@ test('20,000 images resolve only the media in view', {
 test('drawn media resolve again for a new revision without being redrawn', {
   timeout: 60000,
 }, async () => {
-  const result = await harness.evaluate(async () => {
-    const { media, setRevision } = window.formattedBlocks
-    const preview = window.livePreview
-    await preview.mount(
+  await harness.evaluate(() =>
+    window.livePreview.mount(
       Array.from({ length: 5 }, (_, i) => `![image ${i}](image-${i}.png)`).join(
         '\n\n',
       ),
       { width: 800, height: 600 },
-    )
-    await preview.settle()
-    await new Promise((resolve) => setTimeout(resolve))
+    ),
+  )
+  await mediaDrawn()
+  const result = await harness.evaluate(async () => {
+    const { media, setRevision } = window.formattedBlocks
+    const preview = window.livePreview
     const images = [...document.querySelectorAll('.document-media img')]
     media.requests.length = 0
     media.revisions.length = 0

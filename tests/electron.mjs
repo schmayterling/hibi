@@ -336,11 +336,18 @@ export function showElectronTestWindows({ app, BrowserWindow }) {
   const show = (window) => {
     if (closing.has(window) || window.isDestroyed() || revealed.has(window))
       return
-    if (window.webContents.getURL().startsWith('hibi-analysis:')) return
-    window.setFocusable(true)
-    window.show()
-    window.focus()
-    revealed.add(window)
+    try {
+      if (window.webContents.getURL().startsWith('hibi-analysis:')) return
+      window.setFocusable(true)
+      window.show()
+      window.focus()
+      revealed.add(window)
+    } catch (error) {
+      // A test's destroy() arrives as an inspector interrupt, so it can land
+      // between any two of these calls. Uncaught, Electron's error box would
+      // block the main process.
+      if (!window.isDestroyed()) throw error
+    }
   }
   const watch = (window) => {
     window.on('close', () => closing.add(window))

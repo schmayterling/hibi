@@ -39,7 +39,7 @@ jobs:
           node-version-file: .nvmrc
           cache: ${{ inputs.clean != true && 'npm' || '' }}
       - run: npm ci --ignore-scripts
-      - uses: CodSpeedHQ/action@821a40cd6c80e3cfe387caf55668287addd808da # v5.5.0
+      - uses: CodSpeedHQ/action@b1f28b5eccf7cb5bfe6a2a89cb3053eb67f1150c # v5.8.0
         with:
           mode: simulation
           run: npm run bench

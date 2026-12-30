@@ -407,6 +407,38 @@ test('ten autosaves during one stalled first resolution keep one real filesystem
   assert.equal(peak, 1)
 })
 
+test('a file change during the resolution after a rename keeps the image shown', async (t) => {
+  const f = await fixture(t)
+  let shown
+  f.observe('assets/x.gif', (media) => {
+    shown = media
+  })
+  await f.flush()
+  const previous = shown.url
+  const stat = fs.stat
+  const started = Promise.withResolvers()
+  const gate = Promise.withResolvers()
+  t.mock.method(fs, 'stat', async (...args) => {
+    started.resolve()
+    await gate.promise
+    return stat(...args)
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  })
+  f.scope.note = join(f.root, 'renamed.md')
+  f.relocated()
+  await started.promise
+  // The watcher reports the rename itself, which names no image.
+  f.emit({ kind: 'content', paths: ['renamed.md'] })
+  gate.resolve()
+  await f.flush()
+  assert.equal(shown?.kind, 'image')
+  assert.notEqual(shown.url, previous)
+})
+
 test('scope changes during document open leave old-revision views alone', async (t) => {
   const f = await fixture(t)
   const updates = []

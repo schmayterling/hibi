@@ -14,6 +14,77 @@ import { waitForAsync } from './poll.mjs'
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
 const redo = process.platform === 'win32' ? 'Control+y' : `${mod}+Shift+z`
 
+for (const [name, text] of [
+  ['range', 'plain'],
+  ['caret', ''],
+])
+  test(`a code index reply preserves a native ${name} before selectionchange`, async (t) => {
+    const profile = await mkdtemp(join(tmpdir(), 'hibi-index-selection-'))
+    const file = join(profile, 'note.md')
+    const source = '## alpha\n\nplain **bold**'
+    await writeFile(file, source)
+    const app = await electron.launch({
+      args: [resolve('.'), `--user-data-dir=${profile}`],
+    })
+    t.after(async () => {
+      await app.close()
+      await rm(profile, { recursive: true, force: true })
+    })
+    const page = await app.firstWindow()
+    await waitForFormattedEditor(app, page)
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true })
+    // Hold the real index reply so it can arrive between the DOM pick and its event.
+    await page.evaluate(() => {
+      window.Worker = class extends Worker {
+        set onmessage(receive) {
+          super.onmessage = (event) => {
+            if (event.data?.type === 'boundaries' && event.data.code)
+              window.deliverIndex = () => receive(event)
+            else receive(event)
+          }
+        }
+      }
+    })
+    await app.evaluate(({ dialog }, file) => {
+      dialog.showOpenDialog = async () => ({
+        canceled: false,
+        filePaths: [file],
+      })
+    }, file)
+    await openInDocumentEditor(app, page, () => clickMenu(app, 'Open…'))
+    await page.waitForFunction(() => {
+      const root = document.activeElement
+      if (!window.deliverIndex || !root.matches('.rich-pane .cm-content'))
+        return false
+      const { state } = root.cmTile.root.view
+      return state.selection.main.head === state.doc.length
+    })
+    const anchor = source.indexOf('plain')
+    const head = anchor + text.length
+    const selected = await page.evaluate(
+      ({ anchor, head }) => {
+        const { view } = document.activeElement.cmTile.root
+        view.dispatch({ selection: { anchor: 0 } })
+        const start = view.domAtPos(anchor)
+        const end = view.domAtPos(head)
+        getSelection().setBaseAndExtent(
+          start.node,
+          start.offset,
+          end.node,
+          end.offset,
+        )
+        window.deliverIndex()
+        return {
+          text: getSelection().toString(),
+          selection: view.state.selection.main.toJSON(),
+        }
+      },
+      { anchor, head },
+    )
+    assert.deepEqual(selected, { text, selection: { anchor, head } })
+  })
+
 // Each range is picked between two points given as [word, offset in word].
 const cases = [
   {

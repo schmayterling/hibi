@@ -461,6 +461,27 @@ test("a line lined up with another pane keeps still through new heights, not the
   assert.equal(pane.scrollTop, 540)
 })
 
+test('a line lined up with another pane keeps its middle when its text is drawn taller', async (t) => {
+  const { view, pane } = topReader(t)
+  globalThis.HTMLElement = class {}
+  t.after(() => {
+    delete globalThis.HTMLElement
+  })
+  view.hasFocus = false
+  view.contentDOM.ownerDocument = { activeElement: null }
+  let height = 16
+  view.dom.ownerDocument.createRange = () => ({
+    setStart() {},
+    setEnd() {},
+    getClientRects: () => [{ top: 300, bottom: 300 + height, height }],
+  })
+  holdLinedUp(view, 200, 300)
+  keepReading(view)
+  height = 30
+  await Promise.resolve()
+  assert.equal(pane.scrollTop, 507)
+})
+
 test('a line lined up with another pane stops being held once its view takes focus', async (t) => {
   const { view, pane, lower } = linedUp(t)
   keepReading(view)

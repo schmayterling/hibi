@@ -106,14 +106,14 @@
     "tinybench": "6.2.3",
     "typescript": "7.0.2",
     "unzipper": "0.12.5",
-    "vite": "7.3.8",
+    "vite": "7.3.7",
     "vitest": "4.1.12",
     "yaml": "2.9.1"
   },
   "overrides": {
     "lodash-es": "4.18.1",
     "cross-spawn": "7.1.2",
-    "minimatch": "11.0.13",
+    "minimatch": "11.0.25",
     "semver@7": "7.8.6",
     "@electron/asar": "4.3.4",
     "@electron/universal": "3.0.6",

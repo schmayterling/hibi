@@ -311,6 +311,22 @@ test('tags and graph plugins browse/open notes, honor drafts, and clean up when 
   await page.evaluate(() => {
     window.graphCameraSamples = []
     window.graphCameraComplete = false
+    // The camera moves by elapsed time, so a slow machine can draw too few
+    // frames of a move to tell it from a jump. Here no frame adds over 16 ms.
+    const realNow = performance.now.bind(performance)
+    const realFrame = window.requestAnimationFrame
+    let frameAt = realNow()
+    let clock = frameAt
+    const elapsed = (now) => clock + Math.min(16, Math.max(0, now - frameAt))
+    performance.now = () => elapsed(realNow())
+    window.requestAnimationFrame = (callback) =>
+      realFrame.call(window, (now) => {
+        if (now > frameAt) {
+          clock = elapsed(now)
+          frameAt = now
+        }
+        callback(clock)
+      })
     const started = performance.now()
     let changedAt = null
     const sample = () => {
@@ -330,7 +346,11 @@ test('tags and graph plugins browse/open notes, honor drafts, and clean up when 
         (changedAt === null || performance.now() - changedAt < 400)
       )
         requestAnimationFrame(sample)
-      else window.graphCameraComplete = true
+      else {
+        performance.now = realNow
+        window.requestAnimationFrame = realFrame
+        window.graphCameraComplete = true
+      }
     }
     requestAnimationFrame(sample)
   })

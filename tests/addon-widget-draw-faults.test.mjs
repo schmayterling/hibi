@@ -1310,6 +1310,39 @@ for (const [presentation, headings, lateReading, unparsed] of [
     }
   })
 
+test('an edit moves the kept place once when an addon reads the layout during it', {
+  timeout: 60000,
+}, async (t) => {
+  const source = 'one\n\ntwo\n\nend'
+  // Reading the layout measures, and the view records its place in the new
+  // text before the editor's own listener hears of the edit.
+  const context = await open(t, {
+    source,
+    code: `export default (sdk) => ({ start(context) {
+      const { Prec } = sdk.codeMirror.state
+      const { EditorView } = sdk.codeMirror.view
+      context.editor.registerFormatted({ id: 'bad', create: () => Prec.highest(EditorView.updateListener.of((update) => {
+        if (update.docChanged) update.view.coordsAtPos(update.state.doc.length)
+      })) })
+    } })`,
+  })
+  await opened(context, source)
+  await context.page.evaluate((pane) => {
+    const view = document.querySelector(`${pane} .cm-content`).cmTile.root.view
+    view.focus()
+    view.dispatch({ selection: { anchor: view.state.doc.length } })
+  }, context.pane)
+  // A place moved twice is past the end of the text, which throws: the error
+  // fails this test once it ends.
+  await context.page.keyboard.press('Enter')
+  await context.page.keyboard.type('last')
+  await waitForAsync(
+    context.page,
+    async (expected) => (await window.hibi.getDocument()).markdown === expected,
+    `${source}\n\nlast`,
+  )
+})
+
 test('a focused rebuilt formatted editor keeps its place when lines change height', {
   timeout: 60000,
 }, async (t) => {

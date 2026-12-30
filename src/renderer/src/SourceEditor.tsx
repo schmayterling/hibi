@@ -732,7 +732,10 @@ export function SourceEditor({
   // A hidden view's layout goes stale, and a pane that hides can already be
   // relaid out when its effects run, so a view keeps the place it last showed.
   const shown = useRef(false)
-  const shownPlace = useRef<ReturnType<typeof placeOf> | null>(null)
+  // `doc` is the text its positions are in.
+  const shownPlace = useRef<
+    (ReturnType<typeof placeOf> & { doc: Text }) | null
+  >(null)
   // Effects follow the actual view, which mounts after source preparation.
   const [mountedView, setMountedView] = useState<EditorView | null>(null)
   const [installedExtensions, setInstalledExtensions] = useState<{
@@ -1308,6 +1311,7 @@ export function SourceEditor({
       top: place.top,
       margin: place.margin,
       caret: place.caret,
+      doc: preparedText.text,
     }
     // Where this view is, for the note to open there next time.
     // It is read from the view only when it is sent, not on every change.
@@ -1320,7 +1324,7 @@ export function SourceEditor({
     }
     const record = (editor: EditorView) => {
       if (shown.current && editor.inView && !restore?.pending()) {
-        shownPlace.current = placeOf(editor)
+        shownPlace.current = { ...placeOf(editor), doc: editor.state.doc }
         reportPlace(editor)
       }
     }
@@ -2416,9 +2420,15 @@ export function SourceEditor({
               : EditorView.contentAttributes.of({ spellcheck: 'false' }),
           ),
           EditorView.updateListener.of((update) => {
-            if (update.docChanged && shownPlace.current) {
+            // A listener before this one can measure, which records the place
+            // in the new text already.
+            if (
+              update.docChanged &&
+              shownPlace.current?.doc === update.startState.doc
+            ) {
               const { top, margin, caret } = shownPlace.current
               shownPlace.current = {
+                doc: update.state.doc,
                 top: update.changes.mapPos(top, 1),
                 margin,
                 caret: caret && {

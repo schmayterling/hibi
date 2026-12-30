@@ -104,15 +104,9 @@ export type AutosaveResult = {
 }
 /** Held: a program had the file open. Autosave tries again; the text is kept. */
 export type AutosaveReply =
-  | AutosaveResult
-  | { status: 'held'; document: null; message?: string }
+  AutosaveResult | { status: 'held'; document: null; message?: string }
 export type DocumentCommand =
-  | 'new'
-  | 'open'
-  | 'save'
-  | 'saveAs'
-  | 'undo'
-  | 'redo'
+  'new' | 'open' | 'save' | 'saveAs' | 'undo' | 'redo'
 
 export type AppInfo = {
   version: string

@@ -33,7 +33,7 @@ buildNpmPackage {
   src = lib.cleanSource ./..;
 
   nodejs = nodejs_24;
-  npmDepsHash = "sha256-JJLcLzGRy3gJixaGWWJXbfp8oEkldN9GlPiO9uF8Vto=";
+  npmDepsHash = "sha256-fsRmTvFdp5Wxd7+2RuhElDZgFWJvuBeDMTPH6VLhuyo=";
   # npmConfigHook runs `npm rebuild`, which fires the root postinstall
   # (install-electron downloads -> fetch failed). Skip it; deps are prebuilt.
   npmRebuildFlags = [ "--ignore-scripts" ];

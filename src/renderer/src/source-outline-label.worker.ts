@@ -15,8 +15,7 @@ export type OutlineLabelConfig = {
   disabled: readonly string[]
 }
 export type OutlineLabelReply =
-  | { result: SourceOutlineLabelResult }
-  | { error: string }
+  { result: SourceOutlineLabelResult } | { error: string }
 
 // Let Marked parse shallow siblings in one pass. At the stack limit, resume
 // the parent by replaying it with the child's cached tokens and lexer state.

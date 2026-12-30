@@ -34,13 +34,20 @@ jobs:
       - name: temporary launch probe
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          out=$(nix build --no-link --print-out-paths .#hibi)
-          mkdir -p /tmp/probe
-          xvfb-run -a "$out/bin/hibi" --user-data-dir=/tmp/probe --remote-debugging-port=9333 > /tmp/probe.log 2>&1 &
-          for i in $(seq 1 60); do
-            if curl -fs http://127.0.0.1:9333/json/list | grep -q '"type": "page"'; then break; fi
-            sleep 1
+          new=$(nix build --no-link --print-out-paths .#hibi)
+          old=$(nix build --no-link --print-out-paths --accept-flake-config github:schmayterling/hibi/6130deb4d2785bdba2ce223add188a57750efb4d#hibi)
+          port=9333
+          for out in "$old" "$new"; do
+            port=$((port + 1)); dir=$(mktemp -d)
+            echo "PROBE package $out"
+            for lib in libGLESv2.so libEGL.so hibi; do
+              echo "PROBE rpath $lib $(nix run nixpkgs#patchelf -- --print-rpath "$out/share/hibi/$lib" | tr ':' '\n' | grep -E 'gl|GL|mesa' | tr '\n' ' ')"
+            done
+            timeout -k 5 45 xvfb-run -a "$out/bin/hibi" --user-data-dir="$dir" --remote-debugging-port=$port > "$dir.log" 2>&1 &
+            for i in $(seq 1 40); do
+              if curl -fs http://127.0.0.1:$port/json/list | grep -q '"type": "page"'; then break; fi
+              sleep 1
+            done
+            echo "PROBE $(curl -fs http://127.0.0.1:$port/json/version | grep -o 'Electron/[0-9.]*') page $(curl -fs http://127.0.0.1:$port/json/list | grep -c '"type": "page"')"
+            echo "PROBE libGL errors $(grep -c 'Could not dlopen libGL' "$dir.log")"; head -4 "$dir.log"
           done
-          echo "PROBE version"; curl -fs http://127.0.0.1:9333/json/version || true
-          echo "PROBE pages"; curl -fs http://127.0.0.1:9333/json/list || true
-          echo "PROBE log"; tail -30 /tmp/probe.log

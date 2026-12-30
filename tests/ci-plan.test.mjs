@@ -1050,18 +1050,21 @@ test('a file that runs past its time is stopped and named, and every other file 
     'tests/file-limit.mjs': '',
     'tests/electron.mjs': "export const later = () => import('playwright')",
     // Starts a process that outlives it in its group, as Electron's launcher
-    // does, then leaves.
+    // does, then leaves. Windows can't prove whose a child is when a look saw
+    // its parent only before its birth, and the spin is stopped before the next
+    // look, so there this parent and the daemon's stay until they're stopped.
     'tests/leader.cjs': `const { spawn } = require('node:child_process')
 const helper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
 require('node:fs').writeFileSync(\`\${process.env.HELD}/helper\`, String(helper.pid))
-setTimeout(() => process.exit(0), 1500)
+setTimeout(() => process.exit(0), process.platform === 'win32' ? 60000 : 1500)
 `,
     // Starts a process in a new session and leaves at once, as a crash
     // handler's launcher does: its child belongs to no one but init.
     'tests/daemon.cjs': `const { spawn } = require('node:child_process')
 const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' })
 require('node:fs').writeFileSync(\`\${process.env.HELD}/daemon\`, String(child.pid))
-process.exit(0)
+if (process.platform === 'win32') setTimeout(() => process.exit(0), 60000)
+else process.exit(0)
 `,
     // Starts processes in groups of their own while it's being stopped.
     'tests/breeder.cjs': `const { spawn } = require('node:child_process')

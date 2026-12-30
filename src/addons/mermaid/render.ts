@@ -16,12 +16,15 @@ const options = {
   images: false,
 } satisfies RenderOptions
 
-const sanitize = (svg: string) =>
-  DOMPurify.sanitize(svg, {
+function sanitize(svg: string) {
+  const fragment = DOMPurify.sanitize(svg, {
     USE_PROFILES: { svg: true, svgFilters: true },
     FORBID_TAGS: ['foreignObject', 'a', 'image'],
     RETURN_DOM_FRAGMENT: true,
   })
+  if (!fragment) throw new Error('This diagram could not be displayed.')
+  return fragment
+}
 
 function diagramType(engine: Engine, source: string) {
   try {

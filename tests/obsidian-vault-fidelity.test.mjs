@@ -236,13 +236,19 @@ test('obsidian vault fidelity through real desktop operations', async (t) => {
     'table view metadata stays outside vault',
     async ({ result }) => {
       await openNote('table.md')
-      const cell = page.locator('.hibi-lp-table th').first()
-      await cell.scrollIntoViewIfNeeded()
-      const { width, height } = await cell.boundingBox()
-      await cell.hover({ position: { x: width - 2, y: height / 2 } })
+      // The pane's delayed width change can move the handle between hover and mouse-down.
+      await page.waitForFunction(() => {
+        const pane = document.querySelector('.mode-normal .rich-pane')
+        return pane?.getAnimations().length === 0
+      })
+      const handle = page
+        .locator('.hibi-lp-table th')
+        .first()
+        .getByRole('separator', { name: 'Resize column', exact: true })
+      await handle.hover()
       await page.locator('.hibi-lp-table[data-table-resize="column"]').waitFor()
-      const box = await cell.boundingBox()
-      const x = box.x + box.width - 2
+      const box = await handle.boundingBox()
+      const x = box.x + box.width / 2
       const y = box.y + box.height / 2
       await page.mouse.down()
       for (let step = 1; step <= 4; step++)

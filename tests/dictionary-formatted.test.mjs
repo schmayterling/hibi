@@ -40,7 +40,8 @@ async function launch(t, files, { held = false } = {}) {
   })
   const page = await app.firstWindow()
   page.setDefaultTimeout(10000)
-  await waitForDocumentEditor(app, page)
+  // Starting the app isn't one of the interactions that default is for.
+  await waitForDocumentEditor(app, page, { timeout: 30000 })
   // Background addons start from an idle callback with a 1 s timeout; held,
   // they wait for `heldStarts`. The script reaches the window from its next load.
   if (held) {
@@ -60,7 +61,7 @@ async function launch(t, files, { held = false } = {}) {
         delay === 5000 ? 0 : timeout(callback, delay, ...rest)
     })
     await page.reload()
-    await waitForDocumentEditor(app, page)
+    await waitForDocumentEditor(app, page, { timeout: 30000 })
   }
   // Its manifest binds the shortcut, even before it starts in the background.
   await waitForAddonShortcut(page, 'dictionary.synonyms')

@@ -29,7 +29,10 @@ import {
 import { formattedRegistry } from '../../src/renderer/src/formatted-registry'
 import { formattedSelectionPreview } from '../../src/renderer/src/formatted-selection-text'
 import { formattedSyntax } from '../../src/renderer/src/formatted-syntax'
-import { livePreview } from '../../src/renderer/src/live-preview'
+import {
+  formattedParagraphSpacing,
+  livePreview,
+} from '../../src/renderer/src/live-preview'
 
 /** Formatted-view harness: the editor pane layout of the app around a read-only live preview. */
 const probe: ChunkedMarkdownProbe = {
@@ -68,6 +71,9 @@ function applyHistory(command: typeof undo) {
 let revisionLayouts = 0
 const documentRevision = new Compartment()
 const frontmatterSlot = new Compartment()
+/** The removed rich view, whose drawing the goldens keep, spaced paragraphs 16px apart. */
+const richParagraphSpacing = 16
+const spacingSlot = new Compartment()
 const revisionOf = (revision: number, tabId: string | null = null) =>
   formattedDocument.of({ revision, tabId })
 
@@ -219,6 +225,7 @@ Object.assign(window, {
           doc,
           extensions: [
             livePreview(syntax),
+            spacingSlot.of(formattedParagraphSpacing.of(richParagraphSpacing)),
             frontmatterSlot.of(withFrontmatter ? frontmatter.extension : []),
             withHistory ? history() : [],
             withReferences
@@ -256,6 +263,10 @@ Object.assign(window, {
         effects: frontmatterSlot.reconfigure(
           enabled ? frontmatter.extension : [],
         ),
+      }),
+    setParagraphSpacing: (space: number) =>
+      view?.dispatch({
+        effects: spacingSlot.reconfigure(formattedParagraphSpacing.of(space)),
       }),
     /** An external canonical edit mirrored to the formatted surface. */
     edit(from: number, to: number, insert: string, addon = false) {

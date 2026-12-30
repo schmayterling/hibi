@@ -473,7 +473,7 @@ test('quit never waits on Chromium web-only database writes', {
   for (const feature of ['DIPS', 'DeclarativePerformanceObserver'])
     assert.ok(disabled.includes(feature), disabled.join())
   // Features the launcher disabled stay disabled.
-  assert.ok(disabled.includes('Translate'), disabled.join())
+  assert.ok(disabled.includes('PaintHolding'), disabled.join())
   // The script API is separate from Chromium's declared reports.
   assert.equal(
     await page.evaluate(

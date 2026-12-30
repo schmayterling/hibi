@@ -745,7 +745,10 @@ export function Sidebar({
                           rowWindow.reveal(index)
                         }}
                         onClick={(event) => {
-                          if (disabled || pending) return
+                          const togglesFolder = !!item.children && collapsible
+                          // Expanding a folder opens nothing, so it need not
+                          // wait for the tree, as with the arrow keys.
+                          if ((disabled || pending) && !togglesFolder) return
                           if (picked) {
                             if (event.shiftKey)
                               return selectRange(item.id, picked[0] ?? item.id)
@@ -754,7 +757,7 @@ export function Sidebar({
                             anchor.current = item.id
                             choose([item.id])
                           }
-                          if (item.children && collapsible) toggle(item.id)
+                          if (togglesFolder) toggle(item.id)
                           else onSelect(item.id)
                         }}
                         onKeyUp={(event) => {

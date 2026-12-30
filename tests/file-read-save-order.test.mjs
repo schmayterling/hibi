@@ -3,6 +3,7 @@ import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import test from 'node:test'
 import { build } from 'esbuild'
+import { BRIEF_RENAME } from '../src/main/atomic-rename.ts'
 
 const bundle = await build({
   stdin: {
@@ -139,6 +140,22 @@ test('external in-place changes still fail the stable-read guard', async () => {
   h.files.get('/notes/saved.md').ctimeMs++
   await assert.rejects(reader.next(), /The file changed while opening/)
   await h.writeText('/notes/saved.md', '# after failed read')
+})
+
+test('saving preserves a same-size outside edit with the original modification time', async () => {
+  const h = runtime()
+  const path = '/notes/saved.md'
+  async function* staged() {
+    yield Buffer.from('# my draft')
+    const file = h.files.get(path)
+    file.bytes = Buffer.from('# external')
+    file.ctimeMs++
+  }
+  await assert.rejects(
+    h.writeText(path, staged(), false, undefined, BRIEF_RENAME),
+    { code: 'ECHANGED' },
+  )
+  assert.equal(h.files.get(path).bytes.toString(), '# external')
 })
 
 test('a failed file open releases its path for the next save', async () => {

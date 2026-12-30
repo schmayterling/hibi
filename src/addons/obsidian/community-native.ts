@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { app } from 'electron'
 import { manualFetch } from '../../main/manual-fetch'
 import { CommunityService } from './community'
+import { desktopWorkspaceState } from './desktop-access'
 
 let service: CommunityService | undefined
 const active = new Map<
@@ -75,14 +76,9 @@ export async function communityAction(
 ) {
   if (action === 'cancel') return cancelCommunityRequest(input)
   if (action === 'installed') {
-    const [
-      { obsidianGlobalStore },
-      { themeInventory },
-      { desktopWorkspaceState },
-    ] = await Promise.all([
+    const [{ obsidianGlobalStore }, { themeInventory }] = await Promise.all([
       import('./native'),
       import('../obsidian-themes/inventory'),
-      import('./desktop-native'),
     ])
     const [{ store }, themes] = await Promise.all([
       obsidianGlobalStore(),

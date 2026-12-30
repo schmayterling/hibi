@@ -125,7 +125,7 @@ import {
   hasEditorInteractionProviders,
   onEditorInteractionProvidersChanged,
 } from './editor-interaction-presence'
-import { editorPreferences } from './editor-preferences'
+import { editorPreferences, useEditorPreference } from './editor-preferences'
 import { editorViewRegistry } from './editor-view-api'
 import type { FindMove, FindStatus } from './FindBar'
 import { flavorSyntax } from './flavor-syntax'
@@ -148,7 +148,11 @@ import { formattedLiteralEdits } from './formatted-source-edits'
 import { formattedSyntax, restoredOpening } from './formatted-syntax'
 import { tabIndent } from './indentation'
 import { LikelyAddonError } from './likely-addons'
-import { formattedTabIndents, livePreview } from './live-preview'
+import {
+  formattedParagraphSpacing,
+  formattedTabIndents,
+  livePreview,
+} from './live-preview'
 import { mountedDocumentEdits } from './mounted-document-edits'
 import { multipleSelections } from './multiple-selections'
 import { mappedPositionAt } from './native-dom-selection'
@@ -501,6 +505,15 @@ const featureExtensions = (
   return [extensions, formatted ? formattedRenderInputs.of(extensions) : []]
 }
 
+function formattedSpacing(lineHeight: number, paragraphSpacing: number) {
+  return [
+    formattedParagraphSpacing.of(paragraphSpacing),
+    EditorView.editorAttributes.of({
+      style: `--editor-line-height: ${lineHeight}`,
+    }),
+  ]
+}
+
 /** CodeMirror internal: lays out and draws what the viewport now shows. */
 type MeasuredView = { measure: (flush?: boolean) => void }
 
@@ -790,8 +803,24 @@ export function SourceEditor({
   const display = useRef(new Compartment())
   const findHighlights = useRef(new Compartment())
   // Later changes reconfigure the display compartment without a new editor.
-  const displayOptions = useRef({ markers, spellCheck, documentRevision })
-  displayOptions.current = { markers, spellCheck, documentRevision }
+  const [lineHeight] = useEditorPreference(editorPreferences.lineHeight)
+  const [paragraphSpacing] = useEditorPreference(
+    editorPreferences.paragraphSpacing,
+  )
+  const displayOptions = useRef({
+    markers,
+    spellCheck,
+    documentRevision,
+    lineHeight,
+    paragraphSpacing,
+  })
+  displayOptions.current = {
+    markers,
+    spellCheck,
+    documentRevision,
+    lineHeight,
+    paragraphSpacing,
+  }
   const find = useRef({
     active: findActive,
     query: findQuery,
@@ -2032,6 +2061,38 @@ export function SourceEditor({
           EditorView.domEventHandlers({
             scroll: (_event, editor) => record(editor),
           }),
+          // After a jump CodeMirror can adjust its scroll anchor for newly
+          // measured lines, pushing the source caret back out of view. Check
+          // once after that measure, before the user can scroll away.
+          EditorView.scrollHandler.of((view, range, { y, yMargin }) => {
+            if (formatted || y !== 'nearest' || !range.empty || !view.hasFocus)
+              return false
+            const selection = view.state.selection.main
+            if (!selection.empty || selection.head !== range.head) return false
+            const pane = view.scrollDOM
+            const before = pane.scrollTop
+            queueMicrotask(() => {
+              if (
+                !pane.isConnected ||
+                isViewDead(view) ||
+                !view.hasFocus ||
+                view.state.selection.main !== selection ||
+                pane.scrollTop === before
+              )
+                return
+              const caret = view.coordsAtPos(
+                selection.head,
+                selection.assoc < 0 ? -1 : 1,
+              )
+              if (!caret) return
+              const bounds = pane.getBoundingClientRect()
+              if (caret.top < bounds.top)
+                pane.scrollTop += caret.top - bounds.top - yMargin
+              else if (caret.bottom > bounds.bottom)
+                pane.scrollTop += caret.bottom - bounds.bottom + yMargin
+            })
+            return false
+          }),
           // The first transaction typing makes, as CodeMirror made it, before
           // anything else can fail on it.
           Prec.highest(
@@ -2350,6 +2411,10 @@ export function SourceEditor({
                     revision: displayOptions.current.documentRevision,
                     tabId: document.tabId,
                   }),
+                  formattedSpacing(
+                    displayOptions.current.lineHeight,
+                    displayOptions.current.paragraphSpacing,
+                  ),
                 ]
               : EditorView.contentAttributes.of({ spellcheck: 'false' }),
           ),
@@ -3030,8 +3095,11 @@ export function SourceEditor({
     // it has drawn or parsed them. A late listener gets the index replayed.
     const unsubscribeCode = formatted
       ? getWorker().subscribeCodeExtents((page) => {
+          if (disposed) return
+          // A redraw can erase a native selection before selectionchange.
+          // Flushing can also commit an edit, so check the version afterwards.
+          if (editor.hasFocus) observer.flush()
           if (
-            disposed ||
             page.version !== session.snapshot().version ||
             !bridge.isCurrent()
           )
@@ -3334,6 +3402,7 @@ export function SourceEditor({
           revision: documentRevision,
           tabId: document.tabId,
         }),
+        formattedSpacing(lineHeight, paragraphSpacing),
       ]),
     })
   }, [
@@ -3341,6 +3410,8 @@ export function SourceEditor({
     formatted,
     markers,
     spellCheck,
+    lineHeight,
+    paragraphSpacing,
     documentRevision,
     document.tabId,
   ])

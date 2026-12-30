@@ -376,6 +376,9 @@ export type ChunkedMarkdownOptions = {
 /** A visible document range. */
 export type Demand = { from: number; to: number }
 
+type Sequence = { next?: { block: Giant; from: number; point: Replay } }
+type View = Demand & { sequence?: Sequence }
+
 /** A parse that can report its progress and follow the viewport while it runs. */
 export interface ChunkedPartialParse extends PartialParse {
   /** The verified chunks so far, with the rest unscanned. */
@@ -882,13 +885,13 @@ class ChunkedParse implements ChunkedPartialParse {
 
   private parser: ChunkedMarkdownParser
   private input: Input
-  private view: Demand | null
+  private view: View | null
 
   constructor(
     parser: ChunkedMarkdownParser,
     input: Input,
     fragments: readonly TreeFragment[],
-    view: Demand | null,
+    view: View | null,
     prefix = 0,
     joined = false,
   ) {
@@ -2248,6 +2251,13 @@ class ChunkedParse implements ChunkedPartialParse {
       // parses on from the last one before it.
       for (const candidate of block.points)
         if (from + candidate.at <= want) point = candidate
+      const next = this.view?.sequence?.next
+      if (
+        next?.block === block &&
+        next.from === this.view?.from &&
+        next.point.at > point.at
+      )
+        point = next.point
       start = from + point.at
     }
     let stop = Math.min(
@@ -2542,7 +2552,52 @@ class ChunkedParse implements ChunkedPartialParse {
     if (probe) probe.seamUnits = (probe.seamUnits ?? 0) + units
   }
 
+  /** Reuse a verified list boundary, never inline syntax, in the next projection window. */
+  private rememberItem(work: Extract<Work, { kind: 'window' }>, tree: Tree) {
+    const view = this.view
+    const { block, point, from, base, window } = work
+    if (
+      !view?.sequence ||
+      block.leaf ||
+      block.opaque ||
+      block.stuck ||
+      block.end === null ||
+      point.retype ||
+      view.to >= from + window.to
+    )
+      return
+
+    // Only a direct bullet item has no outer context or ordered item counts to carry.
+    const list = tree.topNode.firstChild
+    if (list?.name !== 'BulletList' || !list.firstChild) return
+    const size = this.parser.chunkSize
+    const item = list.childBefore(view.to - size - base + 1)
+    const previous = item?.prevSibling
+    const after = item?.nextSibling?.nextSibling
+    // Bound the opening line, blank lookbehind and two lines read by verification.
+    if (
+      item?.name !== 'ListItem' ||
+      !previous ||
+      !after ||
+      list.firstChild.to - list.from > size ||
+      after.from - previous.from > size ||
+      base + after.from >= from + window.to
+    )
+      return
+
+    const at = base + item.from
+    if (this.input.read(at - 1, at) !== '\n') return
+    const head = this.headOf([list], base, at, true)
+    if (this.verified(tree, base, head, at))
+      view.sequence.next = {
+        block,
+        from: view.to,
+        point: shift({ at, head, lists: [] }, -from),
+      }
+  }
+
   private windowed(work: Extract<Work, { kind: 'window' }>, tree: Tree) {
+    this.rememberItem(work, tree)
     const { from, to, block, window, point } = work
     const probe = this.parser.options.probe
     if (probe) {
@@ -2889,6 +2944,13 @@ export class ChunkedMarkdownParser extends Parser {
         ranges,
       )
     return new ChunkedParse(this, input, fragments, null)
+  }
+
+  /** Parse adjacent ranges of one immutable input, carrying at most one replay point. */
+  projection(input: Input, fragments: readonly TreeFragment[], prefix: number) {
+    const sequence: Sequence = {}
+    return (range: Demand): PartialParse =>
+      new ChunkedParse(this, input, fragments, { ...range, sequence }, prefix)
   }
 
   /** Scan every boundary with no inline trees, using the view's bounded scanner. */

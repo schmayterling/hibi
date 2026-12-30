@@ -87,7 +87,7 @@ export function Titlebar({
   onSelectTab: (id: string) => void
   onCloseTab: (id: string) => void
   onCloseTabs: (ids: string[], preferredTab: string) => void
-  onMoveTab: (id: string, before: string | null | 1 | -1) => void
+  onMoveTab: (id: string, before: string | null | 1 | -1) => boolean
   paused: boolean
   addonTabs: ViewEntry[]
   activeAddonTab: string | null

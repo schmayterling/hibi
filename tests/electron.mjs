@@ -6,8 +6,8 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { _electron } from 'playwright'
-import './file-limit.mjs'
 import { hookLaunch } from './electron-hooks.mjs'
+import { stopAtFileLimit } from './file-limit.mjs'
 import { windowsNative } from './windows-native.mjs'
 
 export { after, before } from './electron-hooks.mjs'
@@ -61,21 +61,21 @@ if (/\.test\.m?js$/.test(process.argv[1] ?? '')) {
 
 // A test that times out keeps running after node:test has moved on. An app it
 // was still launching then would keep the file from ever exiting. Each launch
-// belongs to the test running when it started, and a file runs one test at a
-// time, inside its parents. A launch still pending when its test ends is
+// uses the caller's signal when setup can outlive the test, otherwise the
+// current test's signal. A launch still pending when its test ends is
 // closed when it settles; a subtest ending leaves its parent's launch alone.
 // (A parent that times out ends its unfinished subtests first.)
 const orphanable = new Set()
 const running = []
 let hooksRan = false
 function enterTest(t) {
-  running.push(t.fullName)
+  running.push(t.signal)
 }
 function orphanPendingLaunches(t) {
-  const index = running.lastIndexOf(t.fullName)
+  const index = running.lastIndexOf(t.signal)
   if (index >= 0) running.splice(index, 1)
   for (const launch of orphanable)
-    if (launch.owner === t.fullName) launch.orphaned = true
+    if (launch.owner === t.signal) launch.orphaned = true
 }
 async function closeOrphanedLaunches() {
   hooksRan = true
@@ -89,7 +89,7 @@ async function closeOrphanedLaunches() {
         }),
       ])
       clearTimeout(timer)
-      if (!settled && launch.child) stopElectronTree(launch.child)
+      if (!settled && launch.child) launch.host.stopElectronTree(launch.child)
     }),
   )
 }
@@ -336,11 +336,18 @@ export function showElectronTestWindows({ app, BrowserWindow }) {
   const show = (window) => {
     if (closing.has(window) || window.isDestroyed() || revealed.has(window))
       return
-    if (window.webContents.getURL().startsWith('hibi-analysis:')) return
-    window.setFocusable(true)
-    window.show()
-    window.focus()
-    revealed.add(window)
+    try {
+      if (window.webContents.getURL().startsWith('hibi-analysis:')) return
+      window.setFocusable(true)
+      window.show()
+      window.focus()
+      revealed.add(window)
+    } catch (error) {
+      // A test's destroy() arrives as an inspector interrupt, so it can land
+      // between any two of these calls. Uncaught, Electron's error box would
+      // block the main process.
+      if (!window.isDestroyed()) throw error
+    }
   }
   const watch = (window) => {
     window.on('close', () => closing.add(window))
@@ -440,17 +447,15 @@ export function processCommandLines() {
   })
 }
 
+const taskkillArgs = (child) => ['/PID', String(child.pid), '/T', '/F']
+
 export function stopElectronTree(child) {
   if (process.platform === 'win32') {
     if (child.exitCode !== null || child.signalCode !== null) return
-    const result = spawnSync(
-      'taskkill',
-      ['/PID', String(child.pid), '/T', '/F'],
-      {
-        windowsHide: true,
-        timeout: 5000,
-      },
-    )
+    const result = spawnSync('taskkill', taskkillArgs(child), {
+      windowsHide: true,
+      timeout: 5000,
+    })
     if (result.status === 0) return
   } else {
     // Playwright's Unix process group can outlive its Electron leader.
@@ -461,6 +466,10 @@ export function stopElectronTree(child) {
       // Fall back to the main process if the group has already exited.
     }
   }
+  killElectron(child)
+}
+
+function killElectron(child) {
   if (child.exitCode === null && child.signalCode === null)
     child.kill('SIGKILL')
 }
@@ -475,15 +484,40 @@ export const electronGpuArgs =
   showTestWindows && process.platform === 'linux'
     ? ['--use-gl=angle', '--use-angle=swiftshader']
     : []
+const electronHost = {
+  launch: (options) => _electron.launch(options),
+  showTestWindows,
+  snapshotElectronProcesses,
+  stopElectronTree,
+}
+
 export const electron = {
   /**
    * Autosave starts off, so an edited note stays unsaved however slow the run.
    * A test about autosave, or about what it saves, launches with `autosave: true`.
+   * After asynchronous setup, pass `signal: t.signal` to keep the original owner.
    */
-  launch(options) {
-    const launch = { owner: running.at(-1) }
-    const launching = electron.launchApp(options, launch)
-    if (hookLaunch.getStore()) return launching
+  launch({ host = electronHost, signal, ...options }) {
+    const hook = hookLaunch.getStore()
+    const lifetime = hook ?? signal
+    if (lifetime?.aborted) return Promise.reject(lifetime.reason)
+    const launch = { owner: signal ?? running.at(-1), host }
+    let launching = electron.launchApp(options, launch).catch((error) => {
+      // A failure after spawn leaves the caller without an app to close.
+      if (launch.child) {
+        host.stopElectronTree(launch.child)
+        drainElectronStdio(launch.child)
+      }
+      throw error
+    })
+    if (lifetime)
+      launching = launching.then(async (application) => {
+        // A timed-out setup can finish launching after teardown found no app.
+        if (!lifetime.aborted) return application
+        await application.close()
+        throw lifetime.reason
+      })
+    if (hook) return launching
     orphanable.add(launch)
     launch.closed = launching
       .then(
@@ -497,10 +531,11 @@ export const electron = {
     return launching
   },
   async launchApp(
-    { diagnostics = true, autosave = false, ...options },
+    { diagnostics = true, autosave = false, positionalArgs = [], ...options },
     launch,
   ) {
-    const application = await _electron.launch({
+    const { host } = launch
+    const application = await host.launch({
       ...options,
       env: {
         HIBI_TEST_ADDON_REVOCATIONS_URL: new URL(
@@ -521,11 +556,29 @@ export const electron = {
         ...options.args,
         '--hibi-test',
         ...electronGpuArgs,
+        ...(positionalArgs.length ? ['--', ...positionalArgs] : []),
       ],
     })
     // Playwright disposes the process handle once the app has exited.
     const launched = application.process()
     launch.child = launched
+    stopAtFileLimit(launched, async (child, signal) => {
+      if (process.platform !== 'win32' || host !== electronHost)
+        return host.stopElectronTree(child)
+      // At the cutoff the worker exits before an async rejection can run.
+      signal.addEventListener('abort', () => killElectron(child), {
+        once: true,
+      })
+      try {
+        await execute('taskkill', taskkillArgs(child), {
+          windowsHide: true,
+          signal,
+        })
+      } catch (error) {
+        killElectron(child)
+        throw error
+      }
+    })
     const observeStartup = (page) => {
       if (page.hibiStartupTrace) return
       const requests = new Map()
@@ -574,7 +627,7 @@ export const electron = {
     let quit = false
     let onQuit
     forwardElectronDiagnostics(launched.stderr).on('line', (line) => {
-      if (line !== 'electron-main-quit') return
+      if (quit || line !== 'electron-main-quit') return
       quit = true
       onQuit?.()
     })
@@ -620,7 +673,7 @@ export const electron = {
       // A failed startup wait closes the app; let its report finish first.
       await slowStart
       const child = launched
-      let timer, diagnosticTimer
+      let timer, diagnosticTimer, stopTimer
       try {
         diagnosticTimer = setTimeout(() => {
           try {
@@ -657,7 +710,7 @@ export const electron = {
             )
           } catch {}
           // Start while the processes still exist; the 20s kill never waits for it.
-          void snapshotElectronProcesses(child.pid).catch(() => {})
+          void host.snapshotElectronProcesses(child.pid).catch(() => {})
         }, 3000)
         diagnosticTimer.unref()
         const pendingClose = close()
@@ -680,39 +733,49 @@ export const electron = {
             // waits up to 10 s for the network service alone.
             onQuit = () => {
               clearTimeout(timer)
-              timer = setTimeout(async () => {
+              // A clean exit can still leave Playwright's close pending.
+              timer = setTimeout(() => {
+                reject(
+                  new Error(
+                    'Electron post-quit cleanup did not finish within 20 seconds',
+                  ),
+                )
+              }, 20000)
+              stopTimer = setTimeout(async () => {
+                if (child.exitCode !== null || child.signalCode !== null) return
                 console.error(
                   'electron-shutdown-after-quit: still running 15 s after quit; stopping it',
                 )
-                stopped = true
                 // Say what is still running, and in which store, before it goes.
-                await snapshotElectronProcesses(
-                  child.pid,
-                  child.spawnargs
-                    ?.find((arg) => arg.startsWith('--user-data-dir='))
-                    ?.slice('--user-data-dir='.length)
-                    .replace(/^\/private(?=\/)/, ''),
-                ).catch(() => {})
-                if (child.exitCode !== null || child.signalCode !== null) return
-                timer = setTimeout(() => {
-                  reject(
-                    new Error(
-                      'Electron post-quit cleanup did not finish within 20 seconds',
-                    ),
+                await host
+                  .snapshotElectronProcesses(
+                    child.pid,
+                    child.spawnargs
+                      ?.find((arg) => arg.startsWith('--user-data-dir='))
+                      ?.slice('--user-data-dir='.length)
+                      .replace(/^\/private(?=\/)/, ''),
                   )
-                }, 5000)
-                stopElectronTree(child)
+                  .catch(() => {})
+                if (
+                  !onQuit ||
+                  child.exitCode !== null ||
+                  child.signalCode !== null
+                )
+                  return
+                stopped = true
+                host.stopElectronTree(child)
               }, 15000)
             }
             if (quit) onQuit()
           }),
         ])
       } catch (error) {
-        stopElectronTree(child)
+        host.stopElectronTree(child)
         drainElectronStdio(child)
         throw error
       } finally {
         onQuit = undefined
+        clearTimeout(stopTimer)
         clearTimeout(timer)
         clearTimeout(diagnosticTimer)
       }
@@ -747,7 +810,7 @@ export const electron = {
       )
     }
     // Names the quit phase a slow shutdown stopped in.
-    if (diagnostics || showTestWindows) {
+    if (diagnostics || host.showTestWindows) {
       // The inspector may already be closed; keep only validated stdout events.
       let detachQuitTrace
       try {
@@ -1010,7 +1073,7 @@ export const electron = {
         } catch {}
       })
     }
-    if (showTestWindows) {
+    if (host.showTestWindows) {
       await application.evaluate(showElectronTestWindows)
       const reportSlowStart = async () => {
         try {

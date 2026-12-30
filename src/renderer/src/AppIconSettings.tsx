@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   type AppIconMode,
   type AppIconState,
@@ -18,7 +18,7 @@ export function AppIconSettings({ platform }: { platform: string }) {
   const [error, setError] = useState('')
   const select = useRef<HTMLSelectElement>(null)
   const refocus = useRef(false)
-  useEffect(() => {
+  useLayoutEffect(() => {
     // Reset removes the focused image row; keep keyboard focus on the setting.
     if (refocus.current && !changing) {
       refocus.current = false
@@ -26,7 +26,7 @@ export function AppIconSettings({ platform }: { platform: string }) {
       if (!document.activeElement || document.activeElement === document.body)
         select.current?.focus()
     }
-  })
+  }, [changing])
   useEffect(() => {
     let active = true
     window.hibi.getAppIcon().then(

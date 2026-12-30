@@ -827,6 +827,77 @@ test('the space below the last line follows what is typed or deleted among the l
   assert.deepEqual(result, { before: '16px', definition: '', heading: true })
 })
 
+test('an extra blank line in a quote or list is as tall as a line of text', {
+  timeout: 60000,
+}, async () => {
+  const heights = await harness.evaluate(async () => {
+    const preview = window.livePreview
+    await preview.mount('> one\n>\n>\n> two\n\n- three\n\n\n  four', {
+      width: 800,
+      height: 600,
+    })
+    preview.view().dom.style.setProperty('--editor-line-height', '2.25')
+    await preview.settle()
+    return [...document.querySelectorAll('.cm-line')].map(
+      (line) => line.getBoundingClientRect().height,
+    )
+  })
+  assert.deepEqual(heights, [36, 16, 36, 36, 16, 36, 16, 36, 36])
+})
+
+test('changing paragraph spacing redraws the view without parsing the note again', {
+  timeout: 60000,
+}, async () => {
+  const result = await harness.evaluate(
+    async ({ long, tail }) => {
+      const preview = window.livePreview
+      const gaps = () =>
+        [...document.querySelectorAll('.hibi-lp-gap')]
+          .slice(0, 3)
+          .map((line) => line.getBoundingClientRect().height)
+      const mount = async (doc) => {
+        await preview.mount(doc, { width: 800, height: 600 })
+        while (!preview.covered(0, doc.length))
+          await new Promise(requestAnimationFrame)
+        await preview.settle()
+      }
+      await mount(long)
+      preview.reset()
+      preview.setParagraphSpacing(4)
+      await preview.settle()
+      const { parsedUnits } = preview.probe
+      const close = gaps()
+      preview.setParagraphSpacing(24)
+      await preview.settle()
+      const wide = gaps()
+      // After a heading, the space at the end follows only the empty paragraph.
+      await mount(tail)
+      preview.setParagraphSpacing(24)
+      await preview.settle()
+      const end = () =>
+        preview.view().contentDOM.style.getPropertyValue('--hibi-end')
+      const changed = end()
+      const last = tail.length
+      preview.edit(last, last, '\n\n')
+      return { parsedUnits, close, wide, changed, typed: end() }
+    },
+    {
+      long: Array.from(
+        { length: 200 },
+        (_, i) => `Paragraph ${i} with a few words of prose.`,
+      ).join('\n\n'),
+      tail: '# Heading\n\n',
+    },
+  )
+  assert.deepEqual(result, {
+    parsedUnits: 0,
+    close: [4, 4, 4],
+    wide: [24, 24, 24],
+    changed: '24px',
+    typed: '24px',
+  })
+})
+
 test('the space below the last line stays while the end is out of view, so scrolling back reaches the bottom', {
   timeout: 60000,
 }, async () => {
@@ -962,9 +1033,9 @@ test('scrolling up through known code blocks keeps the scroll position and full 
   const session = await harness.context().newCDPSession(harness)
   await session.send('Emulation.setFocusEmulationEnabled', { enabled: true })
   /** How far the scroll position moves by itself after each step up the note. */
-  const scrollUp = (known) =>
+  const scrollUp = (known, { source = doc, closeFence = false } = {}) =>
     harness.evaluate(
-      async ({ doc, known }) => {
+      async ({ doc, known, closeFence }) => {
         const pane = document.querySelector('.rich-pane')
         pane.scrollTop = 0
         await window.livePreview.mount(
@@ -976,6 +1047,11 @@ test('scrolling up through known code blocks keeps the scroll position and full 
         // A focused editor keeps the text at the top in place as heights change.
         view.focus()
         if (known) window.livePreview.knowCode()
+        if (closeFence)
+          view.dispatch({
+            changes: { from: doc.length, insert: '\n~~~' },
+            selection: { anchor: doc.length + 2 },
+          })
         await window.livePreview.settle()
         const frame = () => new Promise(requestAnimationFrame)
         const scroll = async (target) => {
@@ -1009,20 +1085,29 @@ test('scrolling up through known code blocks keeps the scroll position and full 
             `${known ? 'known' : 'plain'} downward pass stopped ${bottom}px from the bottom`,
           )
         const moved = []
+        const heights = new Set([pane.scrollHeight])
         for (
           let target = pane.scrollHeight - pane.clientHeight;
           target > 0;
           target -= step
-        )
+        ) {
           moved.push(await scroll(target))
-        return { moved, height: pane.scrollHeight, bottom }
+          heights.add(pane.scrollHeight)
+        }
+        return {
+          moved,
+          height: pane.scrollHeight,
+          bottom,
+          heights: [...heights],
+          caret: view.state.selection.main.head,
+        }
       },
-      { doc, known },
+      { doc: source, known, closeFence },
     )
   for (const classic of [false, true])
     await t.test(
       classic ? '15px scrollbars' : 'native scrollbars',
-      async () => {
+      async (scrollbars) => {
         await harness.reload()
         await harness.waitForFunction(() => !!window.livePreview)
         const style = classic
@@ -1056,6 +1141,46 @@ test('scrolling up through known code blocks keeps the scroll position and full 
           // Known blocks keep their position even while the reference view
           // has transient movement from parsing and measuring code.
           assert.deepEqual(known.moved, Array(known.moved.length).fill(0))
+          assert.deepEqual(known.heights, [known.height])
+          const rows = Array(150).fill('x'.repeat(160))
+          const source = `First paragraph.\n\n~~~\n${rows.join('\n')}`
+          await scrollbars.test(
+            'the scrollbar keeps its space before and after closing a fence offscreen',
+            async () => {
+              const open = await scrollUp(false, { source })
+              assert.deepEqual(open.heights, [open.height])
+              // Closing the fence draws the caret line outside the viewport
+              // before the editor has measured the space above that line.
+              const edge = await harness.evaluate(async () => {
+                const view = window.livePreview.view()
+                const end = view.state.doc.length
+                view.dispatch({
+                  changes: { from: end, insert: '\n~~~' },
+                  selection: { anchor: end + 2 },
+                })
+                await window.livePreview.settle()
+                const box = view.contentDOM.querySelector('.hibi-lp-codescroll')
+                const fence = view.contentDOM.lastElementChild
+                const top = fence.getBoundingClientRect().top - view.documentTop
+                const gutter = box.offsetHeight - box.clientHeight
+                return {
+                  outside: view.viewport.to < end,
+                  top: Math.round(top),
+                  expected: Math.round(view.lineBlockAt(end).bottom + gutter),
+                }
+              })
+              assert.equal(edge.outside, true)
+              assert.equal(edge.top, edge.expected)
+            },
+          )
+          await scrollbars.test(
+            'the caret keeps the closing fence drawn without adding a second scrollbar height',
+            async () => {
+              const closed = await scrollUp(false, { source, closeFence: true })
+              assert.equal(closed.caret, source.length + 2)
+              assert.deepEqual(closed.heights, [closed.height])
+            },
+          )
         } finally {
           if (style) await style.evaluate((node) => node.remove())
         }
@@ -1193,6 +1318,10 @@ test('a viewport starting just below a code box keeps its scrollbar in the heigh
       start: view.viewport.from === below.from,
       below: [below.from, below.height],
       now: view.lineBlockAt(below.from).height,
+      nextTop:
+        view.domAtPos(below.to + 1).node.getBoundingClientRect().top -
+        view.documentTop,
+      expectedTop: below.bottom,
       before: height,
       after: view.contentHeight,
     }
@@ -1203,6 +1332,7 @@ test('a viewport starting just below a code box keeps its scrollbar in the heigh
   assert.equal(result.start, true, report)
   assert.equal(result.now, result.below[1], report)
   assert.equal(result.after, result.before, report)
+  assert.equal(result.nextTop, result.expectedTop, report)
 })
 
 test('a heading the caret is in keeps its height when a scroll leaves it far above', {
@@ -1649,7 +1779,7 @@ test('typing above a long code line that edits pushed far below the screen leave
       // wrapped rows from the screen, about 900 px here.
       await window.livePreview.mount(
         doc,
-        { width: 2560, height: 600 },
+        { width: 2560, height: Math.min(600, window.innerHeight) },
         { editable: true },
       )
       const frames = async (count) => {

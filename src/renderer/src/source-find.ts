@@ -179,37 +179,62 @@ export const formattedFindWindow = [
   formattedWindow,
   ViewPlugin.define((view) => {
     let frame = 0
+    let layoutChanged = false
     // Measured once per frame, after scrolling, layout, or find changes.
     const measure = () => {
       frame = 0
       const visible = visibleRange(view.contentDOM, (node, offset) =>
         view.posAtDOM(node, offset),
       )
+      if (!visible) return
       const shown = view.state.field(formattedWindow)
+      // A scroll can reuse the margin. After a resize the old window can
+      // still cover the screen but have the wrong margin on both sides.
       if (
-        !visible ||
-        (shown && shown.from <= visible.from && visible.to <= shown.to)
+        !layoutChanged &&
+        shown &&
+        shown.from <= visible.from &&
+        visible.to <= shown.to
       )
         return
-      view.dispatch({
-        effects: setWindow.of(findWindow(visible, view.state.doc.length)),
-      })
+      layoutChanged = false
+      const next = findWindow(visible, view.state.doc.length)
+      if (shown && shown.from === next.from && shown.to === next.to) return
+      view.dispatch({ effects: setWindow.of(next) })
     }
     const schedule = () => {
       frame ||= requestAnimationFrame(measure)
     }
-    const resize = new ResizeObserver(schedule)
+    const layout = () => {
+      layoutChanged = true
+      schedule()
+    }
+    const pane = view.dom.closest('.rich-pane')
+    let contentWidth = 0
+    const resize = new ResizeObserver((entries) => {
+      // Scrolling through uneven lines changes CodeMirror's height estimates
+      // without changing the pane or the width available for wrapping.
+      for (const entry of entries) {
+        if (entry.target === pane) layoutChanged = true
+        else if (entry.contentRect.width !== contentWidth) {
+          contentWidth = entry.contentRect.width
+          layoutChanged = true
+        }
+      }
+      schedule()
+    })
     resize.observe(view.contentDOM)
+    if (pane) resize.observe(pane)
     document.addEventListener('scroll', schedule, {
       capture: true,
       passive: true,
     })
-    window.addEventListener('resize', schedule)
+    window.addEventListener('resize', layout)
     // A pane sliding in, as from the source view's side, changes no size or
     // scroll: what it shows is measured once it is in place, or snaps there
     // when its slide is cancelled, as when motion is reduced.
     const slid = (event: Event) => {
-      if ((event.target as Node).contains(view.dom)) schedule()
+      if ((event.target as Node).contains(view.dom)) layout()
     }
     document.addEventListener('transitionend', slid, true)
     document.addEventListener('transitioncancel', slid, true)
@@ -222,7 +247,7 @@ export const formattedFindWindow = [
         cancelAnimationFrame(frame)
         resize.disconnect()
         document.removeEventListener('scroll', schedule, { capture: true })
-        window.removeEventListener('resize', schedule)
+        window.removeEventListener('resize', layout)
         document.removeEventListener('transitionend', slid, true)
         document.removeEventListener('transitioncancel', slid, true)
       },

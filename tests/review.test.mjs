@@ -6,6 +6,7 @@ import test from 'node:test'
 import unit from 'node:test'
 import { analyze } from '../src/addons/review/analyze.ts'
 import { textProjection } from '../src/renderer/src/text-projection.ts'
+import { projectionRange } from '../src/shared/document-projection.ts'
 import { electron, waitForFormattedEditor } from './electron.mjs'
 import { clickMenu, replaceRichText } from './keyboard.mjs'
 import { waitForAsync } from './poll.mjs'
@@ -19,6 +20,17 @@ unit('review checks exact literal spans and bounds its results', () => {
   assert.equal(findings.length, 3)
   assert.equal(findings[0].replacement, 'The')
   assert.equal(findings[1].replacement, '')
+
+  // The extra column is hidden. Fix the typo in the visible cell.
+  const table = '| a | b |\n| --- | --- |\n| one | two | teh |\n| teh | four |'
+  const cells = textProjection(table, true)
+  const [typo] = analyze(cells)
+  const from = table.lastIndexOf('teh')
+  assert.deepEqual(projectionRange(cells, typo.from, typo.to), {
+    from,
+    to: from + 3,
+  })
+
   assert.equal(analyze(textProjection('teh '.repeat(1000), false)).length, 100)
 })
 

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import {
   type FileHandle,
@@ -101,15 +101,18 @@ let notify: (message: string) => void = () => {}
 /** This launch's copies, by tab. They are never another launch's to claim. */
 const written = new Map<
   string,
-  { key: string; file: string; size: number; name: string }
+  { id: string; key: string; file: string; size: number; name: string }
 >()
 let generation = 0
 const waiting = new Map<string, Waiting>()
 let unreadable: Unreadable[] = []
-/** Copies opened in a tab this launch whose own copy could not be written yet: not offered again until the next launch. */
-const reopened = new Set<string>()
+/** An opened copy still belongs to its original on-disk id until its new tab has a durable copy. */
+const restored = new Map<string, Waiting>()
+const owned = [written, restored]
 /** Files a program held when they were to go; each queue turn tries again. */
 const leftover = new Set<string>()
+/** A discard marker covers a whole chain of copies, even after the held file goes. */
+const retired = new Set<string>()
 let dismissed = false
 let writeFailed = false
 const tooLarge = new Set<string>()
@@ -158,11 +161,15 @@ async function drop(file: string) {
 async function dropLeftovers() {
   for (const file of [...leftover]) await drop(file)
 }
+async function retire(id: string) {
+  retired.add(id)
+  await writeFile(join(folder(), `${id}.gone`), '').catch(() => {})
+}
 /** A tab's copy was given up. If a program still holds one of its files, the next launch must not offer it. */
 async function giveUp(id: string, file: string) {
   await drop(file)
   if ([...leftover].some((other) => basename(other).startsWith(id)))
-    await writeFile(join(folder(), `${id}.gone`), '').catch(() => {})
+    await retire(id)
 }
 
 async function readAt(file: FileHandle, position: number, length: number) {
@@ -389,7 +396,8 @@ const load = () =>
 
 const total = () => {
   let bytes = 0
-  for (const { size } of written.values()) bytes += size
+  for (const copies of owned)
+    for (const { size } of copies.values()) bytes += size
   for (const { size } of waiting.values()) bytes += size
   for (const { size } of unreadable) bytes += size
   return bytes
@@ -463,8 +471,9 @@ async function writeCopy(note: UnsavedNote, key: string) {
   const size = header.length + note.text.utf8Bytes + TRAILER_BYTES
   // Open notes' copies stay, so an unclaimed one goes only if that makes room.
   let kept = size
-  for (const [tabId, copy] of written)
-    if (tabId !== note.tabId) kept += copy.size
+  for (const copies of owned)
+    for (const [tabId, copy] of copies)
+      if (tabId !== note.tabId) kept += copy.size
   if (kept > limit) {
     if (!tooLarge.has(note.tabId))
       notify(
@@ -475,7 +484,11 @@ async function writeCopy(note: UnsavedNote, key: string) {
   }
   tooLarge.delete(note.tabId)
   await mkdir(folder(), { recursive: true, mode: 0o700 })
-  const file = join(folder(), `${note.tabId}.${++generation}.recovery`)
+  if (keepAfterTimeout && !keepAfterTimeout.has(note.tabId)) return 0
+  let id = previous?.id ?? note.tabId
+  if (retired.has(id)) id = randomUUID()
+  writing = { tabId: note.tabId, id }
+  const file = join(folder(), `${id}.${++generation}.recovery`)
   const handle = await open(file, 'wx', 0o600)
   try {
     const textDigest = createHash('sha256')
@@ -501,8 +514,13 @@ async function writeCopy(note: UnsavedNote, key: string) {
   }
   await handle.close()
   await syncFolder(folder())
-  written.set(note.tabId, { key, file, size, name: note.name })
+  written.set(note.tabId, { id, key, file, size, name: note.name })
   if (previous) await drop(previous.file)
+  const old = restored.get(note.tabId)
+  if (old) {
+    await giveUp(old.id, old.file)
+    restored.delete(note.tabId)
+  }
   // Only now: a waiting copy may be the only place its text is, and the note
   // being written is still safe in memory if this write fails.
   let bytes = total()
@@ -527,17 +545,20 @@ const noteKey = (note: UnsavedNote) =>
 /** This launch's copies of notes that are saved, discarded or closed go. */
 async function removeSettled() {
   await dropLeftovers()
-  if (!written.size) return
+  if (!written.size && !restored.size) return
   const open = new Set(unsavedNotes?.().map(({ tabId }) => tabId))
-  for (const [tabId, copy] of [...written])
-    if (!open.has(tabId)) {
-      written.delete(tabId)
-      tooLarge.delete(tabId)
-      await giveUp(tabId, copy.file)
-    }
+  for (const copies of owned)
+    for (const [tabId, copy] of copies)
+      if (!open.has(tabId)) {
+        await giveUp(copy.id, copy.file)
+        copies.delete(tabId)
+        tooLarge.delete(tabId)
+      }
 }
-/** The tab whose copy was last started, which may still be being written. */
-let writing: string | undefined
+/** A slow first write can outlast the wait at quit, before it reaches `written`. */
+let writing: { tabId: string; id: string } | undefined
+/** Only tabs still unsaved at the quit deadline may start files from this batch. */
+let keepAfterTimeout: Set<string> | undefined
 /** Writes what changed; returns how many bytes that took. */
 async function writeDue(only?: string) {
   await removeSettled()
@@ -545,15 +566,17 @@ async function writeDue(only?: string) {
   if (!(await recoverySettings()).keep) return bytes
   // A note that can't be written must not cost the notes after it their copies.
   let failure: { error: unknown } | undefined
+  keepAfterTimeout = undefined
   for (const note of unsavedNotes?.() ?? []) {
     if (only && note.tabId !== only) continue
     const key = noteKey(note)
     if (written.get(note.tabId)?.key === key) continue
-    writing = note.tabId
     try {
       bytes += await writeCopy(note, key)
     } catch (error) {
       failure ??= { error }
+    } finally {
+      writing = undefined
     }
   }
   if (failure) throw failure.error
@@ -607,7 +630,7 @@ export function recoveryChanged() {
 /** A file operation ended: anything it saved or closed loses its copy now, not at the next write. */
 export function recoverySettled() {
   if (!unsavedNotes) return
-  if (written.size || leftover.size || running.size)
+  if (written.size || restored.size || leftover.size || running.size)
     void tracked(serial(removeSettled)).catch((error: unknown) =>
       console.error('Could not remove a recovery copy:', error),
     )
@@ -641,9 +664,12 @@ export async function recoveryWritten() {
   // A long write outlasted the wait and held removals up: the quit goes on, and
   // what those removals were for must still not come back.
   const open = new Set(unsavedNotes?.().map(({ tabId }) => tabId))
-  for (const id of new Set([...written.keys(), writing]))
-    if (id && !open.has(id))
-      await writeFile(join(folder(), `${id}.gone`), '').catch(() => {})
+  keepAfterTimeout = open
+  const gone = new Set<string>()
+  for (const copies of owned)
+    for (const [tabId, copy] of copies) if (!open.has(tabId)) gone.add(copy.id)
+  if (writing && !open.has(writing.tabId)) gone.add(writing.id)
+  for (const id of gone) await retire(id)
 }
 
 const offeredName = (file: string, now: number) => {
@@ -673,7 +699,6 @@ export function waitingRecovery(): Promise<RecoveryWaiting> {
       }
     if (!dismissed)
       for (const copy of waiting.values()) {
-        if (reopened.has(copy.id)) continue
         if (copy.offered === undefined) {
           const now = Date.now()
           const marked = offeredName(copy.file, now)
@@ -745,26 +770,22 @@ export async function* recoveryText(copy: Waiting): AsyncGenerator<string> {
 }
 /**
  * An opened copy goes only once its tab has a copy of its own, so a crash right
- * after opening it loses nothing. A failed write leaves the old one waiting.
+ * after opening it loses nothing. A failed write keeps the old one for a retry.
  */
 export function recoveryOpened(id: string, tabId: string) {
   return tracked(
     serial(async () => {
       await load()
       const copy = waiting.get(id)
-      if (!copy) return
-      // Its replacement may need the room, but the claimed copy must stay
-      // on disk until that replacement is whole.
-      reopened.add(id)
+      const note = unsavedNotes?.().find((note) => note.tabId === tabId)
+      if (!copy || !note) return
       waiting.delete(id)
-      let kept = false
-      try {
-        await writeDue(tabId)
-        kept = written.has(tabId)
-        if (kept) await giveUp(id, copy.file)
-      } finally {
-        if (!kept) waiting.set(id, copy)
+      if (written.get(tabId)?.key === noteKey(note)) {
+        await giveUp(id, copy.file)
+        return
       }
+      restored.set(tabId, copy)
+      await writeDue(tabId)
     }),
   )
 }
@@ -792,8 +813,10 @@ export function setRecoverySettings(value: unknown) {
       settingsRead = Promise.resolve(next)
       for (const item of goingWith(next)) await item.go()
       if (!next.keep) {
-        for (const copy of written.values()) await drop(copy.file)
-        written.clear()
+        for (const copies of owned) {
+          for (const copy of copies.values()) await giveUp(copy.id, copy.file)
+          copies.clear()
+        }
       } else if (unsavedNotes?.().length) recoveryChanged()
     }),
   )

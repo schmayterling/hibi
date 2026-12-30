@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -15,7 +16,12 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { planChecks, shardTests, testWorkers } from '../scripts/ci.mjs'
+import {
+  planChecks,
+  shardTests,
+  testWorkers,
+  windowsProcesses,
+} from '../scripts/ci.mjs'
 import { windowsNative } from './windows-native.mjs'
 
 // Windows can keep a folder that processes worked in busy for a moment after
@@ -262,7 +268,7 @@ test('docs-only checks rebuild bundled help and retain documentation tests witho
   )
 })
 
-test('a test file change selects that test alone even though the harness starts processes', (t) => {
+test('a test edit selects its own checks and the scans that read its source', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'hibi-ci-harness-'))
   t.after(() => removeFolder(root))
   const files = {
@@ -275,6 +281,7 @@ test('a test file change selects that test alone even though the harness starts 
     'tests/helper.mjs': "import './electron.mjs'",
     'tests/helped.test.mjs': "import './helper.mjs'",
     'tests/formatted-engine-gaps.test.mjs': "import 'node:fs/promises'",
+    'tests/harness-pages.test.mjs': "import 'node:fs/promises'",
   }
   for (const [file, source] of Object.entries(files)) {
     mkdirSync(dirname(join(root, file)), { recursive: true })
@@ -286,19 +293,21 @@ test('a test file change selects that test alone even though the harness starts 
     .filter((file) => file.endsWith('.test.mjs'))
     .sort()
   const plan = (changed) => planChecks(root, { changed, previousTests }).tests
-  // Except the test that reads every test file against its ledger.
   assert.deepEqual(plan(['tests/desktop.test.mjs']), [
     'tests/desktop.test.mjs',
     'tests/formatted-engine-gaps.test.mjs',
+    'tests/harness-pages.test.mjs',
   ])
   // A helper can reach what a process-starting test runs; a change to it still selects that test.
   assert.deepEqual(plan(['tests/helper.mjs']), [
+    'tests/harness-pages.test.mjs',
     'tests/helped.test.mjs',
     'tests/spawns.test.mjs',
   ])
   assert.deepEqual(plan(['src/shared/one.ts']), [
     'tests/desktop.test.mjs',
     'tests/formatted-engine-gaps.test.mjs',
+    'tests/harness-pages.test.mjs',
     'tests/helped.test.mjs',
     'tests/other.test.mjs',
     'tests/spawns.test.mjs',
@@ -1071,7 +1080,7 @@ setTimeout(() => {
     // processes in groups of their own, as Playwright does with Electron.
     [spin]: `// ci: timeout 2 s (spins)\n${testFile(
       'spin',
-      "const { spawn } = await import('node:child_process')\n  const { writeFileSync } = await import('node:fs')\n  const held = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' })\n  writeFileSync(`${process.env.HELD}/held`, String(held.pid))\n  spawn(process.execPath, ['tests/leader.cjs'], { detached: true, stdio: 'ignore' })\n  spawn(process.execPath, ['tests/breeder.cjs'], { detached: true, stdio: 'ignore' })\n  spawn(process.execPath, ['tests/daemon.cjs'], { detached: true, stdio: 'ignore' })\n  const bare = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { env: {}, stdio: 'ignore' })\n  writeFileSync(`${process.env.HELD}/bare`, String(bare.pid))\n  for (const end = Date.now() + 60000; Date.now() < end; );",
+      "const { spawn } = await import('node:child_process')\n  const { writeFileSync } = await import('node:fs')\n  const held = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' })\n  writeFileSync(`${process.env.HELD}/held`, String(held.pid))\n  spawn(process.execPath, ['tests/leader.cjs'], { detached: true, stdio: 'ignore' })\n  spawn(process.execPath, ['tests/breeder.cjs'], { detached: true, stdio: 'ignore' })\n  spawn(process.execPath, ['tests/daemon.cjs'], { detached: true, stdio: 'ignore' })\n  const bare = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { env: {}, stdio: 'ignore' })\n  writeFileSync(`${process.env.HELD}/bare`, String(bare.pid))\n  for (const end = Date.now() + 60000; Date.now() < end; );\n  appendFileSync(process.env.RAN, 'spin-done ')",
     )}`,
     // Its runner dies under it, and leaves what it started behind.
     'tests/orphan.test.mjs': testFile(
@@ -1120,7 +1129,6 @@ setTimeout(() => {
   git('add', '.')
   git('commit', '-qm', 'first')
   const { NODE_TEST_CONTEXT: _, ...env } = process.env
-  const started = Date.now()
   const held = join(root, 'held')
   mkdirSync(held)
   let heldPids = []
@@ -1178,11 +1186,10 @@ setTimeout(() => {
     readFileSync(join(held, name), 'utf8').trim().split('\n').map(Number),
   )
   assert.equal(status, 1)
-  // Stopped, not waited out: the spin alone would take a minute.
-  assert.ok(Date.now() - started < 45000, `took ${Date.now() - started} ms`)
   assert.equal(existsSync(join(repo, '.cache/ci/success.json')), false)
   const runs = readFileSync(ran, 'utf8').trim().split(' ')
-  // Each file ran once: stopping one stops nothing else.
+  // Each file ran once: stopping one stops nothing else. The spin was stopped,
+  // not waited out: it has no spin-done.
   assert.deepEqual(runs.sort(), [
     'app',
     // The file's own limit leaves this check the first word.
@@ -1405,6 +1412,7 @@ test("on macOS, a process's arguments read only in the kernel's own layout, and 
     'python3',
     [
       '-I',
+      '-B',
       '-c',
       "import importlib.util, json, sys\nspec = importlib.util.spec_from_file_location('owned', sys.argv[1])\nowned = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(owned)\nfor hexed in json.load(sys.stdin):\n    parsed = owned.parse(bytes.fromhex(hexed))\n    print(json.dumps(parsed and [parsed[0].decode(), [entry.decode() for entry in parsed[1]], owned.tagged(parsed[1], 'tag')]))",
       resolve('scripts/ci-owned.py'),
@@ -1425,6 +1433,36 @@ test("on macOS, a process's arguments read only in the kernel's own layout, and 
       null,
       null,
     ],
+  )
+})
+
+test('macOS reports unreadable records only when ownership cannot be ruled out', {
+  skip: process.platform === 'win32' && 'no python3 on the Windows runner',
+}, () => {
+  const { status, stdout, stderr } = spawnSync(
+    'python3',
+    [
+      '-I',
+      '-c',
+      String.raw`
+import os, runpy, sys
+report = runpy.run_path(sys.argv[1])['report']
+pid = os.getpid()
+bad = b'\x01\0\0\0/bin/x\0!x\0'
+report(pid, bad, 'tag', -1)
+print('same group')
+report(pid, bad, 'tag', os.getpgrp())
+print('possible tag')
+report(pid, bad + b'HIBI_CI_FILE=a:tag\0', 'tag', -1)
+`,
+      resolve('scripts/ci-owned.py'),
+    ],
+    { encoding: 'utf8' },
+  )
+  assert.equal(status, 0, stderr)
+  assert.match(
+    stdout,
+    /^same group\nunreadable\t(\d+)\npossible tag\nunreadable\t\1\n$/,
   )
 })
 
@@ -1643,6 +1681,283 @@ test('what a file owns is found exactly, through a check it runs itself', (t) =>
   }
 })
 
+test('on Windows, a scan can reuse a runner or worker id without becoming a leak', () => {
+  const node = (pid, parent, created) => ({
+    pid,
+    parent,
+    created,
+    name: 'node.exe',
+  })
+  const runner = node(process.pid + 1, process.pid, 100)
+  const worker = node(runner.pid + 1, runner.pid, 200)
+  const leak = node(worker.pid + 1, worker.pid, 300)
+  // The first scan started while the runner was alive but arrived after exit.
+  const file = { runner: runner.pid, since: 0, known: new Map(), exited: 800 }
+  const lineages = new Map([['file', file]])
+  assert.deepEqual(
+    windowsProcesses(lineages, [runner, worker, leak], 500, 'file'),
+    [
+      { pid: worker.pid, name: 'node.exe' },
+      { pid: leak.pid, name: 'node.exe' },
+    ],
+  )
+  const scan = { ...runner, created: 5000, name: 'powershell.exe' }
+  const other = node(worker.pid, leak.pid + 2, 900)
+  const child = { ...scan, pid: leak.pid + 1, parent: leak.pid }
+  assert.deepEqual(
+    windowsProcesses(lineages, [leak, scan, other, child], 5000, 'file'),
+    [
+      { pid: leak.pid, name: 'node.exe' },
+      { pid: child.pid, name: 'powershell.exe' },
+    ],
+  )
+})
+
+const windowsWorker = () => {
+  const pid = process.pid + 1
+  const runner = { pid, parent: process.pid, created: 100, name: 'node.exe' }
+  const worker = { ...runner, pid: pid + 1, parent: pid, created: 200 }
+  const child = { ...worker, pid: pid + 2, parent: worker.pid, created: 600 }
+  const replacement = { ...worker, parent: pid + 3, created: 900 }
+  const file = { runner: pid, since: 0, known: new Map() }
+  const lineages = new Map([['file', file]])
+  windowsProcesses(lineages, [runner, worker], 500)
+  return { lineages, file, worker, child, replacement }
+}
+
+test('on Windows, a scan can see both a worker and a child born during scanner startup', () => {
+  const { lineages, file, worker, child } = windowsWorker()
+  windowsProcesses(lineages, [child, worker], 550)
+  file.exited = 800
+  const uncertain = new Map()
+  windowsProcesses(lineages, [], 850, 'file', uncertain)
+  assert.deepEqual(
+    windowsProcesses(lineages, [child], 900, 'file', uncertain),
+    [{ pid: child.pid, name: child.name }],
+  )
+  assert.equal(uncertain.size, 0)
+
+  // A late scan may establish a different use of that worker id.
+  windowsProcesses(lineages, [{ ...worker, created: 570 }], 580)
+  windowsProcesses(lineages, [child], 950, 'file', uncertain)
+  assert.deepEqual([...uncertain.values()], [child])
+})
+
+for (const present of [true, false]) {
+  test(`on Windows, a delayed scan can clear a ${present ? 'visible' : 'missing'} child of another runner`, () => {
+    const { lineages, file, worker, child } = windowsWorker()
+    file.exited = 800
+    const uncertain = new Map()
+    windowsProcesses(lineages, [child], 900, 'file', uncertain)
+    assert.deepEqual([...uncertain.values()], [child])
+    const other = {
+      ...worker,
+      pid: child.pid + 1,
+      parent: process.pid,
+      created: 300,
+    }
+    const replacement = { ...worker, parent: other.pid, created: 550 }
+    windowsProcesses(lineages, [other, replacement], 700)
+    const rows = present ? [child] : []
+    assert.deepEqual(
+      windowsProcesses(lineages, rows, 950, 'file', uncertain),
+      [],
+    )
+    assert.equal(uncertain.size, 0)
+  })
+}
+
+test('on Windows, a birth in the last observed millisecond leaves the whole branch unconfirmed', () => {
+  const { lineages, file, child } = windowsWorker()
+  file.exited = 800
+  const earlier = { ...child, pid: child.pid + 1, created: 499 }
+  const same = { ...child, created: 500 }
+  const nested = { ...child, pid: child.pid + 2, parent: same.pid }
+  const uncertain = new Map()
+  const rows = [earlier, same, nested]
+  assert.deepEqual(
+    windowsProcesses(lineages, rows, 1000, 'file', uncertain),
+    rows.map(({ pid, name }) => ({ pid, name })),
+  )
+  assert.deepEqual([...uncertain.values()], [same, nested])
+})
+
+test('on Windows, an omitted child needs evidence of its parent before cleanup can signal it', () => {
+  const { lineages, file, worker, child } = windowsWorker()
+  file.exited = 800
+  const uncertain = new Map()
+  windowsProcesses(lineages, [child], 900, 'file', uncertain)
+  // Another cleanup's result cannot clear this observation.
+  windowsProcesses(lineages, [], 850, 'file', new Map())
+  windowsProcesses(lineages, [], 950, 'file', uncertain)
+  assert.deepEqual([...uncertain.values()], [child])
+  // A late scan saw the worker alive after the child's birth.
+  windowsProcesses(lineages, [worker], 700)
+  assert.deepEqual(
+    windowsProcesses(lineages, [child], 1000, 'file', uncertain),
+    [{ pid: child.pid, name: child.name }],
+  )
+  assert.equal(uncertain.size, 0)
+})
+
+for (const timing of ['earlier', 'later']) {
+  test(`on Windows, conflicting creators in the ${timing} scan exclude the whole chain`, () => {
+    const delayed = timing === 'earlier'
+    const { lineages, file, worker, child, replacement } = windowsWorker()
+    const other = { ...replacement, created: worker.created }
+    const nested = { ...child, pid: child.pid + 2, parent: child.pid }
+    windowsProcesses(lineages, [other], delayed ? 400 : 700)
+    file.exited = 800
+    const rows = [delayed ? worker : other, child, nested]
+    assert.deepEqual(windowsProcesses(lineages, rows, 1000, 'file'), [])
+  })
+}
+
+test('on Windows, a child first seen after worker id reuse must predate the replacement', () => {
+  const { lineages, file, child, replacement } = windowsWorker()
+  file.exited = 800
+  const stranger = {
+    ...child,
+    pid: child.pid + 2,
+    created: replacement.created,
+  }
+  const rows = [replacement, stranger, child]
+  assert.deepEqual(windowsProcesses(lineages, rows, 1000, 'file'), [
+    { pid: child.pid, name: child.name },
+  ])
+})
+
+test('on Windows, a delayed scan can reveal a child without targeting a replaced worker', () => {
+  const { lineages, file, worker, child, replacement } = windowsWorker()
+  file.exited = 800
+  windowsProcesses(lineages, [replacement], 1000)
+  assert.deepEqual(windowsProcesses(lineages, [worker, child], 700, 'file'), [
+    { pid: child.pid, name: child.name },
+  ])
+})
+
+test('on Windows, a child can appear after another worker in the same file takes the old id', () => {
+  const { lineages, worker, child, replacement } = windowsWorker()
+  windowsProcesses(lineages, [replacement], 1000)
+  const delayed = { ...worker, created: 800 }
+  assert.deepEqual(windowsProcesses(lineages, [delayed], 850, 'file'), [])
+  const next = { ...worker, created: 1200 }
+  const rows = [next, child]
+  assert.deepEqual(windowsProcesses(lineages, rows, 1300, 'file'), [
+    { pid: next.pid, name: next.name },
+    { pid: child.pid, name: child.name },
+  ])
+})
+
+test('on Windows, a late scan can identify a second worker as the parent', () => {
+  const { lineages, file, worker, child } = windowsWorker()
+  const next = { ...worker, created: 600 }
+  const held = { ...child, created: 750 }
+  const nested = {
+    ...held,
+    pid: held.pid + 1,
+    parent: held.pid,
+    created: 770,
+  }
+  windowsProcesses(lineages, [held, nested], 1000)
+  windowsProcesses(lineages, [next], 700)
+  file.exited = 1050
+  assert.deepEqual(windowsProcesses(lineages, [held, nested], 1100, 'file'), [
+    { pid: held.pid, name: held.name },
+    { pid: nested.pid, name: nested.name },
+  ])
+})
+
+for (const [order, firstStart, nextStart] of [
+  ['chronological', 600, 900],
+  ['reverse', 900, 600],
+]) {
+  test(`on Windows, children survive repeated uses of a worker id seen in ${order} order`, () => {
+    const { lineages, file, worker, child } = windowsWorker()
+    const first = { ...child, created: 300 }
+    const nested = {
+      ...first,
+      pid: child.pid + 1,
+      parent: first.pid,
+      created: 400,
+    }
+    const second = { ...child, pid: child.pid + 2, created: 750 }
+    windowsProcesses(lineages, [first, nested], 510)
+    windowsProcesses(
+      lineages,
+      [{ ...worker, created: firstStart }],
+      firstStart + 100,
+    )
+    windowsProcesses(
+      lineages,
+      [{ ...worker, created: nextStart }],
+      nextStart + 100,
+    )
+    file.exited = 1050
+    const rows = [first, nested, second]
+    assert.deepEqual(
+      windowsProcesses(lineages, rows, 1100, 'file'),
+      rows.map(({ pid, name }) => ({ pid, name })),
+    )
+  })
+}
+
+test('on Windows, a delayed first sighting cannot target an id already taken by another process', () => {
+  const { lineages, file, worker, child, replacement } = windowsWorker()
+  const other = { ...replacement, pid: child.pid }
+  file.exited = 800
+  windowsProcesses(lineages, [other], 1000)
+  assert.deepEqual(windowsProcesses(lineages, [worker, child], 700, 'file'), [
+    { pid: worker.pid, name: worker.name },
+  ])
+})
+
+for (const later of ['scanner', 'worker']) {
+  test(`on Windows, a delayed replacement excludes its descendants after a ${later} reuses the id`, () => {
+    const { lineages, file, worker, child, replacement } = windowsWorker()
+    const original = { ...child, created: 550 }
+    const unrelated = { ...replacement, created: 600 }
+    const stranger = { ...child, pid: child.pid + 2, created: 750 }
+    const nested = {
+      ...stranger,
+      pid: stranger.pid + 1,
+      parent: stranger.pid,
+      created: 770,
+    }
+    const reused =
+      later === 'scanner'
+        ? { ...replacement, parent: process.pid, name: 'powershell.exe' }
+        : { ...worker, created: 900 }
+    windowsProcesses(lineages, [reused, original, stranger, nested], 1000)
+    windowsProcesses(lineages, [unrelated], 700)
+    file.exited = 1050
+    const rows = [original, stranger, nested]
+    assert.deepEqual(windowsProcesses(lineages, rows, 1100, 'file'), [
+      { pid: original.pid, name: original.name },
+    ])
+  })
+}
+
+test('on Windows, a delayed scan cannot give an old leak to a new runner with the same id', () => {
+  const pid = process.pid + 1
+  const old = { pid, parent: process.pid, created: 1000, name: 'node.exe' }
+  const leak = { pid: pid + 1, parent: pid, created: 1200, name: 'node.exe' }
+  const next = { ...old, created: 2300 }
+  const lineages = new Map([
+    ['old', { runner: pid, since: 1000, known: new Map(), exited: 2100 }],
+    ['next', { runner: pid, since: 2300, known: new Map() }],
+  ])
+  windowsProcesses(lineages, [next], 2500)
+  windowsProcesses(lineages, [old, leak], 1500)
+  const late = { ...leak, pid: pid + 2, created: 2400 }
+  assert.deepEqual(windowsProcesses(lineages, [late, leak], 2800, 'next'), [
+    { pid: late.pid, name: 'node.exe' },
+  ])
+  assert.deepEqual(windowsProcesses(lineages, [late, leak], 2800, 'old'), [
+    { pid: leak.pid, name: 'node.exe' },
+  ])
+})
+
 // Windows can't run here: its process look stands in, reading this machine's
 // process table in the shape Win32_Process gives. A test can rewrite what it
 // shows through $ROOT/rewrite.json: {parent: {pid: parent}, created: {pid: ms},
@@ -1684,13 +1999,66 @@ const image = (pid, name) => {
     return name.join(' ').split('/').at(-1)
   }
 }
-const seconds = (elapsed) => elapsed.split(/[-:]/).map(Number).reduce((sum, part, index, parts) => sum + part * [86400, 3600, 60, 1].slice(-parts.length)[index], 0)
-const rows = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,etime=,comm='], { encoding: 'utf8' }).trim().split('\\n').map((line) => line.trim().split(/\\s+/))
-fs.appendFileSync(process.env.ROOT + '/listed', JSON.stringify({ start, pids: rows.map(([pid]) => pid) }) + '\\n')
+// Subtracting whole elapsed seconds from the current time would give the
+// same process a different creation time on every scan.
+const rows = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,lstart=,comm='], {
+  encoding: 'utf8',
+  env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
+}).trim().split('\\n').map((line) => line.trim().split(/\\s+/))
+// Unix reassigns orphans. Win32_Process keeps the creator, so use the first
+// parent seen for each process start, before applying any test overrides.
+const births = Object.fromEntries(rows.map(([pid, parent, , month, day, time, year]) => [
+  pid, { parent: Number(parent), created: Date.parse([day, month, year, time, 'GMT'].join(' ')) },
+]))
+// The stop command takes the observed start with each pid. Record attempts
+// before checking it, including attempts against synthetic processes.
+const targets = fs.readFileSync(0, 'utf8')
+if (targets) {
+  const stopping = new Set()
+  for (const item of targets.split(',')) {
+    const [pid, created] = item.split(':').map(Number)
+    fs.appendFileSync(process.env.NOTES, '{"key":"signal","value":true}\\n')
+    if (process.env.RECORD_STOPS || !births[pid]) continue
+    let birth = rewrite.created?.[pid] ?? births[pid].created
+    const late = rewrite.late?.[pid]
+    if (late) {
+      const looks = fs.readFileSync(process.env.ROOT + '/listed', 'utf8').trim().split('\\n')
+      const seen = looks.map((look) => JSON.parse(look)).findLast((look) => look.pids.includes(String(late.parent)))
+      if (seen) birth = seen.start + late.after
+    }
+    if (birth !== created) continue
+    try {
+      process.kill(pid, 'SIGKILL')
+      stopping.add(pid)
+    } catch (error) {
+      if (error.code !== 'ESRCH') throw error
+    }
+  }
+  while (stopping.size) {
+    const states = execFileSync('ps', ['-A', '-o', 'pid=,stat='], { encoding: 'utf8' })
+    const live = new Set()
+    for (const row of states.trim().split('\\n')) {
+      const [pid, state] = row.trim().split(/\\s+/)
+      if (!state.startsWith('Z')) live.add(Number(pid))
+    }
+    for (const pid of stopping) {
+      if (live.has(pid)) continue
+      stopping.delete(pid)
+      fs.writeSync(1, pid + '\\t' + Date.now() + '\\n')
+    }
+  }
+  process.exit()
+}
+fs.appendFileSync(process.env.ROOT + '/listed', JSON.stringify({ start, scanner: process.pid, pids: Object.keys(births), births }) + '\\n')
 const listed = fs.readFileSync(process.env.ROOT + '/listed', 'utf8').trim().split('\\n').map((line) => JSON.parse(line))
-for (const [pid, parent, elapsed, ...name] of rows) {
-  let created = rewrite.created?.[pid] ?? Date.now() - seconds(elapsed) * 1000
-  let named = rewrite.parent?.[pid] ?? parent
+for (const row of rows) {
+  const pid = row[0]
+  // The first snapshot after this runner exits misses one of its children.
+  const runner = rewrite.omitOnceAfterExit?.[pid]
+  if (runner && listed.filter((look) => !look.pids.includes(runner)).length === 1) continue
+  const first = listed.find((look) => look.births[pid]?.created === births[pid].created)
+  let created = rewrite.created?.[pid] ?? births[pid].created
+  let named = rewrite.parent?.[pid] ?? first.births[pid].parent
   // Said to be its parent's child, started a while after the last look that
   // saw the parent began.
   const late = rewrite.late?.[pid]
@@ -1699,7 +2067,7 @@ for (const [pid, parent, elapsed, ...name] of rows) {
     named = late.parent
     created = seen.start + late.after
   }
-  console.log([pid, named, created, image(pid, name)].join('\\t'))
+  console.log([pid, named, created, image(pid, row.slice(7))].join('\\t'))
 }
 for (const row of rewrite.rows ?? []) console.log(row.join('\\t'))
 // A slow look: what it read is as old as when it started.
@@ -1726,7 +2094,14 @@ kill(root)
 const onWindows = async (
   t,
   files,
-  { lookFails = false, garbled = false, lookDelay, coldMs, during } = {},
+  {
+    lookFails = false,
+    garbled = false,
+    lookDelay,
+    coldMs,
+    during,
+    recordStops,
+  } = {},
 ) => {
   const root = mkdtempSync(join(tmpdir(), 'hibi-ci-windows-'))
   const repo = join(root, 'repo')
@@ -1756,7 +2131,27 @@ const onWindows = async (
     "Object.defineProperty(process, 'platform', { value: 'win32' })\n",
   )
   writeFileSync(join(root, 'look.cjs'), windowsLook)
-  writeFileSync(join(root, 'kill.cjs'), windowsKill)
+  if (recordStops) {
+    appendFileSync(
+      windows,
+      `import { subscribe } from 'node:diagnostics_channel'
+import { appendFileSync, writeFileSync } from 'node:fs'
+// Date the simulated rows from launch, before the scanner starts up.
+subscribe('child_process', ({ process: child }) => {
+  const launch = Date.now()
+  child.once('spawn', () => {
+    writeFileSync(process.env.ROOT + '/launch-' + child.pid, String(launch))
+  })
+})
+process.env.RECORD_STOPS = '1'
+process.kill = () => appendFileSync(process.env.NOTES, '{"key":"signal","value":true}\\n')
+`,
+    )
+    writeFileSync(
+      join(root, 'kill.cjs'),
+      `require('node:fs').appendFileSync(process.env.NOTES, '{"key":"taskkill","value":true}\\n')`,
+    )
+  } else writeFileSync(join(root, 'kill.cjs'), windowsKill)
   writeFileSync(
     join(bin, 'taskkill'),
     `#!/bin/sh\nexec "${process.execPath}" "${join(root, 'kill.cjs')}" "$@"\n`,
@@ -1880,12 +2275,12 @@ test('on Windows, a file owns its process tree, and what it had to stop is named
       "const left = hold()\nleft.unref()\nnote('leak', left.pid)\nawait new Promise((done) => setTimeout(done, 3000))",
     ),
     'tests/spin.test.mjs': noting(
-      "note('held', hold().pid)\nfor (const end = Date.now() + 60000; Date.now() < end; );",
+      "note('held', hold().pid)\nfor (const end = Date.now() + 60000; Date.now() < end; );\nnote('waited out', true)",
       '// ci: timeout 2 s (spins)',
     ),
   })
   assert.equal(run.status, 1)
-  assert.ok(run.ms < 45000, `took ${run.ms} ms`)
+  assert.equal(run.note('waited out'), undefined)
   // The Windows look ran, not the one this machine has.
   assert.ok(run.looked)
   assert.match(
@@ -1910,6 +2305,30 @@ test('on Windows, a leak is learned while its file runs, with no other file to l
   await stopped(run.note('leak'), 'leak')
 })
 
+test('on Windows, cleanup names a child missing from its first snapshot', {
+  skip: off,
+}, async (t) => {
+  const run = await onWindows(t, {
+    'tests/late.test.mjs': noting(`
+const { readFileSync, writeFileSync } = await import('node:fs')
+const left = hold()
+left.unref()
+note('leak', left.pid)
+writeFileSync(process.env.ROOT + '/rewrite.json', JSON.stringify({
+  omitOnceAfterExit: { [left.pid]: String(process.ppid) },
+}))
+const listed = process.env.ROOT + '/listed'
+while (!existsSync(listed) || !readFileSync(listed, 'utf8').includes(JSON.stringify(String(left.pid))))
+  await new Promise((done) => setTimeout(done, 50))
+`),
+  })
+  await stopped(run.note('leak'), 'leak')
+  assert.equal(
+    run.reds,
+    `ci: 1 failing tests\n  node  tests/late.test.mjs  did not stop what it started: left node ${run.note('leak')} running`,
+  )
+})
+
 test("on Windows, a process that took a used id is not the file's, nor its child", {
   skip: off,
 }, async (t) => {
@@ -1927,6 +2346,9 @@ test("on Windows, a process that took a used id is not the file's, nor its child
       during: async ({ root, noted, pids }) => {
         await noted('gone')
         const worker = await noted('worker')
+        // Give both simulated births the same clock. ps rounds the child's
+        // start down to seconds, which can put it before its new parent.
+        const replaced = Date.now()
         const child = spawn(
           process.execPath,
           ['-e', 'setInterval(() => {}, 1000)'],
@@ -1939,7 +2361,8 @@ test("on Windows, a process that took a used id is not the file's, nor its child
           join(root, 'rewrite.json'),
           JSON.stringify({
             parent: { [decoy]: worker },
-            rows: [[worker, 1, Date.now(), 'unrelated.exe']],
+            created: { [decoy]: Date.now() },
+            rows: [[worker, 1, replaced, 'unrelated.exe']],
           }),
         )
       },
@@ -2083,6 +2506,64 @@ test("on Windows, a first look past the look limit isn't charged to the first fi
     { coldMs: 25000 },
   )
   assert.equal(run.status, 0, run.reds)
+})
+
+test('on Windows, a child born after its last observed parent is reported without a signal', {
+  skip: off,
+}, async (t) => {
+  const run = await onWindows(
+    t,
+    {
+      'tests/ambiguous.test.mjs': noting(`
+const { readFileSync, writeFileSync } = await import('node:fs')
+const rewrite = process.env.ROOT + '/rewrite.json'
+const listed = process.env.ROOT + '/listed'
+const worker = 100000001
+const show = (rows) => writeFileSync(rewrite, JSON.stringify({ rows }))
+show([[worker, process.ppid, Date.now(), 'worker.exe']])
+const ready = Date.now()
+let launch = 0
+while (launch <= ready) {
+  await new Promise((done) => setTimeout(done, 50))
+  if (!existsSync(listed)) continue
+  const last = readFileSync(listed, 'utf8').trim().split('\\n').at(-1)
+  const clock = process.env.ROOT + '/launch-' + JSON.parse(last).scanner
+  if (existsSync(clock)) launch = Number(readFileSync(clock, 'utf8'))
+}
+// The worker may have exited and its id been used by another parent
+// between looks. Neither that parent nor its exit appears in either look.
+show([
+  [worker, 1, launch + 300, 'replacement.exe'],
+  [worker + 1, worker, launch + 200, 'uncertain.exe'],
+  [worker + 2, worker + 1, launch + 250, 'descendant.exe'],
+])
+`),
+    },
+    { recordStops: true },
+  )
+  assert.equal(run.status, 1)
+  assert.deepEqual(
+    [run.note('taskkill'), run.note('signal')],
+    [undefined, undefined],
+  )
+  assert.match(run.reds, /could not verify cleanup: .*uncertain\.exe 100000002/)
+  assert.match(run.reds, /descendant\.exe 100000003/)
+})
+
+test('on Windows, a failed scan after exit leaves the old runner id alone', {
+  skip: off,
+}, async (t) => {
+  const run = await onWindows(
+    t,
+    { 'tests/done.test.mjs': noting("note('done', true)") },
+    { garbled: true, recordStops: true },
+  )
+  assert.equal(run.status, 1)
+  assert.match(run.reds, /could not verify cleanup: powershell\.exe/)
+  assert.deepEqual(
+    [run.note('taskkill'), run.note('signal')],
+    [undefined, undefined],
+  )
 })
 
 test('on Windows, a look that fails still stops a file past its time', {

@@ -13,6 +13,21 @@ type Formula = {
 }
 type Rendered = { html: string; height?: number }
 
+// Only the synchronous Markdown render can supply formulas. A note imitating
+// KaTeX markup must never opt its own inline styles into a plugin's preview.
+let placeholders: Map<string, string> | undefined
+
+export function captureFormulas(render: () => string) {
+  const previous = placeholders
+  const formulas = new Map<string, string>()
+  placeholders = formulas
+  try {
+    return { html: render(), formulas }
+  } finally {
+    placeholders = previous
+  }
+}
+
 /** Rendered HTML by expression and display mode; one cache uses one set of options and macros. */
 export function formulaCache(render: Render) {
   const cache = new Map<string, Rendered>()
@@ -139,7 +154,13 @@ export function formulaScheduler(render: Render) {
     }
   }
   return {
-    render: cache.render,
+    render(latex: string, display: boolean) {
+      const html = cache.render(latex, display)
+      if (!placeholders) return html
+      const key = crypto.randomUUID()
+      placeholders.set(key, html)
+      return `<span data-hibi-formula="${key}"></span>`
+    },
     height: cache.height,
     /** Queues a formula for `element`; the returned function cancels it. */
     schedule(

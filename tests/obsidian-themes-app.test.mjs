@@ -13,7 +13,7 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { installTheme } from '../src/addons/obsidian-themes/store.ts'
-import { electron } from './electron.mjs'
+import { electron, waitForAddonShortcut, waitForAsync } from './electron.mjs'
 
 const fixtures = fileURLToPath(new URL('./obsidian/fixtures/', import.meta.url))
 
@@ -117,6 +117,7 @@ async function launch(profile, args = []) {
   await page.waitForFunction(
     () => window.hibi && document.querySelector('.app'),
   )
+  await waitForAddonShortcut(page, 'obsidian-themes.turn-off')
   return { app, close, page }
 }
 
@@ -308,7 +309,7 @@ test('obsidian themes are listed in Appearance with their options, snippets and 
   const tags = settings.getByRole('checkbox', { name: 'Snippet: accent-tags' })
   assert.equal(await tags.isChecked(), true)
   await tags.uncheck()
-  await page.waitForFunction(async () => {
+  await waitForAsync(page, async () => {
     const state = await window.hibi.queryAddon('obsidian-themes', 'state')
     return state.selection.snippets.length === 0
   })
@@ -323,8 +324,9 @@ test('obsidian themes are listed in Appearance with their options, snippets and 
   const wide = settings.getByRole('checkbox', { name: 'Wide lines' })
   await wide.waitFor()
   assert.equal(await wide.isChecked(), true)
-  assert.ok(
-    await page.evaluate(() => document.body.classList.contains('garden-wide')),
+  // The options show at once; the theme's own classes follow its styles.
+  await page.waitForFunction(() =>
+    document.body.classList.contains('garden-wide'),
   )
   await wide.uncheck()
   await page.waitForFunction(
@@ -336,6 +338,45 @@ test('obsidian themes are listed in Appearance with their options, snippets and 
     .click()
   await page.waitForFunction(
     () => document.documentElement.dataset.colorscheme === 'hibi-light',
+  )
+})
+
+test('a late reply for the theme chosen before leaves the one chosen since', {
+  timeout: 60000,
+}, async (t) => {
+  const { profile } = await themedVault(t)
+  const { app, page } = await launch(profile)
+  const { theme: before } = await adopt(page, { theme: 'paper-lantern' })
+  const { theme: since } = await adopt(page, { theme: 'settings-garden' })
+  // No public path orders two replies, so hold the first theme's in main.
+  await app.evaluate(({ ipcMain }, before) => {
+    const query = ipcMain._invokeHandlers.get('addons:query')
+    const late = new Promise((release) => {
+      globalThis.releaseLate = release
+    })
+    globalThis.lateHeld = new Promise((held) => {
+      ipcMain._invokeHandlers.set('addons:query', async (...args) => {
+        const reply = await query(...args)
+        if (args[2] === 'active' && args[3]?.theme === before) {
+          held()
+          await late
+        }
+        return reply
+      })
+    })
+  }, before)
+  await apply(page, before)
+  await app.evaluate(() => globalThis.lateHeld)
+  await apply(page, since)
+  await page.waitForFunction(() =>
+    document.body.classList.contains('garden-wide'),
+  )
+  await app.evaluate(() => globalThis.releaseLate())
+  // A reply sent after the late one arrives after it.
+  await page.evaluate(() => window.hibi.queryAddon('obsidian-themes', 'state'))
+  assert.equal(
+    await page.evaluate(() => document.body.classList.contains('garden-wide')),
+    true,
   )
 })
 
@@ -479,7 +520,8 @@ test('--disable-obsidian-themes starts without the chosen theme', {
     await close()
   }
   const { page } = await launch(profile, ['--disable-obsidian-themes'])
-  await page.waitForFunction(
+  await waitForAsync(
+    page,
     async () =>
       (await window.hibi.queryAddon('obsidian-themes', 'state')).disabled,
   )

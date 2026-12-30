@@ -1,7 +1,9 @@
+import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants, type Stats } from 'node:fs'
 import {
   copyFile,
+  type FileHandle,
   link,
   open,
   readdir,
@@ -10,9 +12,11 @@ import {
   unlink,
 } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
+import { promisify } from 'node:util'
 import type { SourceSnapshot } from '../shared/source-buffer'
 import { fileHeldOpen, retryRename } from './atomic-rename.ts'
 
+const execute = promisify(execFile)
 const fileAccess = new Map<string, Promise<void>>()
 
 async function lockFileAccess(path: string) {
@@ -62,6 +66,17 @@ export function validateMarkdown(value: unknown): asserts value is string {
     throw new Error('Choose a UTF-8 text document.')
 }
 
+function sameFileState(before: Stats | null, after: Stats | null) {
+  if (!before || !after) return before === after
+  return (
+    before.dev === after.dev &&
+    before.ino === after.ino &&
+    before.size === after.size &&
+    before.mtimeMs === after.mtimeMs &&
+    before.ctimeMs === after.ctimeMs
+  )
+}
+
 export async function* readMarkdownChunks(
   path: string,
   maximumBytes = Infinity,
@@ -101,12 +116,7 @@ export async function* readMarkdownChunks(
     }
     const extra = await file.read(bytes, 0, 1, offset),
       after = await file.stat()
-    if (
-      extra.bytesRead ||
-      after.size !== info.size ||
-      after.mtimeMs !== info.mtimeMs ||
-      after.ctimeMs !== info.ctimeMs
-    )
+    if (extra.bytesRead || !sameFileState(info, after))
       throw new Error('The file changed while opening. Try again.')
     const tail = decoder.decode()
     if (tail) yield tail
@@ -177,6 +187,7 @@ export async function writeMarkdown(
     renameDelays,
     onRefused,
     expected,
+    true,
   ).catch((error: unknown) => {
     throw refusedNoteWrite(path, error)
   })
@@ -246,6 +257,59 @@ export async function removeUnfinishedCopies(path: string): Promise<void> {
   await Promise.all(copies.map((name) => unlink(join(folder, name))))
 }
 
+/** Node can't read or set extended attributes, so the system's own tool does. */
+async function copyAttributes(from: string, to: string) {
+  const xattr = async (...args: string[]) =>
+    (await execute('/usr/bin/xattr', args, { timeout: 2000 })).stdout
+  const names = (await xattr(from)).split('\n')
+  await Promise.all(
+    names.map(async (name) => {
+      // macOS sets the provenance of every new file itself.
+      if (!name || name === 'com.apple.provenance') return
+      try {
+        await xattr('-wx', name, await xattr('-px', name, from), to)
+      } catch (error) {
+        // The error's message holds the attribute's whole value.
+        console.error(
+          `saved note lost its ${name} attribute:`,
+          (error as NodeJS.ErrnoException).code,
+        )
+      }
+    }),
+  )
+}
+
+/**
+ * On macOS the file a rename replaces takes a note's Finder tags, other
+ * attributes and creation date with it. Gives them to the copy first. A save
+ * goes on without what can't be kept.
+ */
+async function keepMetadata(
+  path: string,
+  existing: Stats,
+  temp: string,
+  file: FileHandle,
+) {
+  const readOnly = !(existing.mode & 0o200)
+  try {
+    if (existing.birthtimeMs > 0) {
+      // A modified time before the creation date moves that date back to it.
+      const now = new Date()
+      await file.utimes(existing.birthtime, existing.birthtime)
+      await file.utimes(now, now)
+    }
+    // Attributes can't be set on a read-only file, even one open for writing.
+    if (readOnly) await file.chmod(0o600)
+    await copyAttributes(path, temp)
+  } catch (error) {
+    console.error('saved note lost its metadata:', error)
+  }
+  if (readOnly)
+    await file.chmod(existing.mode & 0o7777).catch((error: unknown) => {
+      console.error('saved note lost its read-only mode:', error)
+    })
+}
+
 export async function writeText(
   path: string,
   text: string | Uint8Array | Iterable<Uint8Array> | AsyncIterable<Uint8Array>,
@@ -254,6 +318,7 @@ export async function writeText(
   renameDelays?: readonly number[],
   onRefused?: () => void,
   expected?: Stats | null,
+  keepsMetadata = false,
 ): Promise<void> {
   const temp = join(dirname(path), `${saveCopyPrefix(path)}${randomUUID()}.tmp`)
   const existing =
@@ -273,7 +338,16 @@ export async function writeText(
           : writeChunks(text),
         'utf8',
       )
-      await file.sync()
+      // Only the text has to last a power cut, so the rest is copied as it syncs.
+      const keeping =
+        keepsMetadata && existing && process.platform === 'darwin'
+          ? keepMetadata(path, existing, temp, file)
+          : null
+      try {
+        await file.sync()
+      } finally {
+        await keeping
+      }
     } finally {
       await file.close()
     }
@@ -304,11 +378,7 @@ export async function writeText(
           if (error.code !== 'ENOENT') throw error
           return null
         })
-        if (
-          now?.size !== existing?.size ||
-          now?.mtimeMs !== existing?.mtimeMs ||
-          now?.ino !== existing?.ino
-        )
+        if (!sameFileState(existing, now))
           throw Object.assign(
             new Error(
               'Could not save because this file changed outside Hibi while Hibi was waiting to save it. Your text is still here. Save again to review the change.',

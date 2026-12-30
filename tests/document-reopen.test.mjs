@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { on } from 'node:events'
+import { watch } from 'node:fs'
 import {
   appendFile,
   mkdir,
@@ -583,7 +585,15 @@ test('opening the planned file of an unsaved draft discards or saves the draft',
   // Another app creates a file at the draft's planned name. Choosing it in
   // the explorer asks like Open…, and Cancel keeps the draft.
   const first = await draft('first')
+  const header = await page.evaluate(() => window.hibi.getWorkspaceHeader())
   await writeFile(first.file, 'outside first\n')
+  // The draft row already exists. The disk scan can disable and move it mid-click.
+  await waitForAsync(
+    page,
+    async (revision) =>
+      (await window.hibi.getWorkspaceHeader()).treeRevision > revision,
+    header.treeRevision,
+  )
   await select(note)
   await answer(2, first.file)
   const done = await replied(app, 'workspace:open-file')
@@ -1354,7 +1364,10 @@ test('a pane checks its file under the file-operation lock, so an autosave meanw
     ([id, revision]) => window.hibi.autosaveDocument(id, revision),
     [note, revision],
   )
-  const early = await Promise.race([autosave, delay(10000, 'still waiting')])
+  const early = await Promise.race([
+    autosave,
+    delay(10000, 'still waiting', { ref: false }),
+  ])
   await app.evaluate(() => globalThis.reopenGate.releaseRead())
   await focused()
   await idle()
@@ -1486,15 +1499,18 @@ test('a saved note reopens where it was left, after its tab closed and after a r
         filePaths: [path],
       })
     }, note)
-    await clickMenu(app, 'Open…')
-    await waitForAsync(
-      page,
-      async () => (await window.hibi.getDocument()).name === 'long.md',
-    )
-    await page.locator('.rich-pane .cm-content').waitFor()
+    // The previous editor can still be mounted, and the new one measures
+    // its lines after the font loads. Wait for both before scrolling.
+    await openInDocumentEditor(app, page, async () => {
+      await clickMenu(app, 'Open…')
+      await waitForAsync(
+        page,
+        async () => (await window.hibi.getDocument()).name === 'long.md',
+      )
+    })
   }
-  const placed = (page, expected) =>
-    page.waitForFunction((expected) => {
+  const placed = async (page, expected) => {
+    const atPlace = (expected) => {
       const pane = document.querySelector('.rich-pane')
       const top = pane.getBoundingClientRect().top
       const first = [...pane.querySelectorAll('.cm-line')].find(
@@ -1505,16 +1521,27 @@ test('a saved note reopens where it was left, after its tab closed and after a r
       // A note opened afresh puts its caret where Hibi always does, so only
       // a restored place names one.
       const caret = state.doc.lineAt(state.selection.main.head).text
+      if (!expected) return { top: first?.textContent, caret }
       return (
         first?.textContent === expected.top &&
         (expected.caret === undefined || caret === expected.caret)
       )
-    }, expected)
+    }
+    try {
+      await page.waitForFunction(atPlace, expected)
+    } catch (error) {
+      console.error('Reopened note position', {
+        expected,
+        actual: await page.evaluate(atPlace),
+      })
+      throw error
+    }
+  }
   // Reads down until the pane's top is in the middle of line `text`, so which
   // line is the first whole one at the top does not depend on line heights,
   // then clicks a line in the middle of the pane.
   const leave = async (page, text) => {
-    await page.waitForFunction(
+    const position = await page.waitForFunction(
       (text) => {
         const pane = document.querySelector('.rich-pane')
         const { view } = pane.querySelector('.cm-content').cmTile.root
@@ -1522,27 +1549,31 @@ test('a saved note reopens where it was left, after its tab closed and after a r
         // they are measured.
         const block = view.lineBlockAt(view.state.doc.toString().indexOf(text))
         const middle = view.documentTop + block.top + block.height / 2
-        const off = middle - pane.getBoundingClientRect().top
+        const { top } = pane.getBoundingClientRect()
+        const off = middle - top
         pane.scrollTop += off
-        return Math.abs(off) < 1
+        if (Math.abs(off) >= 1) return false
+
+        const lines = [...pane.querySelectorAll('.cm-line')].filter(
+          (line) => line.textContent,
+        )
+        const target = lines.find((line) => line.textContent === text)
+        if (!target) return false
+        const bounds = target.getBoundingClientRect()
+        if (bounds.top >= top || bounds.bottom <= top) return false
+
+        const center = top + pane.clientHeight / 2
+        return {
+          top: lines.find((line) => line.getBoundingClientRect().top >= top)
+            .textContent,
+          caret: lines.find((line) => line.getBoundingClientRect().top > center)
+            .textContent,
+        }
       },
       text,
       { polling: 'raf' },
     )
-    const left = await page.evaluate(() => {
-      const pane = document.querySelector('.rich-pane')
-      const { top } = pane.getBoundingClientRect()
-      const middle = top + pane.clientHeight / 2
-      const lines = [...pane.querySelectorAll('.cm-line')].filter(
-        (line) => line.textContent,
-      )
-      return {
-        top: lines.find((line) => line.getBoundingClientRect().top >= top)
-          .textContent,
-        caret: lines.find((line) => line.getBoundingClientRect().top > middle)
-          .textContent,
-      }
-    })
+    const left = await position.jsonValue()
     await page.getByText(left.caret, { exact: true }).click()
     return left
   }
@@ -1551,10 +1582,13 @@ test('a saved note reopens where it was left, after its tab closed and after a r
   // line `text`.
   const kept = async (text) => {
     const file = await realpath(note)
+    const placesFile = join(profile, 'note-places.json')
     const caretLine = async () => {
-      const places = new Map(
-        JSON.parse(await readFile(join(profile, 'note-places.json'), 'utf8')),
-      )
+      const json = await readFile(placesFile, 'utf8').catch((error) => {
+        if (error.code !== 'ENOENT') throw error
+      })
+      if (json === undefined) return
+      const places = new Map(JSON.parse(json))
       const markdown = await readFile(note, 'utf8')
       const head = places.get(file)?.head ?? 0
       return markdown.slice(
@@ -1562,16 +1596,27 @@ test('a saved note reopens where it was left, after its tab closed and after a r
         markdown.indexOf('\n', head),
       )
     }
-    const deadline = Date.now() + 15000
+    // Main renames a temporary file into place. Subscribe on the directory
+    // before the first read so a publication during that read is queued.
+    const watcher = watch(profile)
+    const signal = AbortSignal.timeout(15000)
+    const changes = on(watcher, 'change', { signal })
     let line
-    do {
-      // The file appears with the first places main writes.
-      line = await caretLine().catch((error) => {
-        if (error.code !== 'ENOENT') throw error
-      })
-      if (line === text) break
-      await delay(30)
-    } while (Date.now() < deadline)
+    try {
+      line = await caretLine()
+      if (line !== text) {
+        for await (const [, name] of changes) {
+          if (name && name !== 'note-places.json') continue
+          line = await caretLine()
+          if (line === text) break
+        }
+      }
+    } catch (error) {
+      if (error.name !== 'AbortError') throw error
+    } finally {
+      await changes.return()
+      watcher.close()
+    }
     assert.equal(line, text)
   }
   const reopen = async (page) => {

@@ -1,16 +1,7 @@
-import {
-  cp,
-  lstat,
-  mkdir,
-  readFile,
-  realpath,
-  rename,
-  rm,
-} from 'node:fs/promises'
-import { basename, isAbsolute, join } from 'node:path'
+import { cp, lstat, mkdir, realpath, rename, rm } from 'node:fs/promises'
+import { basename, join } from 'node:path'
 import { app, type BrowserWindow, dialog } from 'electron'
 import type {
-  WorkspacePreferences,
   WorkspaceSettings,
   WorkspaceSettingsAction,
 } from '../shared/workspace-settings'
@@ -22,7 +13,6 @@ import {
   relocateDocument,
 } from './document'
 import { runFileDialog } from './file-operation-dialog'
-import { writeText } from './files'
 import { forgetWorkspace } from './recent-workspaces'
 import {
   getWorkspace,
@@ -39,60 +29,20 @@ import {
   writeWorkspaceText,
 } from './workspace-metadata'
 import { isPathInside } from './workspace-paths'
+import {
+  readWorkspacePreferences,
+  saveWorkspacePreferences,
+} from './workspace-preferences'
 
-const defaults: WorkspacePreferences = {
-  enabled: false,
-  showAllFiles: false,
-  path: null,
-  startup: 'empty',
-  startupFolder: null,
-}
-const location = () => join(app.getPath('userData'), 'workspace-settings.json')
-async function preferences(): Promise<WorkspacePreferences> {
-  try {
-    const value = JSON.parse(
-      await readFile(location(), 'utf8'),
-    ) as WorkspacePreferences
-    if (
-      typeof value.enabled !== 'boolean' ||
-      (value.showAllFiles !== undefined &&
-        typeof value.showAllFiles !== 'boolean') ||
-      !['empty', 'managed', 'folder'].includes(value.startup) ||
-      ![value.path, value.startupFolder].every(
-        (path) =>
-          path === null ||
-          (typeof path === 'string' &&
-            isAbsolute(path) &&
-            !path.includes('\0')),
-      )
-    )
-      throw new Error('Invalid workspace settings.')
-    return {
-      enabled: value.enabled,
-      showAllFiles: value.showAllFiles ?? defaults.showAllFiles,
-      path: value.path,
-      startup: value.startup,
-      startupFolder: value.startupFolder,
-    }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
-      console.error('Could not read workspace settings:', error)
-    return { ...defaults }
-  }
-}
-export async function showAllWorkspaceFiles() {
-  return (await preferences()).showAllFiles
-}
-async function savePreferences(value: WorkspacePreferences) {
-  await writeText(location(), JSON.stringify(value))
-}
+export { showAllWorkspaceFiles } from './workspace-preferences'
+
 export async function getWorkspaceSettings(): Promise<WorkspaceSettings> {
   const currentPath = workspaceRoot()
   const metadata = currentPath
     ? await workspaceMetadata(currentPath)
     : { manifest: null, manifestRevision: null, ignore: '' }
   return {
-    ...(await preferences()),
+    ...(await readWorkspacePreferences()),
     defaultPath: join(app.getPath('documents'), 'hibi'),
     currentPath,
     ...metadata,
@@ -136,7 +86,7 @@ export async function updateWorkspaceSettings(
   const value = input as WorkspaceSettingsAction | null
   if (!value || typeof value.action !== 'string')
     throw new Error('Choose a workspace action.')
-  const prefs = await preferences()
+  const prefs = await readWorkspacePreferences()
   if (value.action === 'enable') {
     if (typeof value.enabled !== 'boolean')
       throw new Error('Choose whether to enable your Hibi workspace.')
@@ -258,7 +208,7 @@ export async function updateWorkspaceSettings(
     prefs.path = to
     if (!copied) await forgetWorkspace(from)
   } else throw new Error('Unknown workspace action.')
-  await savePreferences(prefs)
+  await saveWorkspacePreferences(prefs)
   if (value.action === 'show-all-files') await refreshWorkspace(null, false)
   return getWorkspaceSettings()
 }
@@ -266,7 +216,7 @@ export async function updateWorkspaceSettings(
 let startupOpened = false
 export async function startupWorkspacePending() {
   if (startupOpened) return false
-  const prefs = await preferences()
+  const prefs = await readWorkspacePreferences()
   return Boolean(
     prefs.startup === 'managed'
       ? prefs.enabled && prefs.path
@@ -279,7 +229,7 @@ export async function openStartupWorkspace(
 ) {
   if (startupOpened) return
   startupOpened = true
-  const prefs = await preferences()
+  const prefs = await readWorkspacePreferences()
   const path =
     prefs.startup === 'managed'
       ? prefs.enabled

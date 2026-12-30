@@ -45,6 +45,12 @@ test('list projection derives line bounds without per-item source tree seeks', (
     JSON.stringify({ length: text.length, seeks, counters: index.counters() }),
   )
   assert.ok(seeks <= Math.ceil(text.length / 4096) * 10, String(seeks))
+  // A forward scan of plain list items has a budget of two operations per source unit.
+  const { operations } = index.counters()
+  assert.ok(
+    operations <= text.length * 2,
+    `${operations} operations for ${text.length} units`,
+  )
   assert.ok(
     index.counters().maximumWindowNodes <= 49152,
     JSON.stringify(index.counters()),
@@ -57,6 +63,28 @@ test('list projection derives line bounds without per-item source tree seeks', (
   for (const from of [0, 70000, 139993])
     assert.equal(render(index, from, from + 6), 'item')
   assert.equal(store.counters().materializations, 0)
+})
+
+test('formatted search parses a line spanning three windows only once', () => {
+  const prefix = 'a'.repeat(32765)
+  const text = prefix + 'x**y**z' + 'b'.repeat(32768) + '*end*'
+  const source = new SourceStore(text, { tabId: 'long-line', revision: 0 })
+  const index = new RenderedTextIndex(source.snapshot(), 0, renderedConfig)
+  finish(index.build())
+  assert.equal(render(index, prefix.length, prefix.length + 8), 'xyzb')
+  assert.equal(render(index, text.length - 5), 'end')
+  assert.equal(index.counters().parses, 2, 'one boundary and one inline parse')
+  assert.equal(index.counters().retainedWindows, 0)
+})
+
+test('rendered search sees emphasis closed beyond the first parse window', () => {
+  const prefix = 'abc\n'.repeat(7500) + 'x'.repeat(35000)
+  const text = prefix + ' **start' + 'z'.repeat(1000) + '\nend**\ntail'
+  const source = new SourceStore(text, { tabId: 'later-close', revision: 0 })
+  const index = new RenderedTextIndex(source.snapshot(), 0, renderedConfig)
+  finish(index.build())
+  assert.equal(render(index, prefix.length, prefix.length + 8), ' start')
+  assert.equal(render(index, text.length - 11), ' end tail')
 })
 
 test('page-derived line bounds agree with source line metadata at normalized seams and eof', () => {

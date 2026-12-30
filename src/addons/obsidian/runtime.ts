@@ -73,10 +73,13 @@ function loadScript(
     script.src = url
     script.dataset.obsidianPlugin = identity
     let loaded = false
+    let active = true
     scripts.set(identity, {
       activate,
-      require: (name) =>
-        name === 'obsidian' ? api : requireObsidianHostModule(name),
+      require: (name) => {
+        if (!active) throw new Error('This plugin has unloaded.')
+        return name === 'obsidian' ? api : requireObsidianHostModule(name)
+      },
       loaded: (value) => {
         loaded = true
         resolve(value)
@@ -89,6 +92,7 @@ function loadScript(
     script.onerror = () =>
       reject(new Error('This plugin script could not be loaded.'))
     owner.register(() => {
+      active = false
       scripts.delete(identity)
       script.onload = null
       script.onerror = null

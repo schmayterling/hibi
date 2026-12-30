@@ -93,6 +93,7 @@ export default function AddonReadme({
           ],
         },
       )
+      if (!fragment) throw new Error('This readme could not be displayed.')
       for (const input of fragment.querySelectorAll('input')) {
         if (input.type === 'checkbox') input.disabled = true
         else input.remove()

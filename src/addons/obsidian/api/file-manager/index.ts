@@ -15,6 +15,7 @@ import {
 import { registerObsidianApi } from '../registry'
 import type { ApiContext } from '../types'
 import type { TAbstractFile, TFile } from '../vault/index'
+import { vaultLinkPaths } from '../vault/link-paths'
 import { vaultPath } from '../vault/paths'
 
 const sameValue = (left: unknown, right: unknown) =>
@@ -224,14 +225,16 @@ export class FileManager {
       )
     const suffix =
       markdown && subpath ? '#' + encodeURIComponent(subpath.slice(1)) : subpath
+    const newLinkFormat = vault.settings?.newLinkFormat ?? 'shortest'
+    const candidates =
+      newLinkFormat === 'absolute' || newLinkFormat === 'relative'
+        ? new Set<string>()
+        : vaultLinkPaths(vault).candidates(file.path)
     return obsidianLinkText(
-      {
-        useMarkdownLinks: markdown,
-        newLinkFormat: vault.settings?.newLinkFormat ?? 'shortest',
-      },
+      { useMarkdownLinks: markdown, newLinkFormat },
       sourcePath,
       file.path,
-      new Set(vault.getFiles().map((file) => file.path)),
+      candidates,
       alias || (markdown ? file.basename : ''),
       false,
       suffix,

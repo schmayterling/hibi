@@ -8,6 +8,7 @@ import type {
   WorkspaceChangeEvent,
   WorkspaceTarget,
 } from '../shared/foundation-contracts'
+import { HISTORY_CHANNELS } from '../shared/history'
 import { wikiTarget } from '../shared/note-links'
 import type { SourceSnapshot } from '../shared/source-buffer'
 import type {
@@ -70,9 +71,9 @@ import {
 } from './workspace-metadata-parser'
 import { obsidianVault } from './workspace-obsidian'
 import { resolveWorkspaceEntry } from './workspace-paths'
+import { showAllWorkspaceFiles } from './workspace-preferences'
 import { createScanCoordinator, watchNeedsScan } from './workspace-refresh'
 import { scanWorkspaceTree } from './workspace-scan'
-import { showAllWorkspaceFiles } from './workspace-settings'
 import type { WorkspaceSyntax } from './workspace-syntax'
 
 type ScanResult = {
@@ -595,7 +596,15 @@ export async function notifyWorkspaceContent(
   return getWorkspace(undefined, includeEntries)
 }
 
+function markWorkspaceStale() {
+  if (workspaceScanFailed) return
+  workspaceScanFailed = true
+  workspaceStream.publish('resync', null)
+}
+
+/** The file change has committed. A refresh failure must not reject its receipt. */
 export async function documentFileChanged(
+  window: BrowserWindow,
   previous: string | null,
   next: string | null,
   treeChanged: boolean,
@@ -608,8 +617,20 @@ export async function documentFileChanged(
     ),
   ]
   if (!paths.length) return
-  if (treeChanged) await refreshWorkspace(paths, false)
-  else await notifyWorkspaceContent(paths, false)
+  const target = workspaceTarget
+  try {
+    if (treeChanged) await refreshWorkspace(paths, false)
+    else await notifyWorkspaceContent(paths, false)
+  } catch (error) {
+    console.error('Workspace refresh after file change failed:', error)
+    if (!isCurrentWorkspaceTarget(target)) return
+    markWorkspaceStale()
+    if (!window.isDestroyed())
+      window.webContents.send(
+        HISTORY_CHANNELS.notice,
+        'The file change succeeded, but the file list may be out of date. Run Refresh workspace to update it.',
+      )
+  }
 }
 
 function cachedEntry(path: string): WorkspaceEntry | undefined {
@@ -654,10 +675,7 @@ async function flushWatcherEvents(selected: string, target: WorkspaceTarget) {
   } catch (error) {
     if (isCurrentWorkspaceTarget(target)) {
       unknownWatcherEvent = true
-      if (!workspaceScanFailed) {
-        workspaceScanFailed = true
-        workspaceStream.publish('resync', null)
-      }
+      markWorkspaceStale()
     }
     throw error
   } finally {
@@ -1026,7 +1044,8 @@ export async function deleteKnownWorkspace(
     containsAppPath
   )
     throw new Error('This folder cannot be moved to Trash from Hibi.')
-  if (!(await confirmDiscardAll(window, item.path))) return false
+  const confirmed = await confirmDiscardAll(window, item.path)
+  if (!confirmed) return false
   const removedCaches = new Set([item.id])
   let stopping: Promise<void> | undefined
   if (root === item.path || root?.startsWith(`${item.path}${sep}`)) {
@@ -1034,7 +1053,7 @@ export async function deleteKnownWorkspace(
     if (currentId) removedCaches.add(currentId)
   }
   await shell.trashItem(item.path)
-  await closeDeletedDocuments(window, item.path)
+  await closeDeletedDocuments(window, item.path, confirmed)
   if (root === item.path || root?.startsWith(`${item.path}${sep}`)) {
     cancelWorkspaceLoad()
     watcher?.close()

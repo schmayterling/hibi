@@ -837,6 +837,14 @@ test('a failed replacement when restoring keeps the waiting copy at the size lim
   // Its text is open now, so this launch doesn't ask again; the next one does.
   assert.equal((await journal.waitingRecovery()).copies.length, 0)
   assert.equal((await (await main(root)).waitingRecovery()).copies.length, 1)
+
+  // Once the restored note is edited and discarded, its older copy must not return.
+  io.open = fs.open
+  journal.notes[0] = note(5, 'revised text')
+  await journal.flushRecoveryJournal()
+  journal.notes.length = 0
+  await turn(journal)
+  assert.deepEqual((await (await main(root)).waitingRecovery()).copies, [])
 })
 
 test('a failed write removes no waiting copy to make room', async (t) => {

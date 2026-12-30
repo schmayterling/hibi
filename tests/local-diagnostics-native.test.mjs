@@ -169,6 +169,8 @@ test('main-loop sampling stops while hidden, minimized, suspended or failed', {
 }, async (t) => {
   const { app } = await launchFixture(t)
   await app.evaluate(() => globalThis.diagnosticFixture.report())
+  // The hosted launcher can show the window on first paint, after firstWindow().
+  await app.evaluate(() => globalThis.diagnosticFixture.firstPaint())
   const sampling = () =>
     app.evaluate(() => globalThis.diagnosticFixture.sampling())
   const initial = await app.evaluate(({ BrowserWindow }) => {

@@ -199,6 +199,35 @@ test('empty, small and boundary-split text matches existing CM normalization exa
   }
 })
 
+test('a second pane reuses only live text from the same current snapshot', async () => {
+  const first = storeFor('first\r\n'.repeat(10000)).snapshot()
+  const other = storeFor('other\r\n'.repeat(10000)).snapshot()
+  const controller = new AbortController()
+  const { signal } = controller
+  const text = await sourceEditorTextCooperatively(first, { signal })
+  let units = 0
+  const second = await sourceEditorTextCooperatively(first, {
+    signal,
+    onTask: (task) => {
+      units += task.sourceUnits
+    },
+  })
+  assert.equal(units, 0)
+  assert.equal(second, text)
+  const separate = await sourceEditorTextCooperatively(other, { signal })
+  assert.equal(separate.line(1).text, 'other')
+  assert.equal(text.line(1).text, 'first')
+  assert.equal(
+    await sourceEditorTextCooperatively(first, {
+      signal,
+      isCurrent: () => false,
+    }),
+    null,
+  )
+  controller.abort()
+  assert.equal(await sourceEditorTextCooperatively(first, { signal }), null)
+})
+
 test('default scheduler allows another task before completing the native Text', async () => {
   const store = storeFor('line\r\n'.repeat(100000))
   let finished = false

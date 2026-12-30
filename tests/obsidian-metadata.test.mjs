@@ -239,6 +239,18 @@ test('handwritten fixture uses requested-file metadata without changing vault by
   await fixture.assertUnchanged()
 })
 
+test('untracked vaults reflect changed files and ignore invalid metadata paths', (t) => {
+  const { cache, files } = environment(t)
+  const file = { path: 'notes/Café.md' }
+  files.set(file.path, file)
+  files.set('.private/Café.md', { path: '.private/Café.md' })
+  assert.equal(cache.getFirstLinkpathDest('CAFE\u0301', ''), file)
+  assert.equal(cache.fileToLinktext(file, ''), 'Café')
+  files.set('other/Cafe\u0301.md', { path: 'other/Cafe\u0301.md' })
+  assert.equal(cache.getFirstLinkpathDest('CAFE\u0301', ''), null)
+  assert.equal(cache.fileToLinktext(file, ''), 'notes/Café')
+})
+
 test('lazy views page headings/links, count duplicates, and use vault-relative paths', async (t) => {
   const many = Array.from(
     { length: 205 },

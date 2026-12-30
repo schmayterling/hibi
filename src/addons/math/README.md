@@ -10,6 +10,8 @@ Use **Check tools** in the addon's settings to check your installation, or **Man
 
 Tectonic downloads packages as needed. You can search for packages or clear downloads under **Settings → LaTeX → Packages**. Add them to your document with `\usepackage{package-name}`.
 
+When you export a documentation site, Hibi uses the compiled PDF if it matches your document. Otherwise, install Pandoc 3.11 or later in **Settings → Dependencies** to convert the LaTeX source to HTML.
+
 ## Equations in Markdown
 
 Write `$x^2$` for an inline equation. As in Obsidian, the expression can't start with a space or tab, and the next `$` closes it, skipping any `$` with a space or tab before it or a digit after it: `$a $b$` is the equation `a $b`, and currency such as `$5 and $10` stays text. An inline equation can continue on the next lines of its paragraph and can end right before another `$`.
@@ -23,6 +25,8 @@ A backslash makes the dollar sign after it literal, so `\$x$` stays text. In `\$
 You can also insert equations from the toolbar or command palette. Click a rendered equation to edit it.
 
 In long notes, equations on screen render first. The others show their source for a moment while they render in the background, so you can start typing right away.
+
+In Normal view, scroll horizontally over a wide equation to see both ends. Click the equation to edit its LaTeX.
 
 Choose which math features to use in **Settings → Syntax**.
 

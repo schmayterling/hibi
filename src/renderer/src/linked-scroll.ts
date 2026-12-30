@@ -102,17 +102,17 @@ export function linkScroll(
       Math.min(top, target.scrollHeight - target.clientHeight),
     )
     const lined = Math.abs(target.scrollTop - clamped) < 1
-    // Through new heights the view keeps its own place still. Unlinked,
-    // nothing lines the panes up again after that, so the line lined up with
-    // the caret, or as near as the pane's end lets it come, is held as the
-    // place. A line just scrolled to is drawn, and can be held, a frame later.
-    const drawnTop = aligned?.drawnTop ?? null
-    if (lined) {
-      if (aligned && drawnTop !== null && !syncScrolling)
-        holdLinedUp(aligned.view, aligned.at, drawnTop)
+    if (lined || refinements > 3) {
+      if (syncScrolling || !aligned || aligned.drawnTop === null) return
+      // The last scroll may have used the top of an undrawn block. Once
+      // its wrapped row is visible, use that measurement before holding
+      // the row through later height changes. The pane can clamp the move.
+      const before = target.scrollTop
+      if (!lined) target.scrollTop = clamped
+      const moved = target.scrollTop - before
+      holdLinedUp(aligned.view, aligned.at, aligned.drawnTop - moved)
       return
     }
-    if (refinements > 3) return
     target.scrollTop = clamped
     // Unlinked, one more pass after the last refinement holds the line.
     const another = refinements < 3 || !syncScrolling

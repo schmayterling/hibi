@@ -10,18 +10,11 @@ import {
 } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { type BrowserWindow, dialog } from 'electron'
-import type { AttachmentResult, DocumentMedia } from '../shared/media'
-import {
-  getDocument,
-  getDocumentPath,
-  loadDocument,
-  saveDocument,
-} from './document'
-import { DocumentMediaServer, openMedia } from './document-media'
-import { isDocumentName } from './document-types'
+import type { AttachmentResult } from '../shared/media'
+import { getDocument, getDocumentPath, saveDocument } from './document'
+import { openMedia } from './document-media'
 import { runFileDialog } from './file-operation-dialog'
 import { imageMime, isLocalMediaPath, resolveDocumentMediaPath } from './images'
-import { loadWorkspace, workspaceRoot } from './workspace'
 import { obsidianAttachmentDirectory } from './workspace-obsidian'
 
 const extensions = [
@@ -38,13 +31,7 @@ const extensions = [
   'webm',
   'ogv',
 ]
-export const documentMedia = new DocumentMediaServer(() => ({
-  note: getDocumentPath(),
-  revision: getDocument().revision,
-  workspace: workspaceRoot(),
-}))
-
-function filePath(value: unknown): string {
+export function filePath(value: unknown): string {
   if (
     typeof value !== 'string' ||
     !isAbsolute(value) ||
@@ -133,29 +120,11 @@ async function createAsset(directory: string, stem: string, suffix: string) {
   }
 }
 
-export async function openDroppedFile(
-  window: BrowserWindow,
-  value: unknown,
-  includeEntries = false,
-) {
-  const path = await realpath(filePath(value))
-  if ((await lstat(path)).isDirectory())
-    return {
-      workspace: await loadWorkspace(path, false, includeEntries),
-      document: getDocument(),
-    }
-  if (!isDocumentName(path))
-    throw new Error(
-      'Drop a supported document or folder to open it. Drop an image or video onto the editor to attach it.',
-    )
-  // Dropping the open note reopens it too, which checks for outside changes.
-  return { document: await loadDocument(window, path) }
-}
-
 export async function attachMedia(
   window: BrowserWindow,
   values: unknown,
   revision: unknown,
+  root: string | null,
 ): Promise<AttachmentResult | null> {
   if (revision !== getDocument().revision)
     throw new Error('The document changed. Try attaching the file again.')
@@ -183,7 +152,6 @@ export async function attachMedia(
   if (revision !== getDocument().revision)
     throw new Error('The document changed. Try attaching the file again.')
   const note = getDocumentPath()!
-  const root = workspaceRoot()
   const directory =
     (root && (await obsidianAttachmentDirectory(root, note))) ||
     join(dirname(note), 'assets')
@@ -263,20 +231,6 @@ export async function attachMedia(
     await Promise.all(created.map((path) => unlink(path)))
     throw error
   }
-}
-
-export async function readDocumentMedia(
-  source: string,
-  revision: number,
-): Promise<DocumentMedia | null> {
-  return (
-    (await documentMedia.resolve(source, revision, `legacy:${source}`))
-      ?.media ?? null
-  )
-}
-
-export function serveDocumentMedia(request: Request): Promise<Response> {
-  return documentMedia.serve(request)
 }
 
 export async function exportDocumentMedia(

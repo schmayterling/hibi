@@ -132,6 +132,14 @@ export class SourceSearchIndex {
     }
     return { from, to, text, edits: null }
   }
+  #outsideMatches(from: number, to: number) {
+    return (
+      !this.#first ||
+      !this.#last ||
+      to <= this.#first.match.from ||
+      from >= this.#last.match.to
+    )
+  }
   *highlights(viewport: SearchViewport): Generator<void, SearchHighlights> {
     if (!this.#complete) throw new Error('Find coverage is incomplete.')
     const { from, to, limit = 512 } = viewport
@@ -146,6 +154,7 @@ export class SourceSearchIndex {
       limit > 512
     )
       throw new Error('Find selection is outside its source snapshot.')
+    if (this.#outsideMatches(from, to)) return { matches: [], next: null }
     let lo = 0,
       hi = this.#highlightStarts.length
     while (lo < hi) {
@@ -179,6 +188,8 @@ export class SourceSearchIndex {
       to > this.#source.normalizedLength
     )
       throw new Error('Find selection is outside its source snapshot.')
+    if (this.#outsideMatches(from, to))
+      return yield* this.#location(0, this.#last, this.#first)
     let lo = 0,
       hi = this.#checkpoints.length
     while (lo < hi) {
@@ -208,8 +219,17 @@ export class SourceSearchIndex {
       yield
       if (next) break
     }
-    previous ??= this.#last
-    next ??= this.#first
+    return yield* this.#location(
+      current,
+      previous ?? this.#last,
+      next ?? this.#first,
+    )
+  }
+  *#location(
+    current: number,
+    previous: RankedMatch | null,
+    next: RankedMatch | null,
+  ): Generator<void, SearchLocation> {
     if (this.#rendered) {
       if (previous)
         previous = {

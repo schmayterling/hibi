@@ -135,6 +135,33 @@ test('generation replacement clears reverse links and bounds pages', () => {
   })
 })
 
+test('indexed wiki links preserve spelling and folder priority without rescanning the workspace', () => {
+  let scans = 0
+  class Paths extends Set {
+    [Symbol.iterator]() {
+      scans++
+      return super[Symbol.iterator]()
+    }
+  }
+  const paths = new Paths([
+    'notes/start.md',
+    'notes/NEXT.md',
+    'archive/Next.md',
+    'archive/Café.md',
+    'drafts/cafe\u0301.md',
+  ])
+  const basenames = noteBasenames(paths)
+  scans = 0
+  const resolve = (target) =>
+    wikiTarget('notes/start.md', target, paths, basenames)
+  assert.equal(resolve('Next'), 'notes/NEXT.md')
+  assert.equal(resolve('Café'), 'archive/Café.md')
+  assert.equal(resolve('CAFÉ'), null)
+  assert.equal(resolve('../DRAFTS/CAFÉ'), 'drafts/cafe\u0301.md')
+  assert.equal(resolve('missing'), null)
+  assert.equal(scans, 0)
+})
+
 test('indexed basename lookup preserves wiki resolution semantics', () => {
   const paths = new Set([
     'notes/start.md',

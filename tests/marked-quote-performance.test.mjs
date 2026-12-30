@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { Lexer, Marked } from 'marked'
+import { Lexer, Marked, Tokenizer } from 'marked'
 import { micromark } from 'micromark'
+import { blockStartLines } from '../src/addons/_shared/block-start.ts'
 import { alertMarkdown, alertToken } from '../src/addons/markdown/alerts.ts'
 import { mathTokens } from '../src/addons/math/syntax.ts'
 import { textExtrasMarkdown } from '../src/addons/text-extras/syntax.ts'
@@ -14,6 +15,7 @@ import {
 } from '../src/shared/marked-blocks.ts'
 import { markedGithubFootnote } from '../src/shared/marked-footnotes.ts'
 import { defaultNoteSyntax } from '../src/shared/note-syntax.ts'
+import { readOneMiB } from './one-mib.mjs'
 
 const parser = () => {
   const parser = new Marked(
@@ -486,6 +488,30 @@ test('code and definition continuations bound paragraph merge work', () => {
   }
 })
 
+test('lazy list continuations stop at an unindented quote without a trial parse', (t) => {
+  const lists = t.mock.method(Tokenizer.prototype, 'list')
+  const rows = 64
+  const source = '> 1. item\nlazy\n'.repeat(rows)
+  const html = new Marked(blockMarkdown).parse(source)
+  assert.equal(html.match(/<li>item\nlazy<\/li>/g)?.length, rows)
+  const reads = lists.mock.calls.filter(({ arguments: [text] }) =>
+    text.startsWith('1. item'),
+  )
+  // Marked reads the quoted list once alone and once with the lazy lines.
+  assert.equal(reads.length, rows * 2)
+})
+
+test('nested quotes reuse the registered block boundaries across re-reads', (t) => {
+  const markdown = new Marked(blockMarkdown, mathTokens)
+  const starts = markdown.defaults.extensions.startBlock
+  const lookup = t.mock.method(blockStartLines, 'get')
+  const source = '> > one\nlazy\n>\n> two\n'.repeat(64)
+  const html = markdown.parse(source)
+  assert.equal(html.match(/<blockquote>/g)?.length, 65)
+  // Each extension also prepares its own paragraph interruption rule.
+  assert.ok(lookup.mock.callCount() <= starts.length * (starts.length + 1))
+})
+
 const alert = '> [!NOTE]\n> # h\nlazy\n'
 for (const [shape, unit] of Object.entries({
   giant,
@@ -498,17 +524,16 @@ for (const [shape, unit] of Object.entries({
   nested,
   alert,
 })) {
-  const source = unit.repeat(Math.ceil((1024 * 1024) / unit.length))
   for (const operation of ['export', 'count']) {
-    test(`one MiB ${shape} quote ${operation} stays under 20 seconds`, () => {
-      // Processor time, so a busy machine can't spend the budget.
-      const start = process.cpuUsage()
-      const result =
-        operation === 'export'
-          ? parser().parse(source, { async: false })
-          : countText(richText(source, syntax))
-      const { user, system } = process.cpuUsage(start)
-      const elapsed = (user + system) / 1000
+    test(`one MiB ${shape} quote ${operation} grows in step with its source`, (t) => {
+      const { source, result } = readOneMiB(
+        t,
+        (source) =>
+          operation === 'export'
+            ? parser().parse(source, { async: false })
+            : countText(richText(source, syntax)),
+        (size) => unit.repeat(Math.ceil(size / unit.length)),
+      )
       const units = source.length / unit.length
       if (operation === 'export') {
         const pattern =
@@ -537,7 +562,6 @@ for (const [shape, unit] of Object.entries({
           result.words,
           units * (shape === 'lazy' || shape === 'nested' ? 3 : 2),
         )
-      assert.ok(elapsed < 20000, `${operation}: ${elapsed.toFixed(0)}ms`)
     })
   }
 }

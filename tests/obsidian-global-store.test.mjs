@@ -76,7 +76,7 @@ async function setup(t, native = false) {
     configFile: false,
     cacheDir: join(fixture.root, 'cache'),
     optimizeDeps: { noDiscovery: true, include: [] },
-    ssr: { noExternal: ['electron'] },
+    ssr: { noExternal: ['electron', '@babel/parser'] },
     server: { middlewareMode: true, hmr: false, ws: false },
     appType: 'custom',
     plugins: native
@@ -93,6 +93,7 @@ async function setup(t, native = false) {
                 return `\0global-test:${id}`
             },
             load(id) {
+              if (id.includes('/@babel/parser/')) return state.beforeParser?.()
               if (id.startsWith('\0global-test:'))
                 return sources[id.slice('\0global-test:'.length)]
             },
@@ -248,6 +249,47 @@ test('migration rejects tampered packages, symlink roots and malformed data with
   assert.equal((await store.list())[0].enabled, true)
   assert.deepEqual(await store.loadData('host-smoke'), { existing: true })
   await f.assertUnchanged()
+})
+
+test('disabling a plugin during parser loading prevents a packaged script response', async (t) => {
+  const f = await setup(t, true)
+  const native = f.default
+  const selected = join(f.root, 'packaged-module')
+  await mkdir(selected)
+  await writeFile(
+    join(selected, 'manifest.json'),
+    JSON.stringify(f.plugin.manifest),
+  )
+  await writeFile(
+    join(selected, 'main.js'),
+    `
+    const defaults = \`export default [1]\`
+    function load() {
+      const blob = new Blob([defaults], { type: 'text/javascript' })
+      const url = URL.createObjectURL(blob)
+      const pending = import(url)
+      URL.revokeObjectURL(url)
+      return pending
+    }
+  `,
+  )
+  f.state.choose = async () => ({ canceled: false, filePaths: [selected] })
+  const {
+    hash,
+    manifest: { id },
+  } = await native.methods.install({}, f.context)
+  await native.methods.enable({ id, enabled: true }, f.context)
+  const nonce = await native.profileMethods.preparePluginLoad(
+    { id, hash },
+    f.context,
+  )
+  f.state.beforeParser = async () => {
+    await native.methods.enable({ id, enabled: false }, f.context)
+  }
+  const request = new Request(
+    `app://obsidian-plugins/obsidian-plugins/global/${id}/${hash}/main.js?load=${nonce}`,
+  )
+  await assert.rejects(f.obsidianPluginAsset(request, f.context), /disabled/)
 })
 
 test('global native operations install and serve without any folder and keep activation guards', async (t) => {

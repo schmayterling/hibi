@@ -16,6 +16,7 @@ import {
 import { safePosition } from './source-operations.ts'
 import {
   editorChangesFromSource,
+  normalizedChunks,
   normalizedSource,
 } from './source-projection.ts'
 
@@ -50,12 +51,38 @@ export function sourceParserInput(
     if (!safePosition(from) || !safePosition(to) || to < from || to > length)
       throw new Error('Parser input range is outside its source snapshot.')
   }
+  // Keep the next line on the same piece traversal during a forward parse.
+  function* lines(start: number) {
+    let partial = ''
+    for (const chunk of normalizedChunks(source, source.editorToRaw(start)!)) {
+      let offset = 0
+      for (;;) {
+        const end = chunk.indexOf('\n', offset)
+        if (end < 0) break
+        yield partial + chunk.slice(offset, end + 1)
+        partial = ''
+        offset = end + 1
+      }
+      partial += chunk.slice(offset)
+    }
+    return partial
+  }
+  let following: Generator<string, string> | undefined
   const lineAt = (from: number) => {
     if (
       from >= cachedFrom &&
       (from < cachedTo || (from === length && lineTo === length))
     )
       return
+    if (from === cachedTo && from < length) {
+      following ??= lines(from)
+      cachedFrom = from
+      text = following.next().value
+      cachedTo = from + text.length
+      lineTo = text.endsWith('\n') ? cachedTo - 1 : cachedTo
+      return
+    }
+    following = undefined
     const raw = source.editorToRaw(from),
       line = raw === null ? null : source.lineAt(raw)
     if (!line)

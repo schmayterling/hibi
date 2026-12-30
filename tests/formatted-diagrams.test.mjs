@@ -13,7 +13,11 @@ import {
   waitForAsync,
   waitForDocumentEditor,
 } from './electron.mjs'
-import { frozenSnapshot, overlayScrollbars } from './frozen-oracle.mjs'
+import {
+  frozenSnapshot,
+  overlayScrollbars,
+  recordedSpacing,
+} from './frozen-oracle.mjs'
 import { pressShortcut } from './keyboard.mjs'
 import { NATIVE_COMPILER_READY_TIMEOUT } from './poll.mjs'
 
@@ -281,6 +285,7 @@ test('diagrams and typst blocks keep their recorded boxes and drawing in light a
   timeout: NATIVE_COMPILER_READY_TIMEOUT + 120000,
 }, async (t) => {
   await overlayScrollbars(t, page)
+  await recordedSpacing(t, page)
   await open('parity.md')
   await page
     .locator('.rich-pane .hibi-lp-h1', { hasText: 'Diagrams and Typst' })

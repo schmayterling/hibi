@@ -238,6 +238,8 @@ export function startSite(workspace: SiteData, root: Root) {
           }
         : { ...renderedHtmlOptions, RETURN_DOM_FRAGMENT: true },
     )
+    if (!fragment)
+      return { html: 'This page could not be displayed.', outline: [] }
     for (const element of fragment.querySelectorAll('[id]')) {
       const id = element.id
       if (

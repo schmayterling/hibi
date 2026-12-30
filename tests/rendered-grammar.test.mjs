@@ -113,6 +113,30 @@ test('projection window cache covers every requested source unit beyond parser l
     )
 })
 
+test('rendered search yields between windows of a long Obsidian highlight', () => {
+  const text = '==' + 'a'.repeat(256 * 1024) + '=='
+  const source = new SourceStore(text, { tabId: 'highlight', revision: 0 })
+  const projection = new RenderedTextIndex(source.snapshot(), 0, config)
+  const work = projection.build()
+  let maximum = 0
+  for (;;) {
+    const before = projection.counters()
+    const next = work.next()
+    const after = projection.counters()
+    // A parser advance can read the whole line. Measure the projection after it.
+    if (after.maximumWindowNodes && before.parses === after.parses)
+      maximum = Math.max(maximum, after.sourceUnits - before.sourceUnits)
+    if (next.done) break
+  }
+  // One projection window plus the source page on either side.
+  assert.ok(maximum <= 32768 + 2 * 4096, String(maximum))
+  assert.equal(projection.counters().parses, 2)
+  assert.equal(
+    [...projection.range(0, text.length)].map((chunk) => chunk.text).join(''),
+    text.slice(2, -2),
+  )
+})
+
 test('syntax-free final paragraphs use a bounded configured grammar proof', () => {
   const options = { ...config, chunkSize: 16, groupSize: 4, giantBlock: 64 }
   for (const [prefix, expected] of [

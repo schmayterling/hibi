@@ -78,6 +78,28 @@ test('disk refresh after focusing an older tab advances its revision', {
   assert.ok(refreshed.revision > retained.revision)
 })
 
+function appendToNote(page, first, operationId) {
+  return page.evaluate(
+    ([before, operationId]) =>
+      window.hibi.appendSourceOperation({
+        document: { tabId: before.tabId, revision: before.revision },
+        operationId,
+        baseVersion: before.contentVersion,
+        contentVersion: before.contentVersion + 1,
+        origin: 'source',
+        historyGroup: 'typing',
+        changes: [
+          {
+            from: before.markdown.length,
+            to: before.markdown.length,
+            insert: ' live',
+          },
+        ],
+      }),
+    [first, operationId],
+  )
+}
+
 test('an inactive journal edit survives a pending disk refresh', {
   timeout: 30000,
 }, async (t) => {
@@ -158,25 +180,7 @@ test('an inactive journal edit survives a pending disk refresh', {
     /changed while switching tabs/,
   )
   await app.evaluate(() => globalThis.reloadGate.entered)
-  const ack = await page.evaluate(
-    (before) =>
-      window.hibi.appendSourceOperation({
-        document: { tabId: before.tabId, revision: before.revision },
-        operationId: 'inactive-during-reload',
-        baseVersion: before.contentVersion,
-        contentVersion: before.contentVersion + 1,
-        origin: 'source',
-        historyGroup: 'typing',
-        changes: [
-          {
-            from: before.markdown.length,
-            to: before.markdown.length,
-            insert: ' live',
-          },
-        ],
-      }),
-    first,
-  )
+  const ack = await appendToNote(page, first, 'inactive-during-reload')
   assert.equal(ack.tabId, first.tabId)
   await app.evaluate(() => globalThis.reloadGate.release())
   await switching
@@ -1878,6 +1882,94 @@ async function launchHolding(t, prefix, files, channels, profileFiles = {}) {
   return { app, page, editor, paths, idle, commands }
 }
 
+test('closing a background tab keeps edits acknowledged after confirmation', {
+  timeout: 30000,
+}, async (t) => {
+  const { app, page, paths } = await launchHolding(
+    t,
+    'hibi-tab-late-edit-',
+    { 'first.md': 'first' },
+    [],
+  )
+  const first = await page.evaluate(() => window.hibi.getDocument())
+  const next = await page.evaluate(() => window.hibi.newDocument())
+  await app.evaluate(({ BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows()[0]
+    // Electron only exposes a working dirty indicator on macOS.
+    const setEdited = window.setDocumentEdited.bind(window)
+    globalThis.dirtyChanges = []
+    window.setDocumentEdited = (edited) => {
+      globalThis.dirtyChanges.push(edited)
+      setEdited(edited)
+    }
+    globalThis.hold('undo-history:flushed')
+  })
+  const closing = assert.rejects(
+    page.evaluate((id) => window.hibi.closeDocumentTab(id), first.tabId),
+    /first\.md stayed open because it changed/,
+  )
+  await app.evaluate(() => globalThis.held['undo-history:flushed'])
+  try {
+    const ack = await appendToNote(page, first, 'inactive-during-close')
+    assert.equal(ack.tabId, first.tabId)
+    assert.deepEqual(await app.evaluate(() => globalThis.dirtyChanges), [true])
+    if (process.platform === 'darwin')
+      assert.ok(
+        await app.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows()[0].isDocumentEdited(),
+        ),
+      )
+  } finally {
+    await app.evaluate(() => globalThis.release['undo-history:flushed']())
+  }
+  await closing
+  assert.equal(
+    (await page.evaluate(() => window.hibi.getDocument())).tabId,
+    next.tabId,
+  )
+  const retained = await page.evaluate(
+    (id) => window.hibi.selectDocumentTab(id),
+    first.tabId,
+  )
+  assert.equal(retained.markdown, 'first live')
+  assert.equal(retained.dirty, true)
+  assert.equal(retained.contentVersion, first.contentVersion + 1)
+  assert.equal(await readFile(paths['first.md'], 'utf8'), 'first')
+})
+
+test('a tab queued behind Save switches without closing newer Settings history', {
+  timeout: 30000,
+}, async (t) => {
+  const { app, page, idle } = await launchHolding(
+    t,
+    'hibi-queued-tab-settings-',
+    { 'b.md': 'note b', 'a.md': 'note a' },
+    [],
+  )
+  const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+  await app.evaluate(() => globalThis.hold('document:save'))
+  await clickMenu(app, 'Save')
+  await app.evaluate(() => globalThis.held['document:save'])
+  await page.getByRole('tab', { name: 'b.md', exact: true }).click()
+  await clickMenu(app, 'Settings')
+  await page.getByRole('tab', { name: 'Appearance', exact: true }).click()
+  await page.getByRole('tab', { name: 'Hotkeys', exact: true }).click()
+  await pressShortcut(app, `${mod}+[`)
+  await page.getByRole('tab', { name: 'Appearance', selected: true }).waitFor()
+  await app.evaluate(() => globalThis.release['document:save']())
+  await waitForAsync(
+    page,
+    async () => (await window.hibi.getDocument()).name === 'b.md',
+  )
+  await idle()
+  assert.equal(
+    await page.locator('.app').getAttribute('data-screen'),
+    'settings',
+  )
+  await pressShortcut(app, `${mod}+]`)
+  await page.getByRole('tab', { name: 'Hotkeys', selected: true }).waitFor()
+})
+
 test('save, close tab and save pressed during a save run in that order', {
   timeout: 30000,
 }, async (t) => {
@@ -2648,6 +2740,26 @@ test('tab moves by key during a save each run after it and the tab keeps focus',
   await idle()
   assert.deepEqual(await order(), [b.id, c.id, a.id])
   await page.locator(`[data-tab-id="${a.id}"]:focus`).waitFor()
+
+  // Deliver both moves before React can render the first one's busy state.
+  await page.keyboard.press('Alt+Shift+ArrowRight')
+  await page.locator(`[data-tab-id="${a.id}"]:focus`).evaluate((tab) => {
+    for (const key of ['ArrowLeft', 'ArrowRight']) {
+      tab.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key,
+          altKey: true,
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      )
+    }
+  })
+  await moves(7)
+  await idle()
+  assert.deepEqual(await order(), [b.id, c.id, a.id])
+  await page.locator(`[data-tab-id="${a.id}"]:focus`).waitFor()
 })
 
 test('a tab dragged during a save moves after it, unless the tab it went before closed', {
@@ -2711,6 +2823,64 @@ test('a tab dragged during a save moves after it, unless the tab it went before 
   await idle()
   assert.deepEqual(await order(), [a.id, b.id])
   assert.equal(await page.getByText('This tab is no longer open.').count(), 0)
+})
+
+test('a tab drag the page never hears the end of leaves no drop marker', {
+  timeout: 30000,
+}, async (t) => {
+  const { app, page } = await launchHolding(
+    t,
+    'hibi-tab-drag-end-',
+    { 'c.md': 'note c', 'b.md': 'note b', 'a.md': 'note a' },
+    [],
+  )
+  const tab = (name) => page.locator('.document-tab', { hasText: name })
+  const marker = page.locator('.document-tab[data-drop-side]')
+  const editor = await page.locator('.editor-surface').boundingBox()
+  // A close waiting for a save takes the tab off the page mid-drag.
+  await app.evaluate(() => globalThis.hold('document:save'))
+  await clickMenu(app, 'Save')
+  await app.evaluate(() => globalThis.held['document:save'])
+  await page.getByRole('button', { name: 'Close a.md' }).click()
+  await tab('a.md').hover()
+  await page.mouse.down()
+  // The first move over a tab sends dragenter, the second dragover.
+  await tab('c.md').hover()
+  await tab('c.md').hover()
+  await marker.waitFor()
+  await app.evaluate(() => globalThis.release['document:save']())
+  await tab('a.md').waitFor({ state: 'detached' })
+  await page.mouse.move(editor.x + 20, editor.y + 20)
+  await page.mouse.up()
+  await marker.waitFor({ state: 'detached' })
+  // macOS can refuse a drag and send no dragend; a pointer move or press ends it.
+  const dataTransfer = await page.evaluateHandle(() => new DataTransfer())
+  for (const next of [
+    () => page.mouse.move(editor.x + 40, editor.y + 20),
+    () => page.mouse.down(),
+  ]) {
+    await tab('b.md').dispatchEvent('dragstart', { dataTransfer })
+    await tab('c.md').dispatchEvent('dragover', { dataTransfer })
+    await marker.waitFor()
+    await next()
+    await marker.waitFor({ state: 'detached' })
+  }
+  await page.mouse.up()
+  // The strip takes no later drag of something else.
+  assert.equal(
+    await tab('c.md').evaluate(
+      (node, dataTransfer) =>
+        node.dispatchEvent(
+          new DragEvent('dragover', {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer,
+          }),
+        ),
+      dataTransfer,
+    ),
+    true,
+  )
 })
 
 test('tabs promise nothing and take no keys while editing is paused', {

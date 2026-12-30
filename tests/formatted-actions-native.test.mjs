@@ -58,6 +58,7 @@ const cases = [
   },
   {
     name: 'split bold divider',
+    activeFormat: 'bold',
     source: 'a **bold** z',
     text: 'bold',
     offset: 2,
@@ -65,6 +66,7 @@ const cases = [
   },
   {
     name: 'split bold line break',
+    activeFormat: 'bold',
     source: 'a **bold** z',
     text: 'bold',
     offset: 2,
@@ -72,6 +74,7 @@ const cases = [
   },
   {
     name: 'split heading table',
+    activeFormat: 'heading-2',
     source: '## alpha',
     text: 'alpha',
     offset: 2,
@@ -79,6 +82,7 @@ const cases = [
   },
   {
     name: 'split quote divider',
+    activeFormat: 'quote',
     source: '> alpha',
     text: 'alpha',
     offset: 2,
@@ -518,6 +522,15 @@ test('toolbar actions preserve native formatting, caret and history', {
           `${item.name}.md`,
         )
       })
+      // The opening caret can replace a native selection before CodeMirror
+      // receives selectionchange. Let it land before setting up Select All.
+      if (item.selectionMenu)
+        await page.waitForFunction(() => {
+          const editor = document.activeElement
+          if (!editor?.matches('.rich-pane .cm-content')) return false
+          const { state } = editor.cmTile.root.view
+          return state.selection.main.head === state.doc.length
+        })
       await rich.focus()
       await rich.evaluate((root, item) => {
         window.actionInputs = []
@@ -548,16 +561,22 @@ test('toolbar actions preserve native formatting, caret and history', {
       if (item.all && !item.selectionMenu) await page.keyboard.press(`${mod}+a`)
       if (item.selectionMenu) {
         await rich.evaluate((element) => element.cmTile.root.view.focus())
-        await app.evaluate(({ BrowserWindow, Menu }) => {
-          const window = BrowserWindow.getAllWindows()[0]
+        await app.evaluate(({ Menu }) => {
           const item = Menu.getApplicationMenu()
             .items.find((item) => item.label === 'Edit')
             .submenu.items.find(
               (item) => item.role?.toLowerCase() === 'selectall',
             )
           if (!item) throw new Error('missing select all menu')
-          window.webContents.selectAll()
         })
+        const editorWindow = await app.browserWindow(page)
+        try {
+          await editorWindow.evaluate((window) =>
+            window.webContents.selectAll(),
+          )
+        } finally {
+          await editorWindow.dispose()
+        }
         await page.waitForFunction(() => {
           const root = document.querySelector(
             '.rich-pane [aria-label="Document editor"]',
@@ -587,6 +606,13 @@ test('toolbar actions preserve native formatting, caret and history', {
       const button = page.locator(
         `.editor-toolbar [data-toolbar-id="format.${item.action}"]`,
       )
+      if (item.activeFormat)
+        await page
+          .locator(
+            `.editor-toolbar [data-toolbar-id="format.${item.activeFormat}"]:is([aria-pressed="true"], [aria-checked="true"])`,
+          )
+          .waitFor({ state: 'attached' })
+      await button.and(page.locator(':enabled')).waitFor({ state: 'attached' })
       if (await button.isVisible()) await button.click()
       else
         await button.evaluate((button) => {

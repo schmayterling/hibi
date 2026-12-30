@@ -37,6 +37,75 @@ const patches = [
     `                if (height < 0) {
                     above = height == -Infinity ? 0 : -height;`,
   ],
+  // The bottom of a wrapper (such as a code box's horizontal scrollbar)
+  // counts toward the next line. When a virtual gap starts in the wrapper,
+  // the scan stops at the gap and would miss the wrapper's bottom edge.
+  // If the wrapper covers the whole gap, the next line may be drawn
+  // separately for the caret. A new closing fence there may be unmeasured.
+  [
+    `                if (pos > to)
+                    break;
+                let child = tile.children[i], end = pos + child.length;`,
+    `                let child = tile.children[i], end = pos + child.length;
+                if (pos > to) {
+                    if (!measureBounds || i != tile.children.length - 1 ||
+                        !child.isWidget() || !(child.widget instanceof BlockGapWidget))
+                        break;
+                    let below = measureBounds.bottom - child.dom.getBoundingClientRect().bottom;
+                    if (below <= 0)
+                        break;
+                    let lastLineStart = this.view.state.doc.lineAt(end).from;
+                    for (let wrap = RangeSet.iter(this.blockWrappers, pos); wrap.value && wrap.from <= pos; wrap.next()) {
+                        if (tile.wrapper.eq(wrap.value)) {
+                            result.wrapsGapEnd = wrap.to >= lastLineStart;
+                            spaceAbove += below;
+                            break;
+                        }
+                    }
+                    break;
+                }`,
+  ],
+  [
+    `        scan(this.tile, 0, null);
+        return result;`,
+    `        scan(this.tile, 0, null);
+        result.spaceBelow = spaceAbove;
+        return result;`,
+  ],
+  // An undrawn wrapper above the first line leaves its measured space in
+  // the height map. A drawn wrapper below the last line takes real space
+  // in the DOM. Either edge can change without any line changing height.
+  [
+    `                let heights = vp.from == this.viewport.from ? lineHeights : view.docView.measureVisibleLineHeights(vp);`,
+    `                let heights = vp.from == this.viewport.from ? lineHeights : view.docView.measureVisibleLineHeights(vp);
+                let above = 0;
+                if (vp.from && heights[0] == -Infinity) {
+                    let parts = this.lineBlockAt(vp.from).type;
+                    if (Array.isArray(parts) && parts[0]._content == SpaceDeco)
+                        above = parts[0].height;
+                }
+                if (above != (vp.spaceAbove || 0) || heights.spaceBelow != (vp.spaceBelow || 0) ||
+                    vp.wrapsGapEnd != heights.wrapsGapEnd) {
+                    vp.wrapsGapEnd = heights.wrapsGapEnd;
+                    vp.spaceAbove = above;
+                    vp.spaceBelow = heights.spaceBelow;
+                    result |= 2 /* UpdateFlag.Height */;
+                }`,
+  ],
+  // Put missing space into the preceding gap and keep the following gap
+  // from counting a visible wrapper's bottom twice. When the wrapper
+  // covers the gap, only subtract space measured on the following line.
+  [
+    `                let height = (vs.lineBlockAt(end).bottom - vs.lineBlockAt(pos).top) / this.view.scaleY;`,
+    `                let height = vs.lineBlockAt(end).bottom - vs.lineBlockAt(pos).top;
+                let previous = vs.viewports[i - 1];
+                let above = next && next.spaceAbove || 0;
+                let below = previous && previous.spaceBelow || 0;
+                if (previous && previous.wrapsGapEnd)
+                    below = Math.min(below, above);
+                height += above - below;
+                height = Math.max(0, height / this.view.scaleY);`,
+  ],
   // A wrapping editor hides the far parts of a line of 20,000 or more
   // characters behind a line gap sized as the wrapped rows they would take.
   // A line styled not to wrap, such as a formatted code line, is one row high

@@ -1,14 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createServer } from 'vite'
 import { fixtureVault } from './obsidian/harness.mjs'
+import { createModuleServer } from './vite-modules.mjs'
 
 test('obsidian lane registrations are scoped and reject non-shared imports', async (t) => {
-  const server = await createServer({
-    configFile: false,
+  const server = await createModuleServer({
     optimizeDeps: { noDiscovery: true, include: [] },
-    server: { middlewareMode: true, hmr: false },
-    appType: 'custom',
   })
   t.after(() => server.close())
   const registry = await server.ssrLoadModule(
@@ -65,11 +62,8 @@ test('obsidian lane registrations are scoped and reject non-shared imports', asy
 })
 
 test('component unload removes events, children and intervals exactly once even after an error', async (t) => {
-  const server = await createServer({
-    configFile: false,
+  const server = await createModuleServer({
     optimizeDeps: { noDiscovery: true, include: [] },
-    server: { middlewareMode: true, hmr: false },
-    appType: 'custom',
   })
   t.after(() => server.close())
   const { Component } = await server.ssrLoadModule(

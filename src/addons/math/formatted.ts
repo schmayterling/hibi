@@ -26,6 +26,20 @@ export type MathHost = {
 }
 
 const cancels = new WeakMap<HTMLElement, () => void>()
+let scrollers: ResizeObserver | undefined
+
+// Measure after layout, including when the pane resizes. The edit button must
+// not intercept gestures or scrollbar clicks over a wide equation.
+function measureOverflow(entries: ResizeObserverEntry[]) {
+  const overflowing = entries.map(
+    ({ target }) => target.scrollWidth > target.clientWidth,
+  )
+  for (const [index, { target }] of entries.entries())
+    target
+      .closest('.hibi-lp-math')
+      ?.classList.toggle('hibi-lp-math-wide', overflowing[index])
+}
+
 const widgets = new WeakMap<HTMLElement, FormulaWidget>()
 const editControl = {
   type: 'button',
@@ -37,9 +51,8 @@ const editControl = {
  * A rendered formula over its source. The formula text shows until KaTeX
  * output arrives: on screen before the next paint, the rest when visible or
  * idle, as in the rich view. Clicking places the caret, which reveals the
- * source while Markdown markers show. With markers hidden, an edit control
- * covers the formula: a click, or Enter or Space once the arrow keys reach
- * it, opens the formula prompt, as clicking an equation does in the rich view.
+ * source while Markdown markers show. With markers hidden, clicking the
+ * formula or pressing Enter or Space on its edit control opens the prompt.
  */
 class FormulaWidget extends WidgetType {
   constructor(
@@ -89,7 +102,8 @@ class FormulaWidget extends WidgetType {
     const control = document.createElement('button')
     for (const [name, value] of Object.entries(editControl))
       control.setAttribute(name, value)
-    control.addEventListener('click', (event) => {
+    dom.addEventListener('click', (event) => {
+      if (view.state.facet(showMarkdownMarkers)) return
       event.preventDefault()
       void this.edit(view, dom)
     })
@@ -119,6 +133,7 @@ class FormulaWidget extends WidgetType {
     }
     const reserved = display ? host.formulas.height(latex) : undefined
     if (reserved) dom.style.minHeight = `${reserved}px`
+    let scroller: Element | null = null
     const cancel = host.formulas.schedule(dom, latex, display, (html) => {
       keepReading(view, view.posAtDOM(dom))
       if (reserved) dom.style.removeProperty('min-height')
@@ -126,9 +141,17 @@ class FormulaWidget extends WidgetType {
       if (html !== null)
         fill((into) => into.insertAdjacentHTML('afterbegin', html))
       else fill(error)
+      scroller = dom.querySelector(display ? '.katex-display' : '.katex-html')
+      if (scroller) {
+        scrollers ??= new ResizeObserver(measureOverflow)
+        scrollers.observe(scroller)
+      }
       view.requestMeasure()
     })
-    cancels.set(dom, cancel)
+    cancels.set(dom, () => {
+      cancel()
+      if (scroller) scrollers?.unobserve(scroller)
+    })
     widgets.set(dom, this)
     return dom
   }
@@ -168,10 +191,10 @@ class FormulaWidget extends WidgetType {
     cancels.delete(dom)
   }
   override ignoreEvent(event: Event) {
-    // The edit control handles its own clicks and keys; elsewhere, a click places the caret.
+    // With markers hidden the widget handles clicks and the button handles keys.
     return (
       event.target instanceof Element &&
-      !!event.target.closest('.hibi-lp-formula-edit')
+      !!event.target.closest('.hibi-lp-markers-hidden .hibi-lp-math')
     )
   }
 }
@@ -373,7 +396,7 @@ export function mathContributions(host: MathHost) {
             fontSize: '0.85em',
           },
           '.hibi-lp-math': { position: 'relative' },
-          // The edit control covers its formula and takes the usual focus ring.
+          // Keep the focus ring over the entire equation even while it scrolls.
           '.hibi-lp-formula-edit': {
             position: 'absolute',
             inset: '0',
@@ -382,6 +405,9 @@ export function mathContributions(host: MathHost) {
             border: 'none',
             background: 'none',
             cursor: 'pointer',
+          },
+          '.hibi-lp-math-wide > .hibi-lp-formula-edit': {
+            pointerEvents: 'none',
           },
           '&:not(.hibi-lp-markers-hidden) .hibi-lp-formula-edit': {
             display: 'none',

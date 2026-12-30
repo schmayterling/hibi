@@ -1,4 +1,4 @@
-import type { Input, PartialParse } from '@lezer/common'
+import type { Input, ParseWrapper } from '@lezer/common'
 import type {
   BlockContext,
   Element,
@@ -34,12 +34,13 @@ export { inlineMathEnd }
  */
 type MathParse = {
   input: Input
+  ranges: readonly { from: number; to: number }[]
   block?: { cx: BlockContext; line: Line }
   itemEnd?: number
 }
 let current: MathParse | null = null
-const wrap = (inner: PartialParse, input: Input): PartialParse => {
-  const frame: MathParse = { input }
+const wrap: ParseWrapper = (inner, input, _fragments, ranges) => {
+  const frame: MathParse = { input, ranges }
   return {
     get parsedPos() {
       return inner.parsedPos
@@ -166,11 +167,23 @@ function nextItem(
   // ponytail: lezer keeps where a context starts internal; read the item's
   // marker there, within 256 units of its line start.
   const item = contexts(cx)[depth - 1]
-  if (!item || contentStart(levels.slice(0, -1), text) < 0) return false
-  const before = input.read(Math.max(0, item.from - 256), item.from)
+  if (!current || !item || contentStart(levels.slice(0, -1), text) < 0)
+    return false
+  // Lezer joins the ranges while parsing. Restore the gaps before the item's
+  // marker, which can be in a different range from the formula.
+  const { ranges } = current
+  let from = item.from
+  for (let i = 1; i < ranges.length; i++) {
+    const end = ranges[i - 1]!.to
+    if (from < end) break
+    from += ranges[i]!.from - end
+  }
+  const before = input.read(Math.max(0, from - 256), from)
   const at = before.length - 1 - before.lastIndexOf('\n')
   if (at > 255) return false
-  const mine = listMarker.exec(input.read(item.from, item.from + 11))
+  const mine = listMarker.exec(
+    input.read(from, Math.min(input.length, from + 11)),
+  )
   const theirs = /^[ \t>]*$/.test(text.slice(0, at))
     ? listMarker.exec(text.slice(at))
     : null

@@ -25,6 +25,20 @@
           "package": "tectonic"
         }
       }
+    },
+    {
+      "id": "pandoc",
+      "name": "Pandoc",
+      "command": "pandoc",
+      "homepage": "https://pandoc.org/installing.html",
+      "reason": "Convert document source for previews and HTML exports. Requires Pandoc 3.11 or newer.",
+      "optional": true,
+      "install": {
+        "brew": {
+          "package": "pandoc"
+        },
+        "winget": "JohnMacFarlane.Pandoc"
+      }
     }
   ],
   "settings": {

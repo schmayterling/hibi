@@ -66,6 +66,18 @@ test('format plugins render natively, keep previews inert, and run only on reque
   const pandoc = !(await query('rst', 'tools')).diagnostics.includes(
     'Install pandoc',
   )
+  await t.test(
+    'LaTeX exports HTML without a compiled PDF',
+    { skip: !pandoc },
+    async () => {
+      const result = await query('math', 'render', {
+        source:
+          '\\documentclass{article}\\begin{document}Orchard\\end{document}',
+        export: true,
+      })
+      assert.match(result.html, /<p>Orchard<\/p>/)
+    },
+  )
   const samples = [
     ['rst', 'Heading\n=======\n\n**bold**'],
     ['asciidoc', '= Heading\n\n*bold*'],

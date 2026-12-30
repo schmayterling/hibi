@@ -14,14 +14,11 @@ import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { createServer } from 'vite'
+import { createModuleServer } from './vite-modules.mjs'
 
-const server = await createServer({
-  configFile: false,
+const server = await createModuleServer({
   optimizeDeps: { noDiscovery: true },
   root: resolve('.'),
-  server: { middlewareMode: true },
-  appType: 'custom',
 })
 after(() => server.close())
 const { readAddonPackages, addonCatalog } = await server.ssrLoadModule(
@@ -66,15 +63,13 @@ test('all builtin author records retain shared identifiers, order, and port role
   const { authors } = await server.ssrLoadModule('/src/addons/authors.ts')
   for (const { manifest } of builtins) {
     const expected =
-      manifest.id === 'obsidian'
-        ? undefined
-        : manifest.id === 'vim'
-          ? [authors.may, authors.angelo]
-          : manifest.id === 'editor-width'
-            ? [authors.enocla]
-            : manifest.id === 'keybeats'
-              ? [{ ...authors.may, role: 'Hibi port' }]
-              : [authors.may]
+      manifest.id === 'vim'
+        ? [authors.may, authors.angelo]
+        : manifest.id === 'editor-width'
+          ? [authors.enocla]
+          : manifest.id === 'keybeats'
+            ? [{ ...authors.may, role: 'Hibi port' }]
+            : [authors.may]
     assert.deepEqual(manifest.authors, expected, manifest.id)
   }
 })
@@ -91,7 +86,10 @@ test('json file associations and tool dependencies retain their full shared valu
     creole: [tools.pandocDependency],
     djot: [tools.pandocDependency],
     git: [tools.gitDependency],
-    math: [tools.tectonicDependency],
+    math: [
+      tools.tectonicDependency,
+      { ...tools.pandocDependency, optional: true },
+    ],
     mediawiki: [tools.pandocDependency],
     org: [tools.pandocDependency],
     quarto: [tools.pandocDependency, tools.quartoDependency],
@@ -371,14 +369,11 @@ export const details = {
       '--input-type=module',
       '-e',
       `
-      import { createServer } from ${JSON.stringify(import.meta.resolve('vite'))}
+      import { createModuleServer } from ${JSON.stringify(import.meta.resolve('./vite-modules.mjs'))}
       import { writeFile } from 'node:fs/promises'
-      const server = await createServer({
-        configFile: false,
+      const server = await createModuleServer({
         root: ${JSON.stringify(resolve('.'))},
         optimizeDeps: { noDiscovery: true },
-        server: { middlewareMode: true },
-        appType: 'custom',
       })
       try {
         const { readAddonPackages } = await server.ssrLoadModule('/scripts/addon-packages.ts')

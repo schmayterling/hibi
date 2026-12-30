@@ -137,11 +137,7 @@ export function acquireDomHelpers(): () => void {
         this.replaceChildren()
       },
       setText(text: string | DocumentFragment) {
-        this.replaceChildren(
-          typeof text === 'string'
-            ? this.ownerDocument.createTextNode(text)
-            : text,
-        )
+        this.replaceChildren(text)
       },
       appendText(text: string) {
         this.append(text)
@@ -234,6 +230,22 @@ export function acquireDomHelpers(): () => void {
           writable: true,
         })
       }
+    for (const prototype of [
+      HTMLElement.prototype,
+      DocumentFragment.prototype,
+    ]) {
+      originals.push({
+        prototype,
+        name: 'win',
+        descriptor: Object.getOwnPropertyDescriptor(prototype, 'win'),
+      })
+      Object.defineProperty(prototype, 'win', {
+        configurable: true,
+        get(this: Node) {
+          return this.ownerDocument?.defaultView ?? window
+        },
+      })
+    }
     restore = () => {
       for (const { prototype, name, descriptor } of originals)
         if (descriptor) Object.defineProperty(prototype, name, descriptor)

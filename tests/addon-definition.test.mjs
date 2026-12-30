@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
-import { createServer, loadConfigFromFile } from 'vite'
+import { loadConfigFromFile } from 'vite'
+import { createModuleServer } from './vite-modules.mjs'
 
 const manifest = (id, extra = {}) => ({
   id,
@@ -29,16 +30,13 @@ async function registry(t, plugins) {
     { command: 'serve', mode: 'test' },
     resolve('electron.vite.config.ts'),
   )
-  const server = await createServer({
-    configFile: false,
+  const server = await createModuleServer({
     plugins:
       plugins ??
       config.renderer.plugins.filter(
         (plugin) => plugin.name === 'addon-catalog-renderer',
       ),
     root: resolve('.'),
-    server: { middlewareMode: true },
-    appType: 'custom',
   })
   t.after(() => server.close())
   const { addonRegistry } = await server.ssrLoadModule(
@@ -57,12 +55,9 @@ async function project(t, id) {
   t.after(() => rm(root, { recursive: true, force: true }))
   const folder = join(root, 'src', 'useraddons', id)
   await mkdir(folder, { recursive: true })
-  const loader = await createServer({
-    configFile: false,
+  const loader = await createModuleServer({
     optimizeDeps: { noDiscovery: true },
     root: resolve('.'),
-    server: { middlewareMode: true },
-    appType: 'custom',
   })
   t.after(() => loader.close())
   const { addonCatalog } = await loader.ssrLoadModule(

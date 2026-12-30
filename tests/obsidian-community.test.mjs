@@ -2,16 +2,13 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import test from 'node:test'
-import { createServer } from 'vite'
 import { communityFixture } from './obsidian/community-fixture.mjs'
 import { fixtureVault } from './obsidian/harness.mjs'
+import { createModuleServer } from './vite-modules.mjs'
 
 async function modules(t) {
-  const server = await createServer({
-    configFile: false,
+  const server = await createModuleServer({
     optimizeDeps: { noDiscovery: true, include: [] },
-    server: { middlewareMode: true, hmr: false },
-    appType: 'custom',
   })
   t.after(() => server.close())
   return {

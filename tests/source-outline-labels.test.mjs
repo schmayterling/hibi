@@ -3,6 +3,7 @@ import test from 'node:test'
 import { Worker } from 'node:worker_threads'
 import { Lexer } from 'marked'
 import { SourceOutlineModel } from '../src/renderer/src/source-outline.ts'
+import { createOutlineLabelReader } from '../src/renderer/src/source-outline-label.worker.ts'
 import { SourceOutlineLabelClient } from '../src/renderer/src/source-outline-label-client.ts'
 import { SourceStore } from '../src/shared/source-buffer.ts'
 
@@ -115,6 +116,35 @@ test('label workers are reused, terminated on cancellation, and ignore late resu
   assert.equal(failed[1], error)
   client.cancel()
 })
+
+for (const depth of [0, 7])
+  test(`formatted siblings at depth ${depth} read an earlier reference once`, () => {
+    const read = createOutlineLabelReader({
+      syntax: { gfm: true },
+      flavors: ['markdown.github'],
+      disabled: [],
+    })
+    class References extends Map {
+      reads = 0
+      get(key) {
+        this.reads++
+        return super.get(key)
+      }
+    }
+    const references = new References([['plan', { href: '/plan' }]])
+    const items = Array.from({ length: 64 }, (_, i) => `Section ${i}`)
+    const sections = items.map((item) => `**${item}**`).join(' ')
+    const result = read({
+      text: `[Plan][plan] ${'*a '.repeat(depth)}${sections}${' a*'.repeat(depth)}`,
+      level: 2,
+      references,
+    })
+    assert.equal(
+      result.label,
+      `Plan ${'a '.repeat(depth)}${items.join(' ')}${' a'.repeat(depth)}`,
+    )
+    assert.equal(references.reads, 1)
+  })
 
 test('complete nested labels fit a small worker stack', async (t) => {
   for (const disabled of [[], ['core.italic']]) {

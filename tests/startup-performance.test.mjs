@@ -3,7 +3,6 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
-import { createServer } from 'vite'
 import { codeHtml, codeLanguages } from '../src/renderer/src/code-languages.ts'
 import {
   electron,
@@ -11,6 +10,7 @@ import {
   waitForFormattedEditor,
 } from './electron.mjs'
 import { clickMenu, pressShortcut } from './keyboard.mjs'
+import { createModuleServer } from './vite-modules.mjs'
 
 test('language loading deduplicates aliases and respects disabled preferences during import', async (t) => {
   const changes = []
@@ -290,12 +290,9 @@ test('startup catalog stays within the main byte budget and leaves notices and a
         .map((chunk) => readFile(join('out/renderer', chunk.file), 'utf8')),
     )
   ).join('\n')
-  const server = await createServer({
-    configFile: false,
+  const server = await createModuleServer({
     optimizeDeps: { noDiscovery: true },
     root: resolve('.'),
-    server: { middlewareMode: true },
-    appType: 'custom',
   })
   try {
     const { readAddonPackages } = await server.ssrLoadModule(

@@ -284,6 +284,9 @@ export const showMarkdownMarkers = Facet.define<boolean, boolean>({
  */
 export const formattedPrefix = Facet.define<(state: EditorState) => number>()
 
+/** End of a verbatim adapter's editable body, in editor coordinates. */
+export const formattedBodyEnd = Facet.define<number>()
+
 const stops = new WeakSet<MarkdownConfig>()
 /** Whether a contributed extension's inline parsers start only where the plain-text shortcut stops. */
 export const inlineStops = (config: MarkdownConfig) => stops.has(config)

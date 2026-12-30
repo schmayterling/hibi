@@ -51,6 +51,9 @@ export type SourceEditorTextTask = Readonly<{
   maxLines: number
 }>
 
+// A second pane can share the immutable document without keeping a closed pane's text alive.
+const preparedTexts = new WeakMap<SourceSnapshot, WeakRef<Text>>()
+
 /** Build only bounded native Text pieces before yielding to another browser task. */
 export async function sourceEditorTextCooperatively(
   source: SourceSnapshot,
@@ -69,6 +72,8 @@ export async function sourceEditorTextCooperatively(
   let text = Text.empty,
     channel: MessageChannel | undefined
   const current = () => !signal.aborted && isCurrent()
+  const prepared = preparedTexts.get(source)?.deref()
+  if (prepared) return current() ? bindSourceText(prepared, source) : null
   const pause =
     yieldTask ??
     (() =>
@@ -112,7 +117,9 @@ export async function sourceEditorTextCooperatively(
       from = to
       if (from < source.utf16Length) await pause()
     }
-    return current() ? bindSourceText(text, source) : null
+    if (!current()) return null
+    preparedTexts.set(source, new WeakRef(text))
+    return bindSourceText(text, source)
   } finally {
     channel?.port1.close()
     channel?.port2.close()

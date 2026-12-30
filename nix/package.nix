@@ -15,7 +15,7 @@ let
     owner = "hibigarden";
     repo = "docs";
     rev = lib.fileContents ../docs-revision;
-    hash = "sha256-EJMP3kw2RkFvwcJUJt4x1cCPCUvegvGjRsA2g8Ut7ec=";
+    hash = "sha256-sYbMdutLi6qYvhpUwT1RWTzjqVDBhW1Bzy7jwJgwGWw=";
   };
 
   mimeTypes = [
@@ -33,7 +33,7 @@ buildNpmPackage {
   src = lib.cleanSource ./..;
 
   nodejs = nodejs_24;
-  npmDepsHash = "sha256-xiX/5okby2IJOTeJGf9AvvdmJ2xV1CCAB0vwAVq6ujU=";
+  npmDepsHash = "sha256-vOn/1Yvb77xhUh8U2h5m7OMEWqbZEviJ2Lse0EzFyAc=";
   # npmConfigHook runs `npm rebuild`, which fires the root postinstall
   # (install-electron downloads -> fetch failed). Skip it; deps are prebuilt.
   npmRebuildFlags = [ "--ignore-scripts" ];

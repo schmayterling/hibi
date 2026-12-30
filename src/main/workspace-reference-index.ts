@@ -2,6 +2,7 @@ import { sortSteps } from '../shared/cooperative-sort.ts'
 import { isMarkdownDocument } from '../shared/document-types.ts'
 import type { WorkspaceTarget } from '../shared/foundation-contracts'
 import {
+  indexNoteBasename,
   localTarget,
   noteReferences,
   resolveLocalTarget,
@@ -449,10 +450,7 @@ export class WorkspaceReferenceIndex {
     if (pathsChanged) {
       let count = 0
       for (const path of paths) {
-        const name = path.split('/').at(-1) ?? path
-        const matches = basenames.get(name)
-        if (matches) matches.push(path)
-        else basenames.set(name, [path])
+        indexNoteBasename(basenames, path)
         if (
           ++count % workSlice === 0 ||
           performance.now() - sliceStarted >= workSliceMs

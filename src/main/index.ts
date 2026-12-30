@@ -153,6 +153,7 @@ import { autosavePreferences } from './autosave-preferences'
 import { BackgroundMode } from './background'
 import {
   autosaveDocument,
+  checkClosingTabs,
   closeDocumentTab,
   closeDocumentTabs,
   confirmDiscard,
@@ -218,15 +219,10 @@ import {
 } from './links'
 import { LocalDiagnostics } from './local-diagnostics/runtime'
 import { manualFetch } from './manual-fetch'
-import {
-  attachMedia,
-  documentMedia,
-  openDroppedFile,
-  readDocumentMedia,
-  serveDocumentMedia,
-} from './media'
+import { attachMedia } from './media'
 import { notePlacesWritten, rememberNotePlace } from './note-places'
 import { exportPdf, readPdfImage } from './pdf-export'
+import { beginQuit, cancelQuit, quitting } from './quit'
 import {
   getKnownWorkspaces,
   getRecentWorkspaces,
@@ -339,6 +335,12 @@ import {
   renameWithTableLayout,
   writeTableLayout,
 } from './workspace-layout'
+import {
+  documentMedia,
+  openDroppedFile,
+  readDocumentMedia,
+  serveDocumentMedia,
+} from './workspace-media'
 import {
   getWorkspaceSettings,
   openStartupWorkspace,
@@ -642,8 +644,8 @@ function resetAddonSessions(): void {
 
 let fileOperation: Promise<unknown> | null = null
 const pendingFileOperations = new Set<Promise<void>>()
-let closing = false
-let quitting = false
+let closing: 'switching' | 'flushing' | 'committed' | null = null
+let closeAfterSwitch = false
 let windowControlsRestartRequested = false
 let recordingHotkey = false
 const globalShortcuts = new GlobalShortcuts(globalShortcut)
@@ -776,7 +778,7 @@ app.on('open-file', (event, path) => {
   queueExternalFiles([path])
 })
 app.on('before-quit', () => {
-  quitting = true
+  beginQuit()
   // With no main window to confirm, kept-alive addon windows must not block quitting.
   if (!mainWindow) releaseAddonWindows()
 })
@@ -863,6 +865,13 @@ function trustedWindow(
     throw new Error('untrusted ipc sender')
   }
   return BrowserWindow.fromWebContents(event.sender) ?? mainWindow
+}
+
+function editingWindow(event: IpcMainInvokeEvent) {
+  const window = trustedWindow(event)
+  if (closing === 'committed')
+    throw new Error('This window is closing and can no longer accept edits.')
+  return window
 }
 
 const addonFileUnavailable = () =>
@@ -991,6 +1000,33 @@ async function readAfterFileOperation<T>(
 ) {
   while (fileOperation) await fileOperation.catch(() => undefined)
   return read(window)
+}
+
+function queuedAddonRequest(
+  id: unknown,
+  method: unknown,
+  input: unknown,
+  kind: 'invoke' | 'query',
+) {
+  const owner =
+    typeof id === 'string' && typeof method === 'string'
+      ? currentAddonOwner(id)
+      : null
+  const inactive = 'Enable this addon in Settings → Addons first.'
+  if (!owner) throw new Error(inactive)
+  return (window: BrowserWindow) => {
+    if (!isAddonActivationCurrent(owner.addonId, owner.activationGeneration)) {
+      if (
+        kind === 'query' &&
+        getAddonActivationGeneration(owner.addonId) === null
+      )
+        throw new Error(inactive)
+      throw new Error(
+        'This addon was disabled. Enable it in Settings → Addons to continue.',
+      )
+    }
+    return invokeAddon(window, owner.addonId, method, input, kind)
+  }
 }
 
 /** Remote images of the note in `tab` are kept with its workspace, or else with the app. */
@@ -1151,7 +1187,8 @@ async function ensureDesktopWorkspace() {
           trustedWindow(event)
         },
         prepare: async (window) => {
-          closing = true
+          if (closing || quitting) throw fileOperationUnavailable()
+          closing = 'switching'
           while (pendingFileOperations.size)
             await Promise.all(pendingFileOperations)
           const flush = workspaceFlushes.get(window.id)
@@ -1167,6 +1204,8 @@ async function ensureDesktopWorkspace() {
           await flushRecoveryJournal()
         },
         create: (trusted) => {
+          if (closing !== 'switching' || quitting)
+            throw fileOperationUnavailable()
           const previous = mainWindow
           resetAddonSessions()
           releaseAddonWindows()
@@ -1186,7 +1225,12 @@ async function ensureDesktopWorkspace() {
           else app.commandLine.appendSwitch('enable-sandbox')
         },
         settled: () => {
-          closing = false
+          if (closing !== 'switching') return
+          closing = null
+          if (closeAfterSwitch) {
+            closeAfterSwitch = false
+            mainWindow?.close()
+          }
         },
         documents: () => [
           ...new Map(
@@ -1210,7 +1254,7 @@ function createWindow(
   workspaceSwap = false,
 ): BrowserWindow | undefined {
   if (!windowSetupReady) return
-  closing = workspaceSwap
+  if (!workspaceSwap) closing = null
   // Electron 45 checks this switch at each renderer launch. Keep the original
   // app-wide guard for ordinary workspaces; only a hash-granted realm lifts it.
   // Every secondary renderer also sets sandbox:true explicitly.
@@ -1319,8 +1363,9 @@ function createWindow(
   })
   let allowClose = false
   onUpdateInstallFailure(() => {
+    if (mainWindow === window && closing === 'committed') closing = null
     allowClose = false
-    quitting = false
+    cancelQuit()
   })
   let confirmingClose = false
   let rendererGone = false
@@ -1409,8 +1454,14 @@ function createWindow(
       window.hide()
       return
     }
+    // Only the window that survives a workspace switch can confirm the close.
+    if (closing === 'switching') {
+      closeAfterSwitch = true
+      return
+    }
     confirmingClose = true
-    closing = true
+    closing = 'flushing'
+    let failureTitle = 'Could not save document'
     void (async () => {
       await flushRenderer()
       while (pendingFileOperations.size)
@@ -1422,16 +1473,20 @@ function createWindow(
         hasUnsavedDocuments()
       )
         showMainWindow()
-      if (await confirmDiscardAll(window)) {
+      const confirmed = await confirmDiscardAll(window)
+      if (confirmed) {
+        failureTitle = 'Could not close window'
         // Saves made in the prompts reach the notes' undo histories first.
         if (journalReady && !rendererGone) await flushUndoHistory(window)
         await undoHistoryWritten()
         await notePlacesWritten()
+        checkClosingTabs(confirmed)
         const installed = finishUpdateInstall()
         if (installed === false) {
-          quitting = false
+          cancelQuit()
           return
         }
+        closing = 'committed'
         discardChanges()
         // Every note is saved or discarded now, and leaves no copy behind.
         recoverySettled()
@@ -1444,20 +1499,20 @@ function createWindow(
         }
       } else {
         cancelUpdateInstall()
-        quitting = false
+        cancelQuit()
       }
     })()
       .catch((error: unknown) => {
         cancelUpdateInstall()
-        quitting = false
+        cancelQuit()
         dialog.showErrorBox(
-          'Could not save document',
-          error instanceof Error ? error.message : 'Try saving again.',
+          failureTitle,
+          error instanceof Error ? error.message : 'Try again.',
         )
       })
       .finally(() => {
         confirmingClose = false
-        if (!allowClose) closing = false
+        if (!allowClose) closing = null
         if (!quitting) {
           windowControlsRestartRequested = false
           cancelDevRestart()
@@ -2340,12 +2395,7 @@ if (!app.requestSingleInstanceLock()) {
       handle(
         ADDON_CHANNELS.invoke,
         (event, id: unknown, method: unknown, input: unknown) => {
-          const owner =
-            typeof id === 'string' && typeof method === 'string'
-              ? currentAddonOwner(id)
-              : null
-          if (!owner)
-            throw new Error('Enable this addon in Settings → Addons first.')
+          const invoke = queuedAddonRequest(id, method, input, 'invoke')
           const { tabId, revision } = getDocumentSource().snapshot().document
           const workspace = currentWorkspaceTarget()
           return runFileOperation(event, async (window) => {
@@ -2358,25 +2408,18 @@ if (!app.requestSingleInstanceLock()) {
               throw new Error(
                 'The document or workspace changed. Try the action again.',
               )
-            if (
-              !isAddonActivationCurrent(
-                owner.addonId,
-                owner.activationGeneration,
-              )
-            )
-              throw new Error(
-                'This addon was disabled. Enable it in Settings → Addons to continue.',
-              )
-            return invokeAddon(window, id, method, input)
+            return invoke(window)
           })
         },
       )
       handle(
         ADDON_CHANNELS.query,
-        (event, id: unknown, method: unknown, input: unknown) =>
-          readAfterFileOperation(event, (window) =>
-            invokeAddon(window, id, method, input, 'query'),
-          ),
+        (event, id: unknown, method: unknown, input: unknown) => {
+          const query = queuedAddonRequest(id, method, input, 'query')
+          return readAfterFileOperation(event, () =>
+            query(trustedWindow(event)),
+          )
+        },
       )
       handle(
         ADDON_CHANNELS.profile,
@@ -2446,9 +2489,10 @@ if (!app.requestSingleInstanceLock()) {
         ADDON_WINDOW_CHANNELS.query,
         (event, method: unknown, input: unknown) => {
           const { window, addonId } = addonWindowSender(event)
+          const query = queuedAddonRequest(addonId, method, input, 'query')
           return readAfterFileOperation(
             event,
-            () => invokeAddon(window, addonId, method, input, 'query'),
+            () => query(addonWindowSender(event).window),
             window,
           )
         },
@@ -2457,10 +2501,10 @@ if (!app.requestSingleInstanceLock()) {
         ADDON_WINDOW_CHANNELS.invoke,
         (event, method: unknown, input: unknown) => {
           const { window, addonId } = addonWindowSender(event)
-          return lockFileOperation(window, () => {
-            addonWindowSender(event)
-            return invokeAddon(window, addonId, method, input)
-          })
+          const invoke = queuedAddonRequest(addonId, method, input, 'invoke')
+          return lockFileOperation(window, () =>
+            invoke(addonWindowSender(event).window),
+          )
         },
       )
       handle(HOTKEY_CHANNELS.get, (event) => {
@@ -2746,7 +2790,7 @@ if (!app.requestSingleInstanceLock()) {
         MEDIA_CHANNELS.attach,
         (event, files: unknown, revision: unknown) =>
           runFileOperation(event, (window) =>
-            attachMedia(window, files, revision),
+            attachMedia(window, files, revision, workspaceRoot()),
           ),
       )
       handle(
@@ -3099,7 +3143,7 @@ if (!app.requestSingleInstanceLock()) {
         mainWindow?.webContents.send(WORKSPACE_CHANNELS.listChanged, known),
       )
       handle(DOCUMENT_CHANNELS.update, (event, value: unknown) => {
-        const window = trustedWindow(event)
+        const window = editingWindow(event)
         if (
           typeof value !== 'string' ||
           value.length > MAX_JOURNAL_INSERT_UNITS
@@ -3110,9 +3154,9 @@ if (!app.requestSingleInstanceLock()) {
         recoveryChanged()
       })
       handle(DOCUMENT_CHANNELS.append, (event, change: unknown) => {
-        const window = trustedWindow(event)
+        const window = editingWindow(event)
         const ack = appendDocumentChange(change)
-        updateDocumentEdited(window)
+        updateDocumentEdited(window, ack.tabId)
         recoveryChanged()
         return ack
       })
@@ -3216,6 +3260,7 @@ if (!app.requestSingleInstanceLock()) {
           )
           if (saved)
             await documentFileChanged(
+              window,
               previous,
               getDocumentPath(),
               pending || previous !== getDocumentPath(),
@@ -3246,7 +3291,7 @@ if (!app.requestSingleInstanceLock()) {
                 isAddonActivationCurrent(activation.id, activation.generation),
             )
             if (result.status === 'saved' && path)
-              await documentFileChanged(path, path, false)
+              await documentFileChanged(window, path, path, false)
             return result
           })
         },
@@ -3281,7 +3326,7 @@ if (!app.requestSingleInstanceLock()) {
               return { status: 'held', document: null }
             }
             if (result.status === 'saved')
-              await documentFileChanged(target, target, false)
+              await documentFileChanged(window, target, target, false)
             return result
           })
         },
@@ -3308,7 +3353,12 @@ if (!app.requestSingleInstanceLock()) {
                   ],
           )
           if (previous !== getDocumentPath())
-            await documentFileChanged(previous, getDocumentPath(), !pending)
+            await documentFileChanged(
+              window,
+              previous,
+              getDocumentPath(),
+              !pending,
+            )
           return renamed
         }),
       )

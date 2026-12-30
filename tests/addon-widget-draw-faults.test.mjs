@@ -123,32 +123,48 @@ async function open(
   const folder = await mkdtemp(join(tmpdir(), 'hibi-widget-faults-'))
   const profile = join(folder, 'profile')
   const file = join(folder, 'note.md')
-  await writeFile(file, source)
-  if (!noAddons) {
-    await install(profile, 'bad-ext', [presentation], code)
-    await install(profile, 'good-ext', [presentation], goodAddon(presentation))
-    await writeFile(
-      join(profile, 'addons.json'),
-      JSON.stringify({ 'bad-ext': true, 'good-ext': true }),
-    )
+  const clean = () => rm(folder, { recursive: true, force: true })
+  let app
+  try {
+    await writeFile(file, source)
+    if (!noAddons) {
+      await install(profile, 'bad-ext', [presentation], code)
+      await install(
+        profile,
+        'good-ext',
+        [presentation],
+        goodAddon(presentation),
+      )
+      await writeFile(
+        join(profile, 'addons.json'),
+        JSON.stringify({ 'bad-ext': true, 'good-ext': true }),
+      )
+    }
+    app = await electron.launch({
+      signal: t.signal,
+      args: [resolve('.'), `--user-data-dir=${profile}`],
+    })
+  } catch (error) {
+    await clean()
+    throw error
   }
-  const app = await electron.launch({
-    args: [resolve('.'), `--user-data-dir=${profile}`],
-  })
   const child = app.process()
   t.after(async () => {
-    // A page that stopped answering never lets the app close by itself.
-    await withDeadline(
-      app
-        .evaluate(({ dialog }) => {
-          dialog.showMessageBox = async () => ({ response: 1 })
-          dialog.showErrorBox = () => {}
-        })
-        .then(() => app.close()),
-      15000,
-    )
-    child.kill('SIGKILL')
-    await rm(folder, { recursive: true, force: true })
+    try {
+      // A page that stopped answering never lets the app close by itself.
+      await withDeadline(
+        app
+          .evaluate(({ dialog }) => {
+            dialog.showMessageBox = async () => ({ response: 1 })
+            dialog.showErrorBox = () => {}
+          })
+          .then(() => app.close()),
+        15000,
+      )
+    } finally {
+      child.kill('SIGKILL')
+      await clean()
+    }
   })
   const page = await app.firstWindow()
   const context = { app, page, file, errors: [] }
@@ -1314,8 +1330,9 @@ test('a focused rebuilt formatted editor keeps its place when lines change heigh
     const line = [...scroller.querySelectorAll('.cm-line')].find(
       (each) => each.getBoundingClientRect().bottom > top,
     )
+    const view = scroller.querySelector('.cm-content').cmTile.root.view
     return {
-      text: line.textContent,
+      at: view.posAtDOM(line),
       top: line.getBoundingClientRect().top - top,
       scroll: scroller.scrollTop,
     }
@@ -1338,19 +1355,20 @@ test('a focused rebuilt formatted editor keeps its place when lines change heigh
   await frames()
   await frames()
   const after = await context.page.evaluate(
-    ({ pane, text }) => {
+    ({ pane, at }) => {
       const scroller = document.querySelector(pane)
+      const view = scroller.querySelector('.cm-content').cmTile.root.view
       const line = [...scroller.querySelectorAll('.cm-line')].find(
-        (each) => each.textContent === text,
+        (each) => view.posAtDOM(each) === at,
       )
       return (
         line.getBoundingClientRect().top - scroller.getBoundingClientRect().top
       )
     },
-    { pane: context.pane, text: kept.text },
+    { pane: context.pane, at: kept.at },
   )
   assert.ok(
     Math.abs(after - kept.top) < 1,
-    `${kept.text} moved ${kept.top} to ${after}`,
+    `the line at ${kept.at} moved ${kept.top} to ${after}`,
   )
 })

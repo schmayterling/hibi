@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { symlink } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
-import { electron, waitForDocumentEditor } from './electron.mjs'
+import { electron, waitForAsync, waitForDocumentEditor } from './electron.mjs'
 import { clickMenu, pressShortcut } from './keyboard.mjs'
 import { communityFixture } from './obsidian/community-fixture.mjs'
 import { fixtureVault } from './obsidian/harness.mjs'
@@ -262,7 +262,8 @@ test('native community tab installs globally without a folder, explains activati
     .fill('Count fixture runs')
   await palette.getByRole('option', { name: /Count fixture runs/i }).click()
   await palette.waitFor({ state: 'hidden' })
-  await page.waitForFunction(
+  await waitForAsync(
+    page,
     async () =>
       (await window.hibi.queryAddon('obsidian', 'data', { id: 'host-smoke' }))
         ?.count === 1,
@@ -279,7 +280,7 @@ test('native community tab installs globally without a folder, explains activati
   )
   await update.getByText('2.0.0', { exact: true }).waitFor()
   await update.getByRole('button', { name: 'Trust and install' }).click()
-  await page.waitForFunction(async () => {
+  await waitForAsync(page, async () => {
     const plugins = await window.hibi.queryAddon('obsidian', 'list')
     return (
       plugins[0]?.manifest.version === '2.0.0' && plugins[0].enabled === false

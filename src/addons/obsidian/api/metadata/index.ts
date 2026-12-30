@@ -11,7 +11,6 @@ import type {
 import { iterateNoteMetadata } from '../../../../shared/note-cache-query'
 import {
   localTargetPath,
-  noteBasenames,
   resolveLocalTarget,
   resolveWikiTarget,
   wikiTargetName,
@@ -21,6 +20,7 @@ import { Events, reportError } from '../core/events'
 import { registerObsidianApi } from '../registry'
 import type { ApiContext } from '../types'
 import type { TFile } from '../vault/index'
+import { vaultLinkPaths } from '../vault/link-paths'
 import * as helpers from './helpers'
 import { validMetadataPath } from './path'
 
@@ -219,20 +219,18 @@ export class MetadataCache extends Events {
       )
       const resolved =
         path && validMetadataPath(path)
-          ? resolveLocalTarget(path, this.paths())
+          ? resolveLocalTarget(
+              path,
+              vaultLinkPaths(this.context.app.vault).metadata.paths,
+            )
           : null
       return resolved ? this.file(resolved) : null
     }
     const name = wikiTargetName(linkpath)
     if (name === null || (name && !validMetadataPath(name.replace(/^\//, ''))))
       return null
-    const paths = this.paths()
-    const destination = resolveWikiTarget(
-      sourcePath,
-      name,
-      paths,
-      noteBasenames(paths),
-    )
+    const { paths, basenames } = vaultLinkPaths(this.context.app.vault).metadata
+    const destination = resolveWikiTarget(sourcePath, name, paths, basenames)
     return destination ? this.file(destination) : null
   }
 
@@ -261,7 +259,11 @@ export class MetadataCache extends Events {
     }
     if (format === 'absolute')
       return omitMdExtension ? link.replace(/\.md$/i, '') : link
-    const shortest = shortestObsidianPath(file.path, this.paths())
+    const index = vaultLinkPaths(this.context.app.vault).metadata
+    const shortest = shortestObsidianPath(
+      file.path,
+      index.candidates(file.path),
+    )
     return omitMdExtension ? shortest.replace(/\.md$/i, '') : shortest
   }
 
@@ -277,18 +279,12 @@ export class MetadataCache extends Events {
     }
   }
 
-  private paths() {
-    return new Set(
-      this.context.app.vault
-        .getFiles()
-        .map((file) => file.path)
-        .filter(validMetadataPath),
-    )
-  }
-
   private linkView(field: 'resolved' | 'unresolved'): LinkCounts {
     return new Proxy(Object.create(null) as LinkCounts, {
-      ownKeys: () => (this.disposed ? [] : [...this.paths()]),
+      ownKeys: () =>
+        this.disposed
+          ? []
+          : [...vaultLinkPaths(this.context.app.vault).metadata.paths],
       getOwnPropertyDescriptor: (_target, key) =>
         typeof key === 'string' && validMetadataPath(key) && this.file(key)
           ? {
@@ -453,8 +449,7 @@ export class MetadataCache extends Events {
         )
     )
       return
-    const paths = this.paths()
-    const basenames = noteBasenames(paths)
+    const { paths, basenames } = vaultLinkPaths(this.context.app.vault).metadata
     const resolved: Record<string, number> = Object.create(null)
     const unresolved: Record<string, number> = Object.create(null)
     for (const link of [

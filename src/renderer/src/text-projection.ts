@@ -1,7 +1,8 @@
-import type { Token } from 'marked'
+import { Lexer, marked, type Token, type Tokens } from 'marked'
 import type { TextProjection } from '../../shared/document-projection.ts'
 import { readFrontmatter } from '../../shared/frontmatter.ts'
-import { lexMarkdown } from '../../shared/marked-blocks.ts'
+import { cellContent, parseRow } from '../../shared/markdown-table-source.ts'
+import { BlockTokenizer, lexMarkdown } from '../../shared/marked-blocks.ts'
 import { sourceText } from './source-text.ts'
 
 /** Conservative literal spans: code, images, HTML, escapes, and generated text are omitted. */
@@ -56,6 +57,23 @@ export function textProjection(
       from += line.length + 1
     }
   }
+  const document = lexMarkdown(source)
+  const visitCell = (cell: Tokens.TableCell, raw: string, start: number) => {
+    if (raw === cell.text) {
+      visit(cell.tokens, raw, start)
+      return
+    }
+    const trimmed = raw.trimStart()
+    const text = trimmed.trimEnd()
+    if (cellContent(text).text !== cell.text) return
+    // Marked strips table escapes before tokenization. Reference labels retain them.
+    const lexer = new Lexer({
+      ...marked.defaults,
+      tokenizer: new BlockTokenizer(),
+    })
+    lexer.tokens.links = document.links
+    visit(lexer.inlineTokens(text), text, start + raw.length - trimmed.length)
+  }
   const visit = (tokens: readonly Token[], raw: string, base: number) => {
     let cursor = 0
     for (const token of tokens) {
@@ -67,14 +85,29 @@ export function textProjection(
         continue
       if (token.type === 'list') visit(token.items, token.raw, start)
       else if (token.type === 'table') {
-        // Cell tokens omit the table delimiters; each candidate still carries an exact source slice.
-        visit(
-          [...token.header, ...token.rows.flat()].flatMap(
-            (cell) => cell.tokens,
-          ),
-          token.raw,
-          start,
-        )
+        // Marked omits the delimiter row and cells beyond the header width.
+        let lineStart = 0
+        for (const [index, line] of token.raw.split('\n').entries()) {
+          const from = lineStart
+          lineStart += line.length + 1
+          if (index === 1) continue
+          const row = index === 0 ? token.header : token.rows[index - 2]
+          if (!row) break
+          const content = line.trimStart()
+          const { cells } = parseRow(
+            content,
+            from + line.length - content.length,
+          )
+          for (const [column, cell] of row.entries()) {
+            const range = cells[column]
+            if (!range) break
+            visitCell(
+              cell,
+              token.raw.slice(range.from, range.to),
+              start + range.from,
+            )
+          }
+        }
       } else if (
         'tokens' in token &&
         token.tokens?.length &&
@@ -105,6 +138,6 @@ export function textProjection(
         append(token.text, start)
     }
   }
-  visit(lexMarkdown(source), source, offset)
+  visit(document, source, offset)
   return { text: pieces.join(''), spans }
 }

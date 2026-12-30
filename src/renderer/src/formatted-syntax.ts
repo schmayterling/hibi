@@ -40,6 +40,7 @@ import {
   type ChunkedMarkdownProbe,
   type ChunkedPartialParse,
   type Demand,
+  parsedChunks,
   spliceBoundaryFragments,
   uncovered,
   unindexedFrom,
@@ -47,6 +48,7 @@ import {
 import { codeLanguages } from './code-languages.ts'
 import {
   formattedBlockParser,
+  formattedBodyEnd,
   formattedFlavors,
   formattedLiteral,
   formattedMarkdown,
@@ -382,6 +384,10 @@ function syntaxField(options: FormattedSyntaxOptions) {
               adopted.to,
               adopted.tree,
             )
+            // Keep the worker's boundaries for later edits without replacing
+            // formatted paragraphs with placeholders when its reply arrives late.
+            if (!value.parse && unindexedFrom(value.tree) === null)
+              return { ...value, retained: fragments }
             return start(
               transaction.state,
               fragments,
@@ -541,6 +547,35 @@ function hidden(element: HTMLElement) {
   return (
     box.bottom <= box.top || getComputedStyle(element).visibility === 'hidden'
   )
+}
+
+function idleWindow(
+  tree: Tree,
+  { from, to }: Demand,
+  chunkSize: number,
+): Demand | null {
+  const reach = 16 * chunkSize
+  const start = Math.max(0, from - reach / 2)
+  const end = Math.min(tree.length, to + reach / 2)
+  if (!uncovered(tree, start, end)) return null
+
+  const window = {
+    from: Math.max(0, from - reach),
+    to: Math.min(tree.length, to + reach),
+  }
+  // Growing a window backwards rebuilds the block. Reuse a buffered suffix
+  // only if it's complete: an unscanned tail can hold more items to renumber.
+  const [current] = parsedChunks(tree, { from, to: from })
+  if (current && current.from <= start) {
+    const blockEnd = current.from + current.chunk.length
+    const before = Math.max(0, from - chunkSize)
+    if (
+      unindexedFrom(tree) !== blockEnd &&
+      !uncovered(tree, before, Math.max(blockEnd, window.to))
+    )
+      return null
+  }
+  return window
 }
 
 /** Keeps the parsed region on the viewport, one idle slice at a time. */
@@ -777,23 +812,18 @@ function driver(
         const syntax = state.field(field)
         if (!syntax.complete || this.timer !== null || this.idle) return
         const { from, to } = view.viewport
-        const reach = 16 * chunkedFor(state).chunkSize,
-          length = state.doc.length
-        if (!syntax.ahead) {
-          const tried = this.nearFor
-          // Once per tree and viewport, and only when unparsed text comes within half the reach.
-          if (
-            (tried?.tree === syntax.tree &&
-              tried.from === from &&
-              tried.to === to) ||
-            !uncovered(
-              syntax.tree,
-              Math.max(0, from - reach / 2),
-              Math.min(length, to + reach / 2),
-            )
-          )
-            return
-        }
+        const tried = this.nearFor
+        if (
+          !syntax.ahead &&
+          tried?.tree === syntax.tree &&
+          tried.from === from &&
+          tried.to === to
+        )
+          return
+        const window =
+          syntax.ahead?.window ??
+          idleWindow(syntax.tree, view.viewport, chunkedFor(state).chunkSize)
+        if (!window) return
         // A frame, input or other task is pending: wait for a quiet main thread.
         if (deadline.timeRemaining() < 40) {
           this.scheduleNear()
@@ -801,13 +831,7 @@ function driver(
         }
         keepReading(view)
         view.dispatch({
-          effects: parseAhead.of({
-            window: syntax.ahead?.window ?? {
-              from: Math.max(0, from - reach),
-              to: Math.min(length, to + reach),
-            },
-            deadline,
-          }),
+          effects: parseAhead.of({ window, deadline }),
         })
         const parsed = view.state.field(field)
         if (!parsed.ahead) this.nearFor = { tree: parsed.tree, from, to }
@@ -1122,6 +1146,12 @@ export function formattedSyntax(
       }
     },
     settling: (state) => state.field(field).settling,
-    config: (state) => boundaryConfig(state, options, syntax.prefixOf(state)),
+    config(state) {
+      const config = boundaryConfig(state, options, syntax.prefixOf(state))
+      const [end] = state.facet(formattedBodyEnd)
+      if (config && end !== undefined && end < state.doc.length)
+        config.textEnd = end
+      return config
+    },
   }
 }

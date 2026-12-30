@@ -60,6 +60,62 @@ test('plugins share the current app and registered modes until the final unload'
   assert.equal(window.CodeMirror, undefined)
 })
 
+test('plugins can use their own translations during module startup and release the global on unload', async (t) => {
+  const { load } = await setup(t)
+  const previous = { language: 'old' }
+  window.i18next = previous
+  const { owner } = load('translated')
+  const second = load('another')
+  const i18n = window.i18next.createInstance()
+  const other = window.i18next.createInstance()
+  await i18n.init({ lng: 'zh-CN', fallbackLng: 'en' })
+  await other.init({ lng: 'en' })
+  const translate = i18n.getFixedT(null, 'settings')
+  i18n.addResourceBundle('en', 'settings', { help: 'Use {{key}}' })
+  i18n.addResourceBundle('zh', 'settings', { title: { name: '标题' } })
+  other.addResourceBundle('en', 'settings', { help: 'Other' })
+  assert.equal(translate('title.name'), '标题')
+  assert.equal(translate('help', { key: '<Tab>' }), 'Use &lt;Tab&gt;')
+  assert.equal(other.getFixedT('en', 'settings')('help'), 'Other')
+  assert.equal(translate('constructor.name'), 'constructor.name')
+  owner.unload()
+  assert.equal(typeof window.i18next.createInstance, 'function')
+  second.owner.unload()
+  assert.equal(window.i18next, previous)
+})
+
+test('plugins can select legacy settings and inherit the common setting tab', async (t) => {
+  const { load } = await setup(t)
+  const { owner, api } = load('settings')
+  try {
+    assert.equal(api.requireApiVersion('1.13.0'), false)
+    const tab = new api.PluginSettingTab(
+      window.app,
+      window.app.plugins.getPlugin('settings'),
+    )
+    assert.ok(tab instanceof api.SettingTab)
+    const custom = new (class extends api.SettingTab {})()
+    assert.ok(custom.containerEl instanceof HTMLElement)
+  } finally {
+    owner.unload()
+  }
+})
+
+test('editor elements expose their own window until the last plugin unloads', async (t) => {
+  const { load } = await setup(t)
+  const { owner } = load('coordinates')
+  const element = window.createEl('div', { text: 'Tooltip' })
+  document.defaultView = window
+  assert.equal(element.textContent, 'Tooltip')
+  assert.equal(element.win, window)
+  const other = {}
+  element.ownerDocument = { defaultView: other }
+  assert.equal(element.win, other)
+  owner.unload()
+  assert.equal(element.win, undefined)
+  assert.equal(window.createEl, undefined)
+})
+
 test('confirmation controls keep the action disabled until acknowledged', async (t) => {
   const { load } = await setup(t)
   const { owner, api, plugin } = load('confirm')

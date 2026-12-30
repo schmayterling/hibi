@@ -38,6 +38,7 @@ import { renameWithTableLayout } from './workspace-layout'
 import {
   isPathInside,
   resolveWorkspaceEntry,
+  resolveWorkspaceExistingEntry,
   validateWorkspaceName,
 } from './workspace-paths'
 import { trashWorkspaceEntry } from './workspace-trash'
@@ -93,7 +94,7 @@ export async function revealWorkspaceEntry(path: unknown, target: unknown) {
     throw new Error('The workspace changed, so the item was not shown.')
   const base = workspaceRoot()
   if (!base) throw new Error('Open a workspace first.')
-  shell.showItemInFolder(await resolveWorkspaceEntry(base, path))
+  shell.showItemInFolder(await resolveWorkspaceExistingEntry(base, path))
 }
 async function unique(parent: string, name: string) {
   const extension = extname(name),
@@ -195,7 +196,7 @@ export async function workspaceAction(
     const draft =
       typeof path === 'string' &&
       getOpenDocuments().find((draft) => draft.pendingPath === join(base, path))
-    const resolvedSource = await resolveWorkspaceEntry(
+    const resolvedSource = await resolveWorkspaceExistingEntry(
       base,
       path,
       Boolean(draft),
@@ -209,15 +210,16 @@ export async function workspaceAction(
     const folder = info?.isDirectory() ?? false
     if (!draft && !folder && !info?.isFile())
       throw new Error('Choose a regular file or folder.')
-    if (!folder && !supportedName(source))
+    if (action !== 'delete' && !folder && !supportedName(source))
       throw new Error('Choose a supported document.')
     if (action === 'delete') {
-      if (!(await confirmDiscardAll(window, source))) return null
+      const confirmed = await confirmDiscardAll(window, source)
+      if (!confirmed) return null
       if (await lstat(source).catch(missing)) {
         if (!(await trashWorkspaceEntry(window, base, source))) return null
         treeChanged = true
       }
-      await closeDeletedDocuments(window, source)
+      await closeDeletedDocuments(window, source, confirmed)
       resultPath = source
     } else {
       if (action === 'rename') {

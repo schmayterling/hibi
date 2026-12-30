@@ -34,6 +34,29 @@ def tagged(environment, tag):
     )
 
 
+def report(pid, raw, tag, group):
+    parsed = parse(raw)
+    if parsed is None:
+        # Absence rules out the tag. Its presence could just be an argument.
+        try:
+            if tag.encode() not in raw and os.getpgid(pid) != group:
+                return
+        except OSError:
+            pass
+        print(f'unreadable\t{pid}')
+        return
+    path, environment = parsed
+    owned = tagged(environment, tag)
+    if not owned:
+        try:
+            owned = os.getpgid(pid) == group
+        except OSError:
+            pass
+    if owned:
+        name = os.path.basename(path.decode('utf8', 'replace'))
+        print(f'{pid}\t{name}')
+
+
 if __name__ == '__main__':
     tag, group = sys.argv[1], int(sys.argv[2])
     libc = ctypes.CDLL(ctypes.util.find_library('c'), use_errno=True)
@@ -51,18 +74,4 @@ if __name__ == '__main__':
         data = ctypes.create_string_buffer(size.value)
         if libc.sysctl(mib, 3, data, ctypes.byref(size), None, 0) != 0:
             continue
-        parsed = parse(data.raw[: size.value])
-        # A layout this doesn't know isn't guessed at: ci.mjs names it.
-        if parsed is None:
-            print(f'unreadable\t{pid}')
-            continue
-        path, environment = parsed
-        owned = tagged(environment, tag)
-        if not owned:
-            try:
-                owned = os.getpgid(pid) == group
-            except OSError:
-                pass
-        if owned:
-            name = os.path.basename(path.decode('utf8', 'replace'))
-            print(f'{pid}\t{name}')
+        report(pid, data.raw[: size.value], tag, group)

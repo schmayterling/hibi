@@ -67,6 +67,8 @@ export type BoundaryConfig = {
   /** Active text renderers; unknown custom rendering declines text projection. */
   textFeatures?: readonly string[]
   textSyntax?: BoundarySyntax[] | null
+  /** Exclusive end of visible Markdown for rendered find. Omitted for the whole tail. */
+  textEnd?: number
   prefix: number
   chunkSize: number
   groupSize: number

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
-import { electron, waitForDocumentEditor } from './electron.mjs'
+import { electron, waitForAsync, waitForDocumentEditor } from './electron.mjs'
 
 test('installed addon queries workspace metadata through scoped bridge', {
   timeout: 45000,
@@ -175,7 +175,8 @@ test('installed addon queries workspace metadata through scoped bridge', {
   assert.equal(text.ok, true)
   assert.deepEqual(text.value.items, ['a.md'])
   await page.evaluate(() => window.queryProbe.openFile('a.md'))
-  await page.waitForFunction(
+  await waitForAsync(
+    page,
     async () => (await window.hibi.getDocument()).name === 'a.md',
   )
   await waitForDocumentEditor(app, page)
@@ -200,7 +201,7 @@ test('installed addon queries workspace metadata through scoped bridge', {
   await page
     .getByRole('link', { name: 'cross', exact: true })
     .click({ modifiers: ['Shift'] })
-  await page.waitForFunction(async () => {
+  await waitForAsync(page, async () => {
     if ((await window.hibi.getDocument()).name !== 'b.md') return false
     const view = document.querySelector('.rich-pane .cm-content')?.cmTile?.root
       .view

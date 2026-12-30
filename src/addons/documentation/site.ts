@@ -108,7 +108,8 @@ const renderedHtml = (
       section: ['data-footnotes'],
       img: ['src', 'alt', 'width', 'height'],
       input: ['type', 'checked', 'disabled'],
-      svg: ['viewBox', 'width', 'height'],
+      // sanitize-html lowercases attribute names before checking the allowlist.
+      svg: ['viewbox', 'preserveaspectratio', 'width', 'height'],
       path: ['d', 'fill', 'stroke', 'stroke-width', 'transform'],
       math: ['display'],
       annotation: ['encoding'],

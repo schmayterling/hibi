@@ -773,8 +773,7 @@ test('bundled inline syntax keeps skipping plain text, and inline syntax that ma
   // check its inline syntax.
   const removals = [
     ...modules.map((module) => module.contribution),
-    extras.subscript,
-    extras.subtext,
+    ...Object.values(extras),
   ].map((contribution) =>
     formattedRegistry.register({
       id: contribution.id,
@@ -831,6 +830,8 @@ test('bundled inline syntax keeps skipping plain text, and inline syntax that ma
       '| a | ==b== |\n| - | - |\n| [[c]] | ![[e.png]] |\n',
       'note[^1] ~~strike~~ ~sub~ H~2~O www.example.com a_b@example.com\n\n[^1]: defined ==here== [[too]]\n',
       '-# small ==text== [[x]]\n',
+      'plain __underlined *and emphasized*__ then <u>[[Tag]]</u> tail',
+      'a__b__c ___bold___ <U>café</U> <u>unclosed',
     ]) {
       const { tree, expected } = formatted(doc)
       assert.deepEqual(tree, expected, JSON.stringify(doc))
@@ -847,6 +848,8 @@ test('bundled inline syntax keeps skipping plain text, and inline syntax that ma
       'FootnoteDefinition',
       'Strikethrough',
       'Subscript',
+      'Underline',
+      'TagUnderline',
       'URL',
       'Subtext',
     ])

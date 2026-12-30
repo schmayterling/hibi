@@ -15,6 +15,8 @@ test('pending explorer pages block stale opens and drags without blocking the ed
   await mkdir(first)
   await mkdir(second)
   await writeFile(join(first, 'one.md'), '# One')
+  await mkdir(join(first, 'folder'))
+  await writeFile(join(first, 'folder', 'inner.md'), '# Inner')
   await writeFile(join(second, 'two.md'), '# Two')
   const app = await electron.launch({
     args: [resolve('.'), `--user-data-dir=${join(root, 'profile')}`],
@@ -96,6 +98,10 @@ test('pending explorer pages block stale opens and drags without blocking the ed
   assert.equal(await tree.getAttribute('aria-busy'), 'true')
   assert.equal(await one.isDisabled(), true)
   await waitForDocumentEditor(app, page)
+  // Expanding a folder opens nothing, so a click during the refresh still counts.
+  const expandable = tree.getByRole('treeitem', { name: 'folder', exact: true })
+  await expandable.dispatchEvent('click')
+  assert.equal(await expandable.getAttribute('aria-expanded'), 'true')
   await one.dispatchEvent('click')
   await page
     .locator('.workspace-sidebar .sidebar-scroll')

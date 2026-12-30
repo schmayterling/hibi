@@ -1,10 +1,10 @@
 { lib, buildNpmPackage, fetchFromGitHub, makeWrapper, makeDesktopItem
-, copyDesktopItems, autoPatchelfHook, stdenv, nodejs_24, electron_44
+, copyDesktopItems, autoPatchelfHook, stdenv, nodejs_24, electron_45
 , version ? "0.1.0"
 }:
 
 let
-  electron = electron_44;
+  electron = electron_45;
 
   # scripts/docs.mjs normally clones hibigarden/docs at ./docs-revision.
   # No network in the sandbox, so fetch that revision here and hand it

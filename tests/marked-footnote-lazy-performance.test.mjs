@@ -6,6 +6,7 @@ import {
   blockScanCounters,
 } from '../src/shared/marked-blocks.ts'
 import { markedGithubFootnote } from '../src/shared/marked-footnotes.ts'
+import { readOneMiB } from './one-mib.mjs'
 
 const read = (source) =>
   new Marked(blockMarkdown, markedGithubFootnote()).lexer(source)
@@ -78,15 +79,15 @@ test('indented footnote paragraphs share their next heading scan', () => {
   }
 })
 
-test('one MiB lazy footnote stays under 20 cpu seconds', () => {
-  const source = '[^1]: f\n' + 'b\n===\n'.repeat(Math.ceil(2 ** 20 / 6))
-  const start = process.cpuUsage()
-  const tokens = read(source)
-  const { user, system } = process.cpuUsage(start)
+test('one MiB lazy footnote grows in step with its source', (t) => {
+  const { source, result: tokens } = readOneMiB(
+    t,
+    read,
+    (size) => '[^1]: f\n' + 'b\n===\n'.repeat(Math.ceil(size / 6)),
+  )
   assert.equal(tokens[0].tokens.length, 1)
   assert.equal(tokens[0].tokens[0].type, 'paragraph')
   assert.equal(tokens[0].tokens[0].text, source.slice(6).trimEnd())
-  assert.ok(user + system < 20_000_000, `${(user + system) / 1e6} cpu seconds`)
 })
 
 test('nested footnote physical line indexes scan bounded source units', (t) => {
@@ -131,21 +132,23 @@ test('nested footnote physical line indexes scan bounded source units', (t) => {
   }
 })
 
-test('one MiB nested footnote preserves genuine headings under 20 cpu seconds', (t) => {
+test('one MiB nested footnote preserves genuine headings and grows in step with its source', (t) => {
   const unit = 'b\n    ===\n',
     count = Math.ceil(2 ** 20 / unit.length)
-  const source = '- a\n  - b\n    ===\n[^2]: g\n' + unit.repeat(count)
-  const start = process.cpuUsage()
-  const parser = new Marked(blockMarkdown, markedGithubFootnote())
-  let definition
-  parser.walkTokens(parser.lexer(source), (token) => {
-    if (token.type === 'footnoteDef') definition = token
-  })
+  const { result: definition } = readOneMiB(
+    t,
+    (source) => {
+      const parser = new Marked(blockMarkdown, markedGithubFootnote())
+      let definition
+      parser.walkTokens(parser.lexer(source), (token) => {
+        if (token.type === 'footnoteDef') definition = token
+      })
+      return definition
+    },
+    (size) =>
+      '- a\n  - b\n    ===\n[^2]: g\n' +
+      unit.repeat(Math.ceil(size / unit.length)),
+  )
   assert.equal(definition.tokens.length, count)
   assert.ok(definition.tokens.every((token) => token.type === 'heading'))
-  const { user, system } = process.cpuUsage(start)
-  t.diagnostic(
-    JSON.stringify({ cpuMs: (user + system) / 1000, bytes: source.length }),
-  )
-  assert.ok(user + system < 20_000_000, (user + system) / 1e6 + ' cpu seconds')
 })

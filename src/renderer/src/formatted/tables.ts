@@ -113,7 +113,7 @@ import './tables.css'
  * its header, and builds DOM only for the rows near the visible part.
  */
 
-/** A one-line row: a 28px line, the paragraph's 16px gap, 16px padding and a border. */
+/** A one-line row at the default line height: a 28px line, the paragraph's 16px gap, 16px padding and a border. */
 const ROW_HEIGHT = 61
 /** Tables up to this many rows render every row, so their columns size like the rich editor's. */
 const ALL_ROWS = 200

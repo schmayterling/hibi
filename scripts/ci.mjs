@@ -994,7 +994,17 @@ foreach ($id in $targets.Keys) {
     let seconds
     let started = false
     let overdue = false
+    // How many lines the report held when the file ran out of time.
+    let inTime = Infinity
     let cleanup = { left: [], outlived: [] }
+    const reportLines = () => {
+      try {
+        return readFileSync(report, 'utf8').split('\n').filter(Boolean)
+      } catch {
+        /* A missing report didn't finish, as below. */
+        return []
+      }
+    }
     try {
       seconds = limit(test)
       const since = Date.now()
@@ -1049,6 +1059,7 @@ foreach ($id in $targets.Keys) {
         // them, and time asleep doesn't count.
         const timer = setTimeout(() => {
           overdue = true
+          inTime = reportLines().length
           stop()
         }, seconds * 1000)
         let ended = false
@@ -1094,14 +1105,8 @@ foreach ($id in $targets.Keys) {
       )
     let ran = 0
     try {
-      let lines = []
-      try {
-        // Only a runner that started wrote it.
-        if (started)
-          lines = readFileSync(report, 'utf8').split('\n').filter(Boolean)
-      } catch {
-        /* A missing report didn't finish, as below. */
-      }
+      // Only a runner that started wrote it.
+      const lines = started ? reportLines() : []
       const records = lines.map((line) => {
         try {
           return JSON.parse(line)
@@ -1120,7 +1125,12 @@ foreach ($id in $targets.Keys) {
           : undefined
       const body = done ? records.slice(0, -1) : records
       const listed = []
-      for (const record of body)
+      // Stopping the file can end it before its runner, which then reports the
+      // file itself, by its path, as a failed test. The file is already named
+      // for its time.
+      const endedByStop = (record, index) =>
+        index >= inTime && record?.file === resolve(String(record?.name))
+      for (const [index, record] of body.entries())
         if (
           record &&
           typeof record === 'object' &&
@@ -1128,7 +1138,8 @@ foreach ($id in $targets.Keys) {
           typeof record.name === 'string' &&
           typeof record.error === 'string' &&
           ['string', 'undefined'].includes(typeof record.file) &&
-          (record.line === undefined || count(record.line))
+          (record.line === undefined || count(record.line)) &&
+          !endedByStop(record, index)
         )
           listed.push({
             batch,

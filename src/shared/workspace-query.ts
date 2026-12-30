@@ -14,10 +14,7 @@ export type WorkspaceTextMatch = {
 }
 
 export type QueryFailure =
-  | 'stale'
-  | 'not-found'
-  | 'limit-exceeded'
-  | 'unsupported'
+  'stale' | 'not-found' | 'limit-exceeded' | 'unsupported'
 
 interface QueryPage {
   readonly offset?: number

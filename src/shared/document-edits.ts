@@ -80,8 +80,7 @@ export type TargetSourceEditRequest = Readonly<{
   changes: readonly SourceEdit[]
 }>
 export type TargetSourceEditResult =
-  | SourceEditResult
-  | { status: 'conflict'; message: string }
+  SourceEditResult | { status: 'conflict'; message: string }
 
 /** Answers an addon can send the same request again after, once the editor can take it. */
 export const retriesSourceEdit = ({ status }: TargetSourceEditResult) =>

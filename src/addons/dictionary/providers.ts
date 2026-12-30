@@ -26,11 +26,7 @@ export type Entry = {
 export type Related = { synonyms: string[]; antonyms: string[]; source: Source }
 
 export type DictionaryFailure =
-  | 'offline'
-  | 'rate-limited'
-  | 'denied'
-  | 'unavailable'
-  | 'not-installed'
+  'offline' | 'rate-limited' | 'denied' | 'unavailable' | 'not-installed'
 /** Providers throw this; any other error is treated as `unavailable`. */
 export class DictionaryError extends Error {
   readonly reason: DictionaryFailure

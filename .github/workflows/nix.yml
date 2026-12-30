@@ -31,3 +31,16 @@ jobs:
           fi
       - run: nix flake check -L
       - run: nix build -L --no-link .#hibi
+      - name: temporary launch probe
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          out=$(nix build --no-link --print-out-paths .#hibi)
+          mkdir -p /tmp/probe
+          xvfb-run -a "$out/bin/hibi" --user-data-dir=/tmp/probe --remote-debugging-port=9333 > /tmp/probe.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fs http://127.0.0.1:9333/json/list | grep -q '"type": "page"'; then break; fi
+            sleep 1
+          done
+          echo "PROBE version"; curl -fs http://127.0.0.1:9333/json/version || true
+          echo "PROBE pages"; curl -fs http://127.0.0.1:9333/json/list || true
+          echo "PROBE log"; tail -30 /tmp/probe.log

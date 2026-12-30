@@ -55,10 +55,7 @@ export type SourceOutlineLabelResult = {
   missing: string[]
 }
 export type SourceOutlineInput =
-  | ReferenceValue
-  | SourceOutlineLabelResult
-  | null
-  | undefined
+  ReferenceValue | SourceOutlineLabelResult | null | undefined
 
 type LabelRenderer = (
   tokens: readonly Token[],

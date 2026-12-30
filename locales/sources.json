@@ -1658,6 +1658,9 @@
   "243d7d0be442": [
     "src/renderer/src/main.tsx"
   ],
+  "9144ec4558d6": [
+    "src/renderer/src/pdf-export.ts"
+  ],
   "7f43531f5a30": [
     "src/addons/documentation/native.ts",
     "src/addons/documentation/prepare.ts",
@@ -4045,6 +4048,9 @@
   "bd14a964a2ab": [
     "src/renderer/src/markdown-syntax.ts"
   ],
+  "127166f79c33": [
+    "src/renderer/src/SettingsScreen.tsx"
+  ],
   "a6a32dbc5618": [
     "src/renderer/src/FormattingToolbar.tsx"
   ],
@@ -5058,6 +5064,9 @@
   "c3b03dd28595": [
     "src/renderer/src/FormattingToolbar.tsx"
   ],
+  "f2eabb336ef4": [
+    "src/renderer/src/SettingsScreen.tsx"
+  ],
   "8cf5cfcfb5cf": [
     "src/shared/markdown-source-model.ts"
   ],
@@ -5724,7 +5733,13 @@
   "aca879baa006": [
     "src/renderer/src/HotkeyRow.tsx"
   ],
+  "eeda2db9d24c": [
+    "src/renderer/src/SettingsScreen.tsx"
+  ],
   "46f6013774d6": [
+    "src/renderer/src/SettingsScreen.tsx"
+  ],
+  "46848692f5f4": [
     "src/renderer/src/SettingsScreen.tsx"
   ],
   "3d807d150cc8": [
@@ -6076,6 +6091,12 @@
   ],
   "6959b4159575": [
     "src/addons/diagnostics/Settings.tsx"
+  ],
+  "b308adbaf1bf": [
+    "src/renderer/src/SettingsScreen.tsx"
+  ],
+  "21b667c3f2ee": [
+    "src/renderer/src/SettingsScreen.tsx"
   ],
   "74a883a037bc": [
     "src/addons/obsidian/CommunityBrowser.tsx",
@@ -7628,6 +7649,9 @@
   "5e45a67e1633": [
     "src/addons/obsidian/CommunityBrowser.tsx"
   ],
+  "201563bbe508": [
+    "src/addons/mermaid/render.ts"
+  ],
   "e0642a812b2e": [
     "src/addons/dictionary/pack-verification.ts"
   ],
@@ -7912,6 +7936,9 @@
   ],
   "5089081cf601": [
     "src/renderer/src/document-edits.ts"
+  ],
+  "0be86e1f4e5d": [
+    "src/renderer/src/AddonReadme.tsx"
   ],
   "a45e4ec1016d": [
     "src/main/index.ts"

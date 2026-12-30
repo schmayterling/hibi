@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import * as fs from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import test from 'node:test'
+import { promisify } from 'node:util'
 import { build } from 'esbuild'
 import { waitForAsync } from './poll.mjs'
 
@@ -19,7 +21,7 @@ async function runtime({
       build({
         stdin: {
           contents:
-            "export { loadAppearance, saveAppearance } from './src/main/appearance.ts'; export { rememberWorkspace, setKnownWorkspace, observeKnownWorkspaces } from './src/main/recent-workspaces.ts'; export { saveUiCase, getUiCase } from './src/main/ui-case.ts'; export { PATIENT_RENAME } from './src/main/atomic-rename.ts'; export { writeText } from './src/main/files.ts'; export { createAddonStorage } from './src/main/addon-storage.ts'; export { replaceExistingText } from './src/main/workspace-atomic-update.ts'; export { writeWorkspaceText, WORKSPACE_MANIFEST } from './src/main/workspace-metadata.ts'; export { HostCredentials } from './src/main/host-credentials.ts'; export { LocalDiagnosticSink } from './src/main/local-diagnostics/sink.ts'",
+            "export { loadAppearance, saveAppearance } from './src/main/appearance.ts'; export { rememberWorkspace, setKnownWorkspace, observeKnownWorkspaces } from './src/main/recent-workspaces.ts'; export { saveUiCase, getUiCase } from './src/main/ui-case.ts'; export { PATIENT_RENAME } from './src/main/atomic-rename.ts'; export { writeMarkdown, writeText } from './src/main/files.ts'; export { createAddonStorage } from './src/main/addon-storage.ts'; export { replaceExistingText } from './src/main/workspace-atomic-update.ts'; export { writeWorkspaceText, WORKSPACE_MANIFEST } from './src/main/workspace-metadata.ts'; export { HostCredentials } from './src/main/host-credentials.ts'; export { LocalDiagnosticSink } from './src/main/local-diagnostics/sink.ts'",
           resolveDir: resolve('.'),
         },
         bundle: true,
@@ -404,6 +406,123 @@ test('workspace atomic write rejects a staged pathname swapped during backoff', 
   assert.equal(await fs.readFile(writing.file, 'utf8'), writing.initial)
   assert.equal(await fs.readFile(saved, 'utf8'), 'replacement')
 })
+
+const execute = promisify(execFile)
+const TAGS = 'com.apple.metadata:_kMDItemUserTags'
+const attribute = async (path, name) =>
+  (
+    await execute('/usr/bin/xattr', ['-px', name, path], {
+      maxBuffer: 16 * 1024 * 1024,
+    })
+  ).stdout.replace(/\s/g, '')
+
+/** A note tagged Red in Finder, created before it was last changed. */
+async function taggedNote(t) {
+  const root = await fs.mkdtemp(join(tmpdir(), 'hibi-note-metadata-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const file = join(root, 'note.md')
+  await fs.writeFile(file, 'original')
+  const created = new Date('2024-02-03T04:05:06Z')
+  await fs.utimes(file, created, created)
+  const changed = new Date('2025-02-03T04:05:06Z')
+  await fs.utimes(file, changed, changed)
+  // The binary property list ["Red\n6"], as Finder writes it.
+  const tags =
+    '62706C6973743030A101555265640A36080A0000000000000101000000000000000200000000000000000000000000000010'
+  await execute('/usr/bin/xattr', ['-wx', TAGS, tags, file])
+  await execute('/usr/bin/xattr', ['-w', 'example note', 'héllo', file])
+  const { module } = await runtime({ platform: 'darwin', failures: 0 })
+  return {
+    root,
+    file,
+    created,
+    changed,
+    tags,
+    writeMarkdown: module.exports.writeMarkdown,
+  }
+}
+
+// Extended attributes and a settable creation date are the Mac file system's own.
+const onMac = { skip: process.platform !== 'darwin' }
+
+test(
+  'saving a note on macos keeps its finder tags, attributes and creation date',
+  onMac,
+  async (t) => {
+    const { root, file, created, changed, tags, writeMarkdown } =
+      await taggedNote(t)
+    for (const text of ['first save', 'second save']) {
+      await writeMarkdown(file, text)
+      assert.equal(await fs.readFile(file, 'utf8'), text)
+      assert.equal(await attribute(file, TAGS), tags)
+      assert.equal(
+        await attribute(file, 'example note'),
+        Buffer.from('héllo').toString('hex').toUpperCase(),
+      )
+      const info = await fs.stat(file)
+      assert.equal(info.birthtime.getTime(), created.getTime())
+      assert.ok(info.mtime > changed, 'the save has its own modified time')
+    }
+    assert.deepEqual(await fs.readdir(root), ['note.md'])
+  },
+)
+
+test(
+  'saving a read-only note on macos keeps its finder tags and its mode',
+  onMac,
+  async (t) => {
+    const { file, tags, writeMarkdown } = await taggedNote(t)
+    await fs.chmod(file, 0o444)
+    await writeMarkdown(file, 'replacement')
+    assert.equal(await fs.readFile(file, 'utf8'), 'replacement')
+    assert.equal(await attribute(file, TAGS), tags)
+    assert.equal((await fs.stat(file)).mode & 0o777, 0o444)
+  },
+)
+
+test(
+  'a note is saved with its finder tags when another attribute cannot be copied',
+  onMac,
+  async (t) => {
+    const { root, file, tags, writeMarkdown } = await taggedNote(t)
+    // Too large to pass through the xattr tool.
+    await fs.writeFile(
+      join(file, '..namedfork', 'rsrc'),
+      Buffer.alloc(2 * 1024 * 1024, 1),
+    )
+    const logged = t.mock.method(console, 'error', () => {})
+    await writeMarkdown(file, 'replacement')
+    assert.equal(await fs.readFile(file, 'utf8'), 'replacement')
+    assert.equal(await attribute(file, TAGS), tags)
+    assert.deepEqual(
+      logged.mock.calls.map(({ arguments: [message] }) => message),
+      ['saved note lost its com.apple.ResourceFork attribute:'],
+    )
+    assert.deepEqual(await fs.readdir(root), ['note.md'])
+  },
+)
+
+test(
+  'a save that stops before its rename changes no name of a hard-linked note',
+  onMac,
+  async (t) => {
+    const { root, file, created, tags, writeMarkdown } = await taggedNote(t)
+    const linked = join(root, 'link.md')
+    await fs.link(file, linked)
+    await assert.rejects(
+      writeMarkdown(file, 'replacement', false, () => false),
+      /no longer current/,
+    )
+    for (const path of [file, linked]) {
+      assert.equal(await fs.readFile(path, 'utf8'), 'original')
+      assert.equal(await attribute(path, TAGS), tags)
+      const info = await fs.stat(path)
+      assert.equal(info.nlink, 2)
+      assert.equal(info.birthtime.getTime(), created.getTime())
+    }
+    assert.deepEqual((await fs.readdir(root)).sort(), ['link.md', 'note.md'])
+  },
+)
 
 async function credentialWriter(t, options) {
   const { module, state } = await runtime(options)

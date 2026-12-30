@@ -2825,6 +2825,64 @@ test('a tab dragged during a save moves after it, unless the tab it went before 
   assert.equal(await page.getByText('This tab is no longer open.').count(), 0)
 })
 
+test('a tab drag the page never hears the end of leaves no drop marker', {
+  timeout: 30000,
+}, async (t) => {
+  const { app, page } = await launchHolding(
+    t,
+    'hibi-tab-drag-end-',
+    { 'c.md': 'note c', 'b.md': 'note b', 'a.md': 'note a' },
+    [],
+  )
+  const tab = (name) => page.locator('.document-tab', { hasText: name })
+  const marker = page.locator('.document-tab[data-drop-side]')
+  const editor = await page.locator('.editor-surface').boundingBox()
+  // A close waiting for a save takes the tab off the page mid-drag.
+  await app.evaluate(() => globalThis.hold('document:save'))
+  await clickMenu(app, 'Save')
+  await app.evaluate(() => globalThis.held['document:save'])
+  await page.getByRole('button', { name: 'Close a.md' }).click()
+  await tab('a.md').hover()
+  await page.mouse.down()
+  // The first move over a tab sends dragenter, the second dragover.
+  await tab('c.md').hover()
+  await tab('c.md').hover()
+  await marker.waitFor()
+  await app.evaluate(() => globalThis.release['document:save']())
+  await tab('a.md').waitFor({ state: 'detached' })
+  await page.mouse.move(editor.x + 20, editor.y + 20)
+  await page.mouse.up()
+  await marker.waitFor({ state: 'detached' })
+  // macOS can refuse a drag and send no dragend; a pointer move or press ends it.
+  const dataTransfer = await page.evaluateHandle(() => new DataTransfer())
+  for (const next of [
+    () => page.mouse.move(editor.x + 40, editor.y + 20),
+    () => page.mouse.down(),
+  ]) {
+    await tab('b.md').dispatchEvent('dragstart', { dataTransfer })
+    await tab('c.md').dispatchEvent('dragover', { dataTransfer })
+    await marker.waitFor()
+    await next()
+    await marker.waitFor({ state: 'detached' })
+  }
+  await page.mouse.up()
+  // The strip takes no later drag of something else.
+  assert.equal(
+    await tab('c.md').evaluate(
+      (node, dataTransfer) =>
+        node.dispatchEvent(
+          new DragEvent('dragover', {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer,
+          }),
+        ),
+      dataTransfer,
+    ),
+    true,
+  )
+})
+
 test('tabs promise nothing and take no keys while editing is paused', {
   timeout: 45000,
 }, async (t) => {

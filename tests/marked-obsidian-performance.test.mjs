@@ -8,6 +8,7 @@ import { richText } from '../src/addons/word-count/formatted-text.ts'
 import { blockMarkdown } from '../src/shared/marked-blocks.ts'
 import { markedGithubFootnote } from '../src/shared/marked-footnotes.ts'
 import { defaultNoteSyntax, noteLexer } from '../src/shared/note-syntax.ts'
+import { readOneMiB } from './one-mib.mjs'
 
 const syntax = { ...defaultNoteSyntax, math: true, textExtras: true }
 const markers = new Set(['==', '![[', '[[', '$', '~', '[^'])
@@ -79,20 +80,15 @@ for (const [name, unit] of cases)
         )
       }
     })
-    test(`one MiB ${name} ${operation} stays under 20 cpu seconds`, (t) => {
-      const source = unit.repeat(Math.ceil(2 ** 20 / unit.length))
-      const start = process.cpuUsage()
+    test(`one MiB ${name} ${operation} grows in step with its source`, (t) => {
+      const { source, result } = readOneMiB(
+        t,
+        (source) => read(source, operation),
+        (size) => unit.repeat(Math.ceil(size / unit.length)),
+      )
       assert.equal(
-        read(source, operation),
+        result,
         operation === 'count' ? '\n' + source : `<p>${source}</p>\n`,
-      )
-      const { user, system } = process.cpuUsage(start)
-      t.diagnostic(
-        JSON.stringify({ cpuMs: (user + system) / 1000, bytes: source.length }),
-      )
-      assert.ok(
-        user + system < 20_000_000,
-        `${(user + system) / 1e6} cpu seconds`,
       )
     })
   }

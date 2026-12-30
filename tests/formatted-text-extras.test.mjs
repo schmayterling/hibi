@@ -18,6 +18,7 @@ import {
   frozenOracle,
   frozenSnapshot,
   overlayScrollbars,
+  recordedSpacing,
 } from './frozen-oracle.mjs'
 import { pressShortcut } from './keyboard.mjs'
 
@@ -239,6 +240,7 @@ test('subscripts and small text keep the rich view’s recorded styles and drawi
   timeout: 120000,
 }, async (t) => {
   await overlayScrollbars(t, page)
+  await recordedSpacing(t, page)
   await open('parity.md')
   await page
     .locator('.rich-pane .hibi-lp-h1', { hasText: 'Small parity' })

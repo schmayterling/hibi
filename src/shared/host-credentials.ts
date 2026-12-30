@@ -18,9 +18,7 @@ export interface CredentialKeyRequest {
 }
 
 export type CredentialAvailability =
-  | 'protected'
-  | 'unprotected'
-  | 'locked-or-unavailable'
+  'protected' | 'unprotected' | 'locked-or-unavailable'
 
 export interface CredentialStatus {
   readonly key: string

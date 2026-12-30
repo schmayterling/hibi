@@ -8,6 +8,7 @@ import { richText } from '../src/addons/word-count/formatted-text.ts'
 import { blockMarkdown } from '../src/shared/marked-blocks.ts'
 import { markedGithubFootnote } from '../src/shared/marked-footnotes.ts'
 import { defaultNoteSyntax } from '../src/shared/note-syntax.ts'
+import { readOneMiB } from './one-mib.mjs'
 
 const syntax = {
   ...defaultNoteSyntax,
@@ -63,23 +64,24 @@ for (const [name, prefix, unit, suffix] of [
     }
   })
 
-  test(`one MiB ${name} count stays under 20 cpu seconds`, () => {
+  test(`one MiB ${name} count grows in step with its source`, (t) => {
     const count = Math.ceil(2 ** 20 / unit.length)
-    const source = prefix + unit.repeat(count) + suffix
-    const start = process.cpuUsage()
-    const text = richText(source, syntax)
-    const result = countText(text)
-    const { user, system } = process.cpuUsage(start)
+    const {
+      result: { text, words },
+    } = readOneMiB(
+      t,
+      (source) => {
+        const text = richText(source, syntax)
+        return { text, words: countText(text).words }
+      },
+      (size) => prefix + unit.repeat(Math.ceil(size / unit.length)) + suffix,
+    )
     if (!suffix)
       assert.equal(
         text.trim(),
         (prefix ? 'a ' : '') + unit.repeat(count).trim().replaceAll('\n', ' '),
       )
-    assert.ok(result.words >= count)
-    assert.ok(
-      user + system < 20_000_000,
-      `${(user + system) / 1e6} cpu seconds`,
-    )
+    assert.ok(words >= count)
   })
 }
 

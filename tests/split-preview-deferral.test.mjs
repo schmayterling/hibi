@@ -86,7 +86,8 @@ async function openSplit(t, original) {
     name: 'Markdown editor',
     exact: true,
   })
-  await waitForDocumentEditor(app, page)
+  // Seven seconds is for each step below; startup gets the suite's own limit.
+  await waitForDocumentEditor(app, page, { timeout: 30000 })
   await rich.waitFor()
   await page.waitForFunction(
     (addons) =>

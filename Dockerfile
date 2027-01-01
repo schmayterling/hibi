@@ -2,7 +2,7 @@
 # Stage 1: Build Base with Node v26, System Deps & Non-Root User
 # ==============================================================================
 # Pinned by digest so a rebuild uses the same image; Dependabot proposes updates.
-FROM node:26-bookworm@sha256:a267362a914c45558402f13d3060af8fabefaee587799f2bb03f688108779f4d AS build-base
+FROM node:26-bookworm@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be AS build-base
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV CI=true
